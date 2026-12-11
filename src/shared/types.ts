@@ -1,0 +1,758 @@
+// Contratto condiviso main <-> renderer. Nessun import da Node o DOM qui.
+
+export type AppId = 'claude' | 'codex' | 'orca-claude' | 'orca-codex'
+export const APP_LABELS: Record<AppId, string> = {
+  claude: 'Claude Desktop',
+  codex: 'Codex Desktop',
+  'orca-claude': 'Orca · Claude',
+  'orca-codex': 'Orca · Codex'
+}
+export const ALL_APPS: AppId[] = ['claude', 'codex', 'orca-claude', 'orca-codex']
+
+export type Level = 'machine' | 'user' | 'project'
+export type ItemKind = 'skill' | 'mcp' | 'instructions' | 'plugin'
+
+export interface Location {
+  id: string
+  label: string
+  level: Level
+  path: string
+  consumers: AppId[]
+  readonly: boolean
+  /** Progetto di appartenenza (solo level=project). */
+  project?: string
+  /**
+   * Home di Orca (claude-profiles/<id>/home, codex-accounts/<id>/home): id del profilo o dell'account.
+   * Una sessione di Orca usa una sola home (CLAUDE_CONFIG_DIR o CODEX_HOME): le location di account diversi non si caricano mai insieme.
+   */
+  account?: string
+}
+
+export interface TokenWeight {
+  /** Token o200k_base (Codex / OpenAI). */
+  openai: number
+  /** Token Claude: stima o200k × fattore. Esatti (claudeExact) solo nei profili MCP misurati con count_tokens prima dell'11/12/2026. */
+  claude: number
+  claudeExact: boolean
+}
+
+export interface McpServerDef {
+  name: string
+  transport: 'stdio' | 'http' | 'sse'
+  command?: string
+  args?: string[]
+  /** Valori reali: restano nel main process, il renderer riceve envMasked. */
+  env?: Record<string, string>
+  /** Codex `env_vars`: nomi ereditati dall'ambiente. */
+  envPassthrough?: string[]
+  cwd?: string
+  url?: string
+  headers?: Record<string, string>
+  bearerTokenEnvVar?: string
+}
+
+export interface Instance {
+  id: string
+  kind: ItemKind
+  name: string
+  locationId: string
+  /** File o cartella dell'elemento. */
+  path: string
+  /** Percorso reale dopo junction/symlink. */
+  realPath: string
+  linked: boolean
+  contentHash: string
+  enabled: boolean
+  disabledReason?: string
+  /** Peso sempre in contesto. MCP: valorizzato dal profiler. */
+  weight?: TokenWeight
+  /** Peso caricato su richiesta (corpo della skill). */
+  onDemandWeight?: TokenWeight
+  description?: string
+  /** Origine: 'plugin:<nome>' per elementi forniti da un plugin. */
+  source?: string
+  /** Solo MCP: definizione con env e header mascherati. */
+  mcp?: McpServerDef
+  /** Solo MCP: hash della config per la cache del profiler. */
+  mcpConfigHash?: string
+  /** Solo istruzioni: catena degli import risolti. */
+  imports?: string[]
+  /** Solo skill di progetto: chi l'ha installata (es. "acme-blueprints 0.4.0-beta.4, modificata", "spec-kit 1.1.0"). */
+  origin?: string
+  /** Solo skill di progetto: versionata in git (toglierla è una modifica da committare, che arriva ai colleghi). */
+  tracked?: boolean
+}
+
+export type EntityStatus = 'ok' | 'linked' | 'duplicate' | 'divergent'
+
+export interface Entity {
+  key: string
+  kind: ItemKind
+  name: string
+  status: EntityStatus
+  apps: AppId[]
+  instanceIds: string[]
+  /** Peso massimo fra le istanze attive (MCP: dal profiler, se disponibile). */
+  weight?: TokenWeight
+}
+
+export interface ProjectInfo {
+  path: string
+  name: string
+  root: string
+  isGit: boolean
+  markers: string[]
+  locationIds: string[]
+  /** Eccezioni scritte nei file del progetto (plugin, skill, MCP accesi o spenti qui): servono al conto dei token per repo. */
+  overrides?: ProjectOverride[]
+}
+
+export interface ProjectOverride {
+  apps: AppId[]
+  kind: 'skill' | 'mcp' | 'plugin'
+  name: string
+  /** name-only: skill di Claude con solo il nome in contesto, senza descrizione. */
+  value: 'on' | 'off' | 'name-only'
+  file: string
+}
+
+/**
+ * Uso di una skill ricavato dalle cronologie delle chat: una voce per sessione, skill e cartella.
+ * Claude comprende Claude Code e la chat di Orca (stessa cartella di cronologie), Codex anche Orca · Codex.
+ */
+export interface SkillUse {
+  /** Nome come invocato, es. "kit-init" o "team-kit:kit-init". */
+  skill: string
+  family: 'claude' | 'codex'
+  cwd: string
+  /** Ultimo uso nella sessione (ISO). */
+  t: string
+}
+
+/** Chiamata a un server MCP ricavata dalle cronologie: una voce per sessione, server e cartella. */
+export interface McpUse {
+  /** Nome come nella cronologia: Claude normalizza (es. "plugin_acme-azure_azure", "claude_ai_Gmail"), Codex no. Confronto con mcpUsageName. */
+  server: string
+  family: SkillUse['family']
+  cwd: string
+  t: string
+}
+
+export interface SkillUsage {
+  days: number
+  computedAt: string
+  durationMs: number
+  files: number
+  uses: SkillUse[]
+  /** Server MCP chiamati (dal 12/2026; assente nei dati salvati prima). */
+  mcp?: McpUse[]
+  /** Una voce per cronologia nella finestra: cartella della sessione e ultima modifica. Serve a dire "mai usata" solo con abbastanza sessioni. */
+  sessions: { family: SkillUse['family']; cwd: string; t: string }[]
+}
+
+// ---------------- Regole e suggerimenti per progetto (M3) ----------------
+
+/** Condizioni sul repo: chiavi diverse valgono tutte insieme, i valori di una lista sono alternative. */
+export interface RuleWhen {
+  /** Glob relativi alla radice del repo (es. "artisan", "**\/*.csproj"). */
+  files?: string[]
+  /** Estensioni senza punto (es. "php"): almeno un file, fino a 4 livelli. */
+  extensions?: string[]
+  /** Testo cercato (senza maiuscole) in README, AGENTS.md, CLAUDE.md e nei manifest dei pacchetti. */
+  keywords?: string[]
+  /** Glob sul percorso del repo (es. "D:/server/www/*", "**\/shop-*"). */
+  path?: string[]
+}
+
+export interface Rule {
+  name: string
+  when?: RuleWhen
+  unless?: RuleWhen
+  /** Elementi da accendere o spegnere: skill:<nome>, mcp:<nome>, plugin:<id>, anche con *. */
+  on?: string[]
+  off?: string[]
+  /** Solo con off, per le skill: non usata nel repo negli ultimi N giorni (al massimo la finestra dell'uso). */
+  unused?: number
+  /** Con unused: sessioni minime nel repo per giudicare. */
+  minSessions?: number
+  except?: string[]
+}
+
+/** Modifica di rules.yaml proposta dal copilota: si applica come piano (planRules). */
+export interface RulesChange {
+  /** Regole nuove, o che sostituiscono quella con lo stesso name. */
+  set?: Rule[]
+  /** name delle regole da togliere. */
+  remove?: string[]
+  /** name nell'ordine voluto: vanno in cima così, le altre seguono nell'ordine di prima. Sullo stesso elemento vince la prima regola. */
+  order?: string[]
+}
+
+export interface RulesInfo {
+  file: string
+  exists: boolean
+  /** Regole in uso: quelle del file, o la predefinita se il file manca o non è valido. */
+  rules: Rule[]
+  builtin: boolean
+  error?: string
+}
+
+export interface SuggestionEffect {
+  app: 'claude' | 'codex'
+  /** false: in questa app l'elemento resta com'è (nessun interruttore per repo). */
+  ok: boolean
+  detail: string
+}
+
+export interface RepoSuggestion {
+  /** repo|chiave|azione (user|chiave|azione per l'utente): stabile fra un calcolo e l'altro (serve a "Ignora"). */
+  id: string
+  /** Vuoto: suggerimento per l'utente (default dell'elemento), non per un repo. */
+  repo: string
+  key: string
+  kind: 'skill' | 'mcp' | 'plugin'
+  name: string
+  action: 'on' | 'off'
+  rule: string
+  reason: string
+  /** Modifiche da passare a planScope. */
+  changes: ScopeChange[]
+  /** Eccezioni da simulare nel conto dei token (appBudget extra). */
+  simulate: ProjectOverride[]
+  effects: SuggestionEffect[]
+  /** Skill mai usata in nessuna cartella nella finestra: conviene spegnerla per l'utente. */
+  unusedEverywhere?: boolean
+  /** Avviso, non risparmio: skill del repo con lo stesso nome di una del plugin acceso qui. La UI lo mette in cima. */
+  duplicate?: boolean
+  ignored?: boolean
+}
+
+export interface SuggestionsResult {
+  computedAt: string
+  rules: RulesInfo
+  byRepo: Record<string, RepoSuggestion[]>
+  /** Elementi mai usati in nessun repo: da spegnere per l'utente (default), non repo per repo. */
+  user: RepoSuggestion[]
+  /** Skill mai usate nel repo che nessun interruttore per repo può spegnere (Codex fuori dall'archivio). */
+  stuck: Record<string, { app: 'codex'; names: string[] }>
+}
+
+export interface ScanIssue {
+  path: string
+  message: string
+}
+
+export interface Inventory {
+  scannedAt: string
+  durationMs: number
+  platform: string
+  locations: Location[]
+  instances: Instance[]
+  entities: Entity[]
+  projects: ProjectInfo[]
+  issues: ScanIssue[]
+  /** Divergenze di configurazione rilevate fra Claude e Orca·Claude, ecc. */
+  drift: DriftNote[]
+}
+
+export interface DriftNote {
+  title: string
+  detail: string
+  paths: string[]
+}
+
+export interface McpToolCost {
+  name: string
+  description?: string
+  weight: TokenWeight
+}
+
+export type ProfileErrorKind = 'auth' | 'timeout' | 'spawn' | 'protocol' | 'unsupported'
+
+export interface McpProfileResult {
+  configHash: string
+  serverName: string
+  ok: boolean
+  errorKind?: ProfileErrorKind
+  error?: string
+  stderrTail?: string
+  durationMs: number
+  profiledAt: string
+  serverInfo?: { name?: string; version?: string }
+  tools: McpToolCost[]
+  promptsCount?: number
+  total: TokenWeight
+}
+
+export interface Settings {
+  onboarded: boolean
+  projectRoots: string[]
+  excludeDirs: string[]
+  maxDepth: number
+  scanIntervalMin: number
+  autostart: boolean
+  autostartDelaySec: number
+  mcpTimeoutSec: number
+  /** Fattore stima token Claude rispetto a o200k. */
+  claudeEstimateFactor: number
+  ssotPath: string
+  sync: SyncSettings
+  /** Modello e ragionamento scelti per le conversazioni nuove del copilota (M4). */
+  copilot: CopilotOptions
+  /** Poly, la mascotte: compare nell'angolo dello schermo durante le scansioni in background. */
+  mascot: boolean
+}
+
+export interface SyncSettings {
+  /** Osserva archivio e destinazioni e verifica a ogni modifica. */
+  watch: boolean
+  /** Applica da solo le correzioni sicure (link mancanti, modifiche esterne senza conflitto). */
+  autoRealign: boolean
+  /** Notifiche di sistema per riallineamenti e conflitti. */
+  notify: boolean
+}
+
+// ---------------- Sincronizzazione (M2) ----------------
+
+/** Destinazioni scrivibili gestite dall'archivio. Le home interne di Orca restano escluse. */
+export type SkillTargetId = 'claude' | 'agents' | 'codex'
+export type InstructionsTargetId = 'codex-agents' | 'claude-md'
+/** Server MCP: una voce dentro il file di configurazione dell'app, non un collegamento. */
+export type McpTargetId = 'mcp-claude' | 'mcp-codex'
+export type SyncTargetId = SkillTargetId | InstructionsTargetId | McpTargetId
+
+export const SYNC_TARGET_LABELS: Record<SyncTargetId, string> = {
+  claude: 'Claude · ~/.claude/skills',
+  agents: 'Codex + Orca·Codex · ~/.agents/skills',
+  codex: 'Solo Codex · ~/.codex/skills',
+  'codex-agents': 'Codex · ~/.codex/AGENTS.md',
+  'claude-md': 'Claude · ~/.claude/CLAUDE.md (import)',
+  'mcp-claude': 'Claude · ~/.claude.json',
+  'mcp-codex': 'Codex · ~/.codex/config.toml'
+}
+
+/** Quali app vedono ciascuna destinazione. */
+export const SYNC_TARGET_APPS: Record<SyncTargetId, AppId[]> = {
+  claude: ['claude', 'orca-claude'],
+  agents: ['codex', 'orca-codex'],
+  codex: ['codex'],
+  'codex-agents': ['codex'],
+  'claude-md': ['claude', 'orca-claude'],
+  'mcp-claude': ['claude', 'orca-claude'],
+  'mcp-codex': ['codex', 'orca-codex']
+}
+
+export type LinkMode = 'junction' | 'symlink' | 'hardlink' | 'copy' | 'import'
+
+export type TargetState =
+  | 'ok'
+  /** Niente nel percorso: va creato il collegamento. */
+  | 'missing'
+  /** Link verso altro o rotto. */
+  | 'wrong-link'
+  /** Copia reale identica all'archivio: si può sostituire con il link. */
+  | 'copy-same'
+  /** Modificata fuori da PolyContext, archivio invariato: si adotta la modifica. */
+  | 'external-edit'
+  /** Copia (modalità copy) rimasta indietro rispetto all'archivio. */
+  | 'outdated'
+  /** Archivio e destinazione modificati entrambi: decide l'utente. */
+  | 'conflict'
+  /** CLAUDE.md senza import dell'archivio. */
+  | 'no-import'
+  /** Elemento spento di default ma ancora attivo qui (collegamento o voce globale da togliere). */
+  | 'off-default'
+
+export interface TargetStatus {
+  target: SyncTargetId
+  path: string
+  state: TargetState
+  mode?: LinkMode
+  detail?: string
+}
+
+export type SyncItemKind = 'skill' | 'instructions' | 'mcp'
+
+export interface ManagedItemStatus {
+  key: string
+  kind: SyncItemKind
+  name: string
+  ssotPath: string
+  ssotMissing: boolean
+  targets: TargetStatus[]
+  /** Copie omonime in destinazioni non scelte (es. ~/.codex/skills quando si usa ~/.agents/skills). */
+  duplicates: string[]
+  /** Informazioni che non richiedono azioni (es. Orca che riceve la modifica al prossimo avvio). */
+  notes?: string[]
+  /** Skill e MCP: acceso ovunque (on) o solo nei repo che lo accendono (off). */
+  default?: ItemDefault
+}
+
+export interface SyncStatus {
+  ssotPath: string
+  ssotExists: boolean
+  git: boolean
+  watching: boolean
+  checkedAt?: string
+  items: ManagedItemStatus[]
+  /** Collegamenti a file disponibili senza privilegi (symlink su Windows richiede Modalità sviluppatore). */
+  fileLinkMode: LinkMode
+  busy: boolean
+  error?: string
+  /** Repo con eccezioni registrate nell'archivio (M3). */
+  repos: RepoScopeStatus[]
+  /** Copie di skill dell'archivio rimesse nei repo (di solito da un installatore): caricate due volte o al posto del collegamento. */
+  reinstalled?: string[]
+}
+
+export type SyncOp = 'adopt' | 'link' | 'replace' | 'pull' | 'push' | 'stub' | 'retire' | 'unmanage' | 'restore' | 'scope' | 'unlink' | 'repo' | 'trust' | 'user' | 'uninstall' | 'rules'
+
+export interface SyncAction {
+  id: string
+  op: SyncOp
+  itemKey: string
+  target?: SyncTargetId
+  path: string
+  /** Descrizione leggibile (italiano). */
+  detail: string
+  /** Eseguibile dal riallineamento automatico. */
+  auto: boolean
+  /** Sposta qualcosa nel backup prima di scrivere. */
+  backup: boolean
+  /** Testo che verrà scritto (es. il nuovo rules.yaml), da mostrare in anteprima. */
+  preview?: string
+}
+
+export interface SyncPlan {
+  id: string
+  kind: 'adopt' | 'realign' | 'unmanage' | 'restore' | 'scope' | 'uninstall' | 'rules'
+  createdAt: string
+  actions: SyncAction[]
+  warnings: string[]
+  /** Informazioni sull'effetto, non avvisi (es. quanti suggerimenti darebbero le regole nuove). */
+  notes?: string[]
+}
+
+export interface SyncApplyResult {
+  applied: number
+  skipped: { id: string; reason: string }[]
+  failed: { id: string; error: string }[]
+  backupId?: string
+  committed: boolean
+}
+
+export interface SyncLogEntry {
+  at: string
+  source: 'utente' | 'watcher' | 'scansione'
+  op: SyncOp | 'commit' | 'conflict'
+  itemKey: string
+  path: string
+  ok: boolean
+  detail: string
+  backupId?: string
+}
+
+export interface BackupInfo {
+  id: string
+  createdAt: string
+  label: string
+  entries: { originalPath: string; kind: 'dir' | 'file' | 'link' | 'mcp' | 'value' | 'absent'; linkTarget?: string; mcpName?: string; keyPath?: string[] }[]
+}
+
+export interface AdoptCopy {
+  path: string
+  realPath: string
+  target?: SyncTargetId
+  /** Dove si trova, se non basta il percorso (es. "Orca·Claude", "progetto C:\\…"). */
+  label?: string
+  hash: string
+  mtime: string
+  linked: boolean
+  /** Copia dentro un progetto (skill locale da portare fuori). */
+  project?: string
+  /** Chi l'ha installata, se si sa. */
+  origin?: string
+  /** Versionata in git: toglierla dal repo è una modifica da committare. */
+  tracked?: boolean
+  /** Sorgente scritta nel repo (es. skills/ con .claude/skills e .agents/skills collegati): si legge, non si toglie. */
+  authored?: boolean
+}
+
+export interface AdoptCandidate {
+  key: string
+  kind: SyncItemKind
+  name: string
+  copies: AdoptCopy[]
+  identical: boolean
+  /** Destinazioni proposte, ricavate da dove l'elemento esiste oggi. */
+  defaultTargets: SyncTargetId[]
+  /** Motivo per cui non si può adottare così com'è (es. token in chiaro). */
+  blocked?: string
+  notes?: string[]
+  /**
+   * Elemento definito solo in alcuni progetti (voci MCP di ~/.claude.json, skill nelle cartelle dei repo):
+   * si propone spento di default, acceso solo lì.
+   */
+  projects?: string[]
+  /** Ignorato dall'utente (id adopt|<key> in suggestions-ignored.json): resta nell'elenco, nascosto. */
+  ignored?: boolean
+}
+
+export interface AdoptRequest {
+  key: string
+  /** realPath della copia da usare come sorgente. */
+  sourcePath: string
+  targets: SyncTargetId[]
+  /** Spento di default, acceso solo in questi progetti (eccezioni nel manifest). */
+  offExcept?: string[]
+}
+
+export interface SyncNotice {
+  level: 'info' | 'warn'
+  title: string
+  detail: string
+}
+
+// ---------------- Interruttori per progetto (M3) ----------------
+
+export type ItemDefault = 'on' | 'off'
+/** inherit: togli l'eccezione del repo e torna al default dell'elemento. */
+export type ScopeValue = 'on' | 'off' | 'inherit'
+
+export interface ScopeChange {
+  /**
+   * skill:<nome>, mcp:<nome>, plugin:<id> o codex:bundled-skills (le skill incluse con Codex, solo per l'utente).
+   * Plugin e skill fuori dall'archivio non passano dal manifest: si scrive nei file delle app.
+   */
+  key: string
+  /**
+   * Assente: cambia il default dell'elemento. Per l'archivio nel manifest; per plugin e skill fuori dall'archivio
+   * a livello utente (~/.claude/settings.json, ~/.codex/config.toml).
+   */
+  repo?: string
+  value: ScopeValue
+  /** Solo default di plugin e skill fuori dall'archivio: l'app a cui si applica (assente: tutte). */
+  app?: ScopeAppId
+  /**
+   * Solo plugin in un repo: per Claude scrive in .claude/settings.local.json anche se la chiave sta nel file condiviso,
+   * che resta com'è (il personale vince). Per una scelta che riguarda solo questa macchina.
+   */
+  personal?: boolean
+}
+
+/** Scope di un'installazione di un plugin di Claude Code (installed_plugins.json). */
+export type PluginScope = 'user' | 'project' | 'local'
+
+/**
+ * Disinstallazione di un plugin di Claude Code (solo Claude: per Codex non si sa quali file tocca).
+ * Senza scope e progetto: una operazione per ogni installazione del plugin, da spuntare.
+ */
+export interface UninstallRequest {
+  /** <nome>@<marketplace>, come in installed_plugins.json. */
+  id: string
+  scope?: PluginScope
+  /** Scope project e local: la cartella del progetto. */
+  project?: string
+}
+
+/** Motivi di "spenta" delle skill a livello utente, scritti dallo scanner. */
+export const USER_SKILL_OFF = 'skillOverrides "off" in settings.json'
+export const CODEX_SKILL_OFF = 'disattivata in [[skills.config]]'
+export const CODEX_BUNDLED_OFF = 'skill incluse spente ([skills.bundled])'
+/** Chiave di ScopeChange per le skill incluse con Codex (.system): [skills.bundled] enabled in ~/.codex/config.toml, solo per l'utente. */
+export const CODEX_BUNDLED_KEY = 'codex:bundled-skills'
+
+export type ScopeAppId = 'claude' | 'codex'
+
+export interface RepoScopeApp {
+  app: ScopeAppId
+  /** ok: lo stato reale corrisponde; align: c'è da scrivere; unsupported: l'app non ha un interruttore; conflict: c'è qualcosa di non gestito. */
+  state: 'ok' | 'align' | 'unsupported' | 'conflict'
+  detail?: string
+}
+
+export interface RepoScopeItem {
+  key: string
+  kind: 'skill' | 'mcp' | 'plugin'
+  name: string
+  default: ItemDefault
+  /** Per i plugin il default viene da ogni app e può differire (es. "Claude spento · Codex acceso"). */
+  defaultLabel?: string
+  /** Eccezione di questo repo: dal manifest per skill e MCP, dai file del progetto per i plugin. */
+  override?: 'on' | 'off'
+  active: boolean
+  apps: RepoScopeApp[]
+  /** Skill fuori dall'archivio con un'eccezione scritta nei file del repo (skillOverrides di Claude). */
+  outside?: boolean
+}
+
+export interface RepoScopeStatus {
+  repo: string
+  isGit: boolean
+  /** Worktree collegati (oltre al repo principale): ricevono gli stessi interruttori. */
+  worktrees: string[]
+  /** undefined: nessun interruttore Codex in uso qui, la fiducia non serve. */
+  codexTrusted?: boolean
+  items: RepoScopeItem[]
+  notes: string[]
+}
+
+export const DEFAULT_EXCLUDES = [
+  'node_modules', '.git', 'bin', 'obj', '.venv', 'venv', 'target', '.next', '.nuxt', 'dist', 'build', 'out',
+  'vendor', '__pycache__', '.gradle', '.idea', '.vs', 'coverage', '.turbo', '.cache', 'Pods', 'DerivedData'
+]
+
+export interface ScanStatus {
+  running: boolean
+  lastScanAt?: string
+  nextScanAt?: string
+  error?: string
+}
+
+/** Fase della scansione, per Poly: root solo per i progetti. */
+export interface ScanPhase {
+  step: 'claude' | 'orca' | 'codex' | 'projects'
+  root?: string
+}
+
+export interface ProfileProgress {
+  configHash: string
+  serverName: string
+  state: 'running' | 'done'
+  result?: McpProfileResult
+}
+
+export interface AppInfo {
+  version: string
+  platform: string
+  isPackaged: boolean
+  userDataPath: string
+  suggestedRoots: string[]
+  /** L'assistente AI si apre all'avvio. Falso solo negli screenshot di sviluppo senza il Claude Code finto: aprirlo avvierebbe quello vero. */
+  assistantAtStart: boolean
+}
+
+// ---------------- Copilota (M4) ----------------
+// Il Claude Code (Claude Agent SDK) o il Codex (codex app-server) installato sul PC, con il login dell'utente.
+// Legge tramite il server MCP di PolyContext; non scrive mai da sé.
+
+export const COPILOT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+export type CopilotEffort = (typeof COPILOT_EFFORTS)[number]
+
+/** Il motore dell'assistente: si sceglie per le conversazioni nuove, poi resta quello della conversazione. */
+export const COPILOT_ENGINES = ['claude', 'codex'] as const
+export type CopilotEngine = (typeof COPILOT_ENGINES)[number]
+
+export interface CopilotOptions {
+  engine: CopilotEngine
+  /** null finché non si sceglie: la prima conversazione chiede modello e ragionamento. */
+  model: string | null
+  effort: CopilotEffort | null
+}
+
+export interface CopilotModel {
+  value: string
+  displayName: string
+  efforts: CopilotEffort[]
+}
+
+/** Una riga della conversazione. Un evento con lo stesso id sostituisce la riga. */
+export type CopilotItem =
+  | { id: string; kind: 'user'; text: string; at: string }
+  /** Testo di Claude in markdown; cresce mentre arriva (done: false). */
+  | { id: string; kind: 'assistant'; text: string; done: boolean; at: string }
+  /** Uno strumento usato da Claude: summary è una riga leggibile. */
+  | { id: string; kind: 'tool'; name: string; summary: string; result: string | null; error: boolean; at: string }
+  | { id: string; kind: 'error'; text: string; at: string }
+  /** Nota dell'app: interrotto, conversazione riassunta, sessione ripartita. */
+  | { id: string; kind: 'info'; text: string; at: string }
+  /** Un piano proposto da Claude: l'utente lo vede in anteprima e lo applica, lo scarta o lo rigenera. */
+  | ({ id: string; kind: 'plan'; at: string } & CopilotPlan)
+
+/** Le richieste di piano che il copilota può fare: le stesse della UI, rifatte dall'app quando l'anteprima scade. */
+export type CopilotPlanRequest =
+  | { kind: 'scope'; changes: ScopeChange[] }
+  | { kind: 'adopt'; requests: AdoptRequest[] }
+  | { kind: 'unmanage'; keys: string[] }
+  | { kind: 'realign' }
+  | { kind: 'uninstall'; requests: UninstallRequest[] }
+  | { kind: 'rules'; change: RulesChange }
+
+/**
+ * Segnale locale del copilota, calcolato senza agente: quando vale la pena chiedere un'analisi.
+ * worth: skill doppie o candidati all'adozione nuovi, o almeno 5 suggerimenti nuovi dall'ultima analisi;
+ * low: qualcosa di nuovo, poco; none: niente di nuovo.
+ */
+export interface CopilotSignal {
+  level: 'none' | 'low' | 'worth'
+  /** Elementi considerati (suggerimenti, skill doppie, candidati all'adozione). */
+  items: number
+  /** Di questi, quanti non c'erano all'ultima analisi. */
+  fresh: number
+  reasons: string[]
+  lastAnalysis?: string
+  computedAt: string
+}
+
+/**
+ * ready: da decidere; expired: l'anteprima non c'è più (30 minuti, o l'app è stata riavviata), si rigenera;
+ * applied, discarded: decisi dall'utente. reported: l'esito è già arrivato a Claude.
+ */
+export interface CopilotPlan {
+  title: string
+  request: CopilotPlanRequest
+  plan: SyncPlan
+  status: 'ready' | 'expired' | 'applied' | 'discarded'
+  result?: SyncApplyResult
+  error?: string
+  reported?: boolean
+}
+
+/** Contesto occupato: tokens su max (oltre cui Claude Code compatta da solo). */
+export interface CopilotContext {
+  tokens: number
+  max: number
+  percent: number
+}
+
+/** Installazione o accesso partiti dal pulsante: running finché lavora; url è il link di accesso se il browser non si apre. */
+export interface CopilotSetup {
+  running: boolean
+  step: 'install' | 'login'
+  url: string | null
+  error: string | null
+}
+
+export interface CopilotState {
+  /** idle: aspetta un messaggio; running: il motore lavora; checking: cerca il motore; unavailable: manca il motore o l'accesso. */
+  status: 'checking' | 'idle' | 'running' | 'unavailable'
+  /** Perché non è disponibile, o l'ultimo errore grave. */
+  problem: string | null
+  /** Con status unavailable: cosa fa il pulsante. install scarica Claude Code e poi apre l'accesso; login solo l'accesso. */
+  fix: 'install' | 'login' | null
+  setup: CopilotSetup | null
+  /** Il motore della conversazione aperta (se è nuova, quello scelto per le nuove) e il suo eseguibile. */
+  engine: CopilotEngine
+  bin: { path: string; version: string | null } | null
+  /** Scelta per le conversazioni nuove (Impostazioni). */
+  options: CopilotOptions
+  /** Modello e ragionamento della conversazione aperta: fissati al primo messaggio. */
+  model: string | null
+  effort: CopilotEffort | null
+  sessionId: string | null
+  context: CopilotContext | null
+  items: CopilotItem[]
+}
+
+export interface CopilotArchived {
+  id: string
+  title: string
+  started: string | null
+  updated: string | null
+  messages: number
+  model: string | null
+  engine: CopilotEngine
+}
+
+/** Eventi dal main: lo stato senza righe, una riga nuova o cambiata, o la conversazione intera (nuova, ripresa). */
+export type CopilotEvent = { state: Omit<CopilotState, 'items'> } | { item: CopilotItem } | { reset: true; state: CopilotState }

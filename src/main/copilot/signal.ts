@@ -1,0 +1,78 @@
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import type { AdoptCandidate, CopilotSignal, SuggestionsResult } from '@shared/types'
+
+/**
+ * Segnale locale del copilota (M4): calcolato senza agente da quello che PolyContext ha già trovato
+ * (suggerimenti per progetto e per l'utente, skill doppie, candidati all'adozione). Conta solo le cose nuove
+ * rispetto all'ultima analisi, così non insiste su quello che l'utente ha già visto con il copilota.
+ */
+
+/** Suggerimenti nuovi oltre i quali un'analisi vale l'abbonamento. Skill doppie e candidati bastano da soli. */
+export const WORTH_SUGGESTIONS = 5
+
+const FILE = 'analysis.json'
+
+interface LastAnalysis {
+  at: string
+  ids: string[]
+}
+
+export async function readLastAnalysis(dir: string): Promise<LastAnalysis | null> {
+  try {
+    const v = JSON.parse(await fs.readFile(path.join(dir, FILE), 'utf8')) as LastAnalysis
+    return typeof v?.at === 'string' && Array.isArray(v.ids) ? v : null
+  } catch {
+    return null
+  }
+}
+
+/** Solo identificativi (repo|chiave|azione, adopt|chiave): niente testo delle conversazioni. */
+export async function writeLastAnalysis(dir: string, ids: string[]): Promise<void> {
+  await fs.mkdir(dir, { recursive: true })
+  const file = path.join(dir, FILE)
+  await fs.writeFile(`${file}.tmp`, JSON.stringify({ at: new Date().toISOString(), ids: [...new Set(ids)].sort() }))
+  await fs.rename(`${file}.tmp`, file)
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+export function computeSignal(sugg: SuggestionsResult, cands: AdoptCandidate[], last: LastAnalysis | null, now = new Date()): CopilotSignal & { ids: string[] } {
+  const seen = new Set(last?.ids ?? [])
+  const repoList = Object.values(sugg.byRepo)
+    .flat()
+    .filter((x) => !x.ignored)
+  const dup = repoList.filter((x) => x.duplicate)
+  const repo = repoList.filter((x) => !x.duplicate)
+  const user = sugg.user.filter((x) => !x.ignored)
+  const adopt = cands.filter((c) => !c.ignored && !c.blocked)
+  const groups = [
+    { ids: dup.map((x) => x.id), fresh: dup.filter((x) => !seen.has(x.id)) },
+    { ids: repo.map((x) => x.id), fresh: repo.filter((x) => !seen.has(x.id)) },
+    { ids: user.map((x) => x.id), fresh: user.filter((x) => !seen.has(x.id)) },
+    { ids: adopt.map((c) => `adopt|${c.key}`), fresh: adopt.filter((c) => !seen.has(`adopt|${c.key}`)) }
+  ]
+  const ids = groups.flatMap((g) => g.ids)
+  const [fDup, fRepo, fUser, fAdopt] = groups.map((g) => g.fresh.length)
+  const tag = (fresh: number, all: number) => (last && fresh < all ? ` (${fresh} nuovi)` : '')
+  const reasons: string[] = []
+  if (dup.length) reasons.push(`${plural(dup.length, 'skill doppia', 'skill doppie')} nei progetti, con lo stesso nome di una skill di un plugin acceso lì${tag(fDup, dup.length)}`)
+  if (repo.length) {
+    const repos = new Set(repo.map((x) => x.repo)).size
+    reasons.push(`${plural(repo.length, 'suggerimento', 'suggerimenti')} in ${plural(repos, 'progetto', 'progetti')}${tag(fRepo, repo.length)}`)
+  }
+  if (user.length) reasons.push(`${plural(user.length, 'elemento mai usato', 'elementi mai usati')} in nessun repo, da spegnere per l'utente${tag(fUser, user.length)}`)
+  if (adopt.length) reasons.push(`${plural(adopt.length, 'candidato', 'candidati')} all'adozione, copie dello stesso elemento in più posti${tag(fAdopt, adopt.length)}`)
+  const fresh = fDup + fRepo + fUser + fAdopt
+  const level = fDup > 0 || fAdopt > 0 || fRepo + fUser >= WORTH_SUGGESTIONS ? 'worth' : fresh > 0 ? 'low' : 'none'
+  return { level, items: ids.length, fresh, reasons, ...(last ? { lastAnalysis: last.at } : {}), computedAt: now.toISOString(), ids }
+}
+
+/** Il messaggio del pulsante Analizza: lo vede anche l'utente, nella chat. */
+export function analysisPrompt(s: CopilotSignal): string {
+  return [
+    'Analizza la mia configurazione e dimmi quali ottimizzazioni valgono di più.',
+    s.reasons.length ? `PolyContext ha già trovato, senza agente:\n${s.reasons.map((r) => `- ${r}`).join('\n')}` : 'PolyContext non ha trovato suggerimenti nuovi: guarda tu pesi, uso e duplicati.',
+    'Mettile in ordine di utilità (token risparmiati, rischio, quanto spesso uso quei progetti) e per ognuna di\' cosa faresti e perché. Se vedi uno schema che torna in più progetti, proponi una regola per rules.yaml invece di tanti interruttori. Non preparare piani finché non ti dico quali vuoi.'
+  ].join('\n\n')
+}

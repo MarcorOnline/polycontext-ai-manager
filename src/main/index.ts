@@ -1,0 +1,288 @@
+import os from 'node:os'
+import path from 'node:path'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron'
+import type { AdoptRequest, PluginScope, ScopeChange, Settings, UninstallRequest } from '@shared/types'
+import trayIconPath from '../../resources/tray.png?asset'
+import appIconPath from '../../resources/icon.png?asset'
+import { applyAutostart, launchedAtLogin } from './autostart'
+import { exists } from './core/fsutil'
+import { suggestProjectRoots } from './paths/resolver'
+import { CopilotError } from './copilot/chat'
+import { AppService } from './service'
+import { Mascot } from './mascot/mascot'
+
+let win: BrowserWindow | null = null
+let tray: Tray | null = null
+let quitting = false
+let service: AppService
+let mascot: Mascot | null = null
+
+// Solo sviluppo: cartella dati separata (test, snapshot) senza toccare quella reale.
+if (!app.isPackaged && process.env.POLYCONTEXT_USERDATA) app.setPath('userData', process.env.POLYCONTEXT_USERDATA)
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', () => showWindow())
+  void app.whenReady().then(start)
+}
+
+async function start(): Promise<void> {
+  app.setAppUserModelId('dev.polycontext.manager')
+  // Solo sviluppo: POLYCONTEXT_FAKE_COPILOT=1 sostituisce Claude Code con un motore finto (snapshot della UI).
+  const fake = !app.isPackaged && process.env.POLYCONTEXT_FAKE_COPILOT === '1' ? (await import('./copilot/fake')).fakeCopilot((t, r, p) => service.copilot.addPlan(t, r, p)) : undefined
+  service = new AppService(app.getPath('userData'), { version: app.getVersion(), copilot: fake })
+  await service.init()
+  registerIpc()
+  forwardEvents()
+  createTray()
+
+  const s = service.settings.get()
+  await applyAutostart(s.autostart).catch(() => undefined)
+
+  if (launchedAtLogin() && s.onboarded) {
+    // Avvio di sistema: niente finestra, priorità bassa, prima scansione dopo il ritardo configurato.
+    try {
+      os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL)
+    } catch {
+      // non disponibile su alcuni sistemi
+    }
+    service.schedule(s.autostartDelaySec)
+  } else if (!app.isPackaged && process.env.POLYCONTEXT_SNAPSHOT_DIR) {
+    showWindow()
+    const { runSnapshot } = await import('./devSnapshot')
+    await runSnapshot(win!, process.env.POLYCONTEXT_SNAPSHOT_DIR, () => service.scanNow(), mascot!, () => {
+      quitting = true
+      app.quit()
+    })
+  } else {
+    showWindow()
+    if (s.onboarded) {
+      const last = service.getStatus().lastScanAt
+      const stale = !last || Date.now() - Date.parse(last) > s.scanIntervalMin * 60_000
+      if (stale) void service.scanNow()
+      else service.schedule()
+    }
+  }
+}
+
+// La finestra chiusa resta in tray: il monitoraggio continua in background.
+app.on('window-all-closed', () => undefined)
+app.on('before-quit', () => {
+  quitting = true
+  service?.dispose()
+})
+
+function createWindow(): BrowserWindow {
+  const w = new BrowserWindow({
+    width: 1320,
+    height: 860,
+    minWidth: 960,
+    minHeight: 600,
+    show: false,
+    title: 'PolyContext',
+    icon: appIconPath,
+    autoHideMenuBar: true,
+    backgroundColor: '#0f1115',
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+  w.on('ready-to-show', () => w.show())
+  w.on('close', (e) => {
+    if (!quitting) {
+      e.preventDefault()
+      w.hide()
+    }
+  })
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  w.webContents.on('will-navigate', (e, url) => {
+    if (!process.env.ELECTRON_RENDERER_URL || !url.startsWith(process.env.ELECTRON_RENDERER_URL)) e.preventDefault()
+  })
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void w.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else void w.loadFile(path.join(__dirname, '../renderer/index.html'))
+  return w
+}
+
+function inBackground(): boolean {
+  return !win || win.isDestroyed() || !win.isVisible() || win.isMinimized() || !win.isFocused()
+}
+
+function showWindow(): void {
+  if (!win || win.isDestroyed()) win = createWindow()
+  else {
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  }
+}
+
+function createTray(): void {
+  const img = nativeImage.createFromPath(trayIconPath)
+  tray = new Tray(img.resize({ width: 16, height: 16 }))
+  tray.setToolTip('PolyContext')
+  tray.on('click', () => showWindow())
+  refreshTray()
+}
+
+function refreshTray(): void {
+  if (!tray) return
+  const st = service.getStatus()
+  const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : '—')
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Apri PolyContext', click: () => showWindow() },
+      { label: st.running ? 'Scansione in corso…' : 'Scansiona ora', enabled: !st.running, click: () => void service.scanNow() },
+      { type: 'separator' },
+      { label: `Ultima scansione: ${fmt(st.lastScanAt)}`, enabled: false },
+      { label: `Prossima: ${fmt(st.nextScanAt)}`, enabled: false },
+      { type: 'separator' },
+      {
+        label: 'Esci',
+        click: () => {
+          quitting = true
+          app.quit()
+        }
+      }
+    ])
+  )
+  tray.setToolTip(st.running ? 'PolyContext · scansione in corso' : 'PolyContext')
+}
+
+function send(channel: string, payload: unknown): void {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
+}
+
+function forwardEvents(): void {
+  // Poly: compare solo se la scansione parte mentre PolyContext non è davanti all'utente (tray, ridotta, altra finestra).
+  const snapshot = !app.isPackaged && !!process.env.POLYCONTEXT_SNAPSHOT_DIR
+  mascot = new Mascot({ onOpen: () => showWindow(), home: os.homedir() })
+  let polyRun = false
+  service.on('scanStatus', (s) => {
+    send('ev:scanStatus', s)
+    refreshTray()
+    if (s.running && !polyRun && !snapshot && service.settings.get().mascot && inBackground()) {
+      polyRun = true
+      mascot!.start()
+    } else if (!s.running && polyRun) {
+      polyRun = false
+      void service
+        .scanNews()
+        .catch(() => 0)
+        .then((news) => mascot!.finish({ news, error: !!s.error }))
+    }
+  })
+  service.on('scanPhase', (p) => polyRun && mascot!.phase(p))
+  service.on('inventory', (i) => send('ev:inventory', i))
+  service.on('profileProgress', (p) => send('ev:profileProgress', p))
+  service.on('skillUsage', (u) => send('ev:skillUsage', u))
+  service.on('copilot', (e) => send('ev:copilot', e))
+  service.sync.on('status', (s) => send('ev:syncStatus', s))
+  service.sync.on('notice', (n) => {
+    send('ev:syncNotice', n)
+    if (service.settings.get().sync.notify && Notification.isSupported()) {
+      new Notification({ title: `PolyContext · ${n.title}`, body: n.detail, icon: appIconPath, silent: n.level === 'info' }).show()
+    }
+  })
+}
+
+function registerIpc(): void {
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+  ipcMain.handle('app:info', async () => ({
+    version: app.getVersion(),
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    userDataPath: app.getPath('userData'),
+    suggestedRoots: await suggestProjectRoots(),
+    assistantAtStart: app.isPackaged || !process.env.POLYCONTEXT_SNAPSHOT_DIR || process.env.POLYCONTEXT_FAKE_COPILOT === '1'
+  }))
+  ipcMain.handle('settings:get', () => service.settings.get())
+  ipcMain.handle('settings:update', async (_e, patch: Partial<Settings>) => {
+    const prev = service.settings.get()
+    const next = await service.updateSettings(patch)
+    if (!next.mascot) mascot?.hide()
+    if (prev.autostart !== next.autostart) await applyAutostart(next.autostart).catch(() => undefined)
+    return next
+  })
+  ipcMain.handle('dialog:pickFolder', async () => {
+    const r = await dialog.showOpenDialog(win ?? undefined!, { properties: ['openDirectory', 'multiSelections'], title: 'Cartelle dei progetti' })
+    return r.canceled ? [] : r.filePaths
+  })
+  ipcMain.handle('inv:get', () => service.getInventory())
+  ipcMain.handle('scan:status', () => service.getStatus())
+  ipcMain.handle('scan:now', () => service.scanNow())
+  ipcMain.handle('profiles:get', () => service.getProfiles())
+  ipcMain.handle('usage:skills', () => service.getSkillUsage())
+  ipcMain.handle('rules:suggestions', () => service.getSuggestions())
+  ipcMain.handle('rules:ignore', (_e, id: unknown, ignored: unknown) => service.ignoreSuggestion(String(id), ignored === true))
+  ipcMain.handle('profiles:run', (_e, hashes: string[], force: boolean) => service.profile(hashes, force))
+  ipcMain.handle('sync:status', () => service.sync.getStatus())
+  ipcMain.handle('sync:verify', () => service.sync.verifyAndHeal('utente'))
+  ipcMain.handle('sync:candidates', () => service.adoptCandidates())
+  ipcMain.handle('sync:planAdopt', (_e, reqs: AdoptRequest[]) =>
+    service.sync.planAdopt(
+      (Array.isArray(reqs) ? reqs : [])
+        .filter((r) => r && typeof r.key === 'string' && typeof r.sourcePath === 'string')
+        .map((r) => ({ key: r.key, sourcePath: r.sourcePath, targets: strings(r.targets) as AdoptRequest['targets'], ...(Array.isArray(r.offExcept) ? { offExcept: strings(r.offExcept) } : {}) }))
+    )
+  )
+  ipcMain.handle('sync:planRealign', () => service.sync.planRealign())
+  ipcMain.handle('sync:planUnmanage', (_e, keys: unknown) => service.sync.planUnmanage(strings(keys)))
+  ipcMain.handle('sync:planRestore', (_e, id: unknown) => service.sync.planRestore(String(id)))
+  ipcMain.handle('sync:planScope', (_e, changes: unknown) =>
+    service.sync.planScope(
+      (Array.isArray(changes) ? changes : [])
+        .filter(
+          (x): x is ScopeChange =>
+            !!x && typeof x.key === 'string' && ['on', 'off', 'inherit'].includes(x.value) && (x.repo === undefined || typeof x.repo === 'string') && (x.app === undefined || x.app === 'claude' || x.app === 'codex')
+        )
+        .map((x) => ({ key: x.key, repo: x.repo, value: x.value, app: x.app, ...(x.personal === true ? { personal: true } : {}) }))
+    )
+  )
+  ipcMain.handle('sync:planUninstall', (_e, reqs: unknown) =>
+    service.sync.planUninstall(
+      (Array.isArray(reqs) ? reqs : [])
+        .filter((r): r is UninstallRequest => !!r && typeof r.id === 'string' && (r.scope === undefined || ['user', 'project', 'local'].includes(r.scope)) && (r.project === undefined || typeof r.project === 'string'))
+        .map((r) => ({ id: r.id, ...(r.scope ? { scope: r.scope as PluginScope } : {}), ...(r.project ? { project: r.project } : {}) }))
+    )
+  )
+  ipcMain.handle('sync:repoScope', (_e, repo: unknown) => service.sync.repoScope(String(repo)))
+  ipcMain.handle('sync:apply', (_e, planId: unknown, ids: unknown) => service.sync.apply(String(planId), strings(ids)))
+  ipcMain.handle('sync:log', () => service.sync.getLog(200))
+  ipcMain.handle('sync:backups', () => service.sync.getBackups())
+  // Copilota: gli errori attesi (CopilotError) arrivano al renderer come { error }, non come eccezioni IPC.
+  const guard = async <T>(fn: () => T | Promise<T>): Promise<T | { error: string }> => {
+    try {
+      return await fn()
+    } catch (e) {
+      if (!(e instanceof CopilotError)) console.error(e)
+      return { error: (e as Error).message }
+    }
+  }
+  ipcMain.handle('copilot:state', (_e, peek: unknown) => service.copilot.state(peek === true))
+  ipcMain.handle('copilot:models', (_e) => guard(() => service.copilot.models()))
+  ipcMain.handle('copilot:options', (_e, model: unknown, effort: unknown, engine: unknown) => guard(() => service.copilot.setOptions(model, effort, engine)))
+  ipcMain.handle('copilot:say', (_e, text: unknown, context: unknown) => guard(() => service.copilot.say(String(text ?? ''), typeof context === 'string' ? context : undefined)))
+  ipcMain.handle('copilot:analyze', (_e, context: unknown) => guard(() => service.copilotAnalyze(typeof context === 'string' ? context : undefined)))
+  ipcMain.handle('copilot:signal', () => service.copilotSignal())
+  ipcMain.handle('copilot:stop', () => guard(() => service.copilot.stop()))
+  ipcMain.handle('copilot:compact', () => guard(() => service.copilot.compact()))
+  ipcMain.handle('copilot:reset', () => guard(() => service.copilot.reset()))
+  ipcMain.handle('copilot:history', () => guard(() => service.copilot.history()))
+  ipcMain.handle('copilot:archived', (_e, id: unknown) => guard(() => service.copilot.archived(String(id))))
+  ipcMain.handle('copilot:resume', (_e, id: unknown) => guard(() => service.copilot.resume(String(id))))
+  ipcMain.handle('copilot:setup', (_e, cancel: unknown) => guard(() => service.copilot.setup(cancel === true)))
+  // I piani proposti da Claude si applicano solo da qui: un clic dell'utente sulla scheda della chat.
+  ipcMain.handle('copilot:applyPlan', (_e, id: unknown, ids: unknown) => guard(() => service.copilot.applyPlan(String(id), strings(ids))))
+  ipcMain.handle('copilot:discardPlan', (_e, id: unknown) => guard(() => service.copilot.discardPlan(String(id))))
+  ipcMain.handle('copilot:refreshPlan', (_e, id: unknown) => guard(() => service.copilot.refreshPlan(String(id))))
+  ipcMain.handle('shell:reveal', async (_e, p: string) => {
+    if (typeof p === 'string' && (await exists(p))) shell.showItemInFolder(p)
+  })
+}

@@ -1,0 +1,182 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
+import type { McpProfileResult, McpServerDef, McpToolCost, ProfileErrorKind, TokenWeight } from '@shared/types'
+import { maskSecrets, secretValues } from '../core/secrets'
+import { countOpenAI, estimateWeight } from '../core/tokens'
+import { killTree } from './killTree'
+
+export interface ProfileOptions {
+  timeoutMs: number
+  configHash: string
+  includePrompts?: boolean
+}
+
+class ProfileError extends Error {
+  constructor(public kind: ProfileErrorKind, message: string) {
+    super(message)
+  }
+}
+
+/** Espansione stile Claude: ${VAR} e ${VAR:-default}. */
+function expand(s: string, env: Record<string, string | undefined>): string {
+  return s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (_, k: string, def?: string) => env[k] ?? def ?? '')
+}
+
+function expandAll(def: McpServerDef): McpServerDef {
+  const env = process.env
+  const rec = (o?: Record<string, string>) => (o ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, expand(v, env)])) : undefined)
+  return {
+    ...def,
+    command: def.command && expand(def.command, env),
+    args: def.args?.map((a) => expand(a, env)),
+    env: rec(def.env),
+    cwd: def.cwd && expand(def.cwd, env),
+    url: def.url && expand(def.url, env),
+    headers: rec(def.headers)
+  }
+}
+
+const AUTH_HINT = /api[_ -]?key|unauthori[sz]ed|\b401\b|\b403\b|forbidden|invalid[_ ]token|missing.*(key|token|credential)|not authenticated|authenticat|oauth|credential/i
+
+function classify(err: unknown, stderr: string): { kind: ProfileErrorKind; message: string } {
+  if (err instanceof ProfileError) return { kind: err.kind, message: err.message }
+  const e = err as { code?: unknown; message?: string; name?: string }
+  const msg = String(e?.message ?? err)
+  if (e?.code === 'ENOENT' || /ENOENT|not recognized|spawn .* (ENOENT|EACCES)/i.test(msg)) return { kind: 'spawn', message: `comando non trovato: ${msg}` }
+  if (e?.code === 401 || e?.code === 403 || e?.name === 'UnauthorizedError' || AUTH_HINT.test(msg) || AUTH_HINT.test(stderr))
+    return { kind: 'auth', message: `credenziali mancanti o non valide (API key / OAuth): ${msg}` }
+  if (/Connection closed|exited|EPIPE/i.test(msg)) return { kind: 'spawn', message: `il server si è chiuso prima dell'handshake: ${msg}` }
+  return { kind: 'protocol', message: msg }
+}
+
+/**
+ * initialize → notifications/initialized → tools/list (→ prompts/list), poi chiusura dell'intero albero processi.
+ * Avvia processi: va chiamato solo su richiesta esplicita dell'utente.
+ */
+export async function profileServer(rawDef: McpServerDef, opts: ProfileOptions): Promise<McpProfileResult> {
+  const t0 = Date.now()
+  const def = expandAll(rawDef)
+  const env: Record<string, string> = { ...(def.env ?? {}) }
+  for (const name of def.envPassthrough ?? []) {
+    const v = process.env[name]
+    if (v !== undefined) env[name] = v
+  }
+  const secrets = secretValues(def, env)
+  const mask = (s: string) => maskSecrets(s, secrets)
+  let stderr = ''
+  let transport: Transport | undefined
+  let stdio: StdioClientTransport | undefined
+  const client = new Client({ name: 'polycontext-profiler', version: '0.1.0' }, { capabilities: {} })
+
+  const base = { configHash: opts.configHash, serverName: def.name, profiledAt: new Date().toISOString() }
+
+  const work = async (): Promise<McpProfileResult> => {
+    if (def.transport === 'stdio') {
+      if (!def.command) throw new ProfileError('unsupported', 'server stdio senza command')
+      stdio = new StdioClientTransport({ command: def.command, args: def.args ?? [], env, cwd: def.cwd, stderr: 'pipe' })
+      stdio.stderr?.on('data', (d: Buffer) => {
+        stderr = (stderr + d.toString()).slice(-4000)
+      })
+      transport = stdio
+      await client.connect(transport)
+    } else {
+      if (!def.url) throw new ProfileError('unsupported', 'server remoto senza url')
+      const headers: Record<string, string> = { ...(def.headers ?? {}) }
+      if (def.bearerTokenEnvVar) {
+        const tok = process.env[def.bearerTokenEnvVar]
+        if (!tok) throw new ProfileError('auth', `variabile ${def.bearerTokenEnvVar} non impostata nell'ambiente di PolyContext`)
+        headers.Authorization = `Bearer ${tok}`
+      }
+      const url = new URL(def.url)
+      const requestInit: RequestInit = { headers }
+      if (def.transport === 'sse') {
+        transport = new SSEClientTransport(url, { requestInit })
+        await client.connect(transport)
+      } else {
+        try {
+          transport = new StreamableHTTPClientTransport(url, { requestInit })
+          await client.connect(transport)
+        } catch (e) {
+          const code = (e as { code?: number }).code
+          if (code !== 404 && code !== 405) throw e
+          // Server legacy: ripiego su SSE, come indicato dalla specifica MCP.
+          await transport?.close().catch(() => {})
+          transport = new SSEClientTransport(url, { requestInit })
+          await client.connect(transport)
+        }
+      }
+    }
+
+    const tools: { name: string; description?: string; inputSchema: Record<string, unknown> }[] = []
+    let cursor: string | undefined
+    do {
+      const page = await client.listTools(cursor ? { cursor } : undefined)
+      tools.push(...(page.tools as typeof tools))
+      cursor = page.nextCursor
+    } while (cursor)
+
+    let promptsCount: number | undefined
+    if (opts.includePrompts !== false && client.getServerCapabilities()?.prompts) {
+      try {
+        promptsCount = (await client.listPrompts()).prompts.length
+      } catch {
+        // prompts/list facoltativo
+      }
+    }
+
+    const serverInfo = client.getServerVersion()
+    // Formato con cui Claude riceve i tool: si stima con o200k × fattore (count_tokens tolto l'11/12/2026).
+    const claudeDefs = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema ?? { type: 'object' } }))
+
+    const costs: McpToolCost[] = tools.map((t, i) => {
+      // Formato con cui Codex/OpenAI passa i tool al modello.
+      const openai = countOpenAI(JSON.stringify({ type: 'function', name: t.name, description: t.description ?? '', parameters: t.inputSchema }))
+      const weight: TokenWeight = { ...estimateWeight(JSON.stringify(claudeDefs[i])), openai }
+      return { name: t.name, description: t.description?.slice(0, 300), weight }
+    })
+    const total: TokenWeight = {
+      openai: costs.reduce((s, c) => s + c.weight.openai, 0),
+      claude: costs.reduce((s, c) => s + c.weight.claude, 0),
+      claudeExact: false
+    }
+    return {
+      ...base,
+      ok: true,
+      durationMs: Date.now() - t0,
+      serverInfo: { name: serverInfo?.name, version: serverInfo?.version },
+      tools: costs.sort((a, b) => b.weight.openai - a.weight.openai),
+      promptsCount,
+      total
+    }
+  }
+
+  let timer: NodeJS.Timeout | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ProfileError('timeout', `nessuna risposta entro ${Math.round(opts.timeoutMs / 1000)} s`)), opts.timeoutMs)
+  })
+
+  try {
+    return await Promise.race([work(), deadline])
+  } catch (err) {
+    const { kind, message } = classify(err, stderr)
+    return {
+      ...base,
+      ok: false,
+      errorKind: kind,
+      error: mask(message).slice(0, 600),
+      stderrTail: stderr ? mask(stderr).slice(-1500) : undefined,
+      durationMs: Date.now() - t0,
+      tools: [],
+      total: { openai: 0, claude: 0, claudeExact: false }
+    }
+  } finally {
+    clearTimeout(timer)
+    // Prima l'albero (nipoti inclusi), poi la chiusura ordinata del transport.
+    await killTree(stdio?.pid)
+    await client.close().catch(() => {})
+    await transport?.close().catch(() => {})
+  }
+}

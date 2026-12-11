@@ -1,0 +1,10 @@
+appId: dev.polycontext.manager
+productName: PolyContext
+directories: { output: dist, buildResources: resources }
+# Il Claude Code incluso nel SDK (circa 290 MB) non serve: il copilota usa quello installato sul PC.
+files: ["out/**", "resources/**", "package.json", "!node_modules/@anthropic-ai/claude-agent-sdk-*{,/**}"]
+asarUnpack: ["resources/**"]
+win: { target: nsis }
+nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true }
+mac: { target: dmg, category: public.app-category.developer-tools }
+linux: { target: [AppImage, deb], category: Development }

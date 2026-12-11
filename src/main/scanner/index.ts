@@ -1,0 +1,531 @@
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { USER_SKILL_OFF, type AppId, type DriftNote, type Instance, type Inventory, type Location, type McpServerDef, type ProjectInfo, type ProjectOverride, type ScanPhase } from '@shared/types'
+import { exists, isDir, listDirs, normalize, readJson, readText, realPath } from '../core/fsutil'
+import { resolvePaths, type ResolvedPaths } from '../paths/resolver'
+import { Collector } from './collector'
+import { parseClaudeMcpMap, parseCodexToml, type CodexConfig } from './parsers'
+
+export interface ScanOptions {
+  roots: string[]
+  excludeDirs: string[]
+  maxDepth: number
+  /** Limite di sicurezza sul numero di cartelle visitate. */
+  maxDirs?: number
+  /** Avvisa a ogni fase (per Poly, la mascotte): solo nomi di fase e cartelle root. */
+  onPhase?: (phase: ScanPhase) => void
+}
+
+export interface ScanResult {
+  inventory: Inventory
+  mcpDefs: Map<string, McpServerDef>
+}
+
+interface ClaudeSettings {
+  enabledPlugins?: Record<string, boolean>
+  deniedMcpServers?: { serverName?: string }[]
+  skillOverrides?: Record<string, unknown>
+}
+
+/** Valore di skillOverrides per una skill: le skill di claude.ai valgono anche col prefisso (es. anthropic-skills:pdf), verificato il 10/12/2026. */
+export function skillOverrideFor(map: Record<string, unknown> | undefined, inst: Pick<Instance, 'name' | 'source'>): unknown {
+  if (!map) return undefined
+  if (inst.name in map) return map[inst.name]
+  if (inst.source === 'claude.ai') for (const [k, v] of Object.entries(map)) if (k.endsWith(`:${inst.name}`)) return v
+  return undefined
+}
+
+interface ClaudeStateJson {
+  mcpServers?: Record<string, unknown>
+  projects?: Record<string, { mcpServers?: Record<string, unknown>; disabledMcpjsonServers?: string[]; enabledMcpjsonServers?: string[]; disabledMcpServers?: string[] }>
+}
+
+type PluginEntry = { scope?: string; installPath?: string; projectPath?: string }
+
+type OrcaState = { file: string; state: ClaudeStateJson }
+
+export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<ScanResult> {
+  const t0 = Date.now()
+  const P = paths ?? (await resolvePaths())
+  const c = new Collector(P.home)
+  const drift: DriftNote[] = []
+  const phase = (p: ScanPhase) => {
+    try {
+      opts.onPhase?.(p)
+    } catch {
+      // chi ascolta non ferma la scansione
+    }
+  }
+
+  // ---------------- Livello macchina ----------------
+  phase({ step: 'claude' })
+  for (const dir of P.machine.claudeManaged) {
+    const loc = c.location(`machine:claude:${dir}`, 'Claude Code · policy gestite', 'machine', dir, ['claude', 'orca-claude'], true)
+    c.mcp(parseClaudeMcpMap(await readJson(path.join(dir, 'managed-mcp.json'))), loc)
+    await c.instructions(path.join(dir, 'CLAUDE.md'), loc)
+    await c.skillsDir(path.join(dir, 'skills'), loc)
+  }
+  for (const dir of P.machine.codex) {
+    const loc = c.location(`machine:codex:${dir}`, 'Codex · configurazione di sistema', 'machine', dir, ['codex', 'orca-codex'], true)
+    for (const f of ['managed_config.toml', 'config.toml']) {
+      const t = await readText(path.join(dir, f))
+      if (t) c.mcp(parseCodexToml(t).mcp, loc)
+    }
+    await c.skillsDir(path.join(dir, 'skills'), loc)
+    await c.instructions(path.join(dir, 'AGENTS.md'), loc)
+  }
+
+  // ---------------- Livello utente ----------------
+  // Claude Desktop (chat): mcpServers ed estensioni installate
+  for (const cfg of P.claude.desktopConfigs) {
+    const variant = /claude-3p/i.test(cfg) ? ' (3p)' : ''
+    const loc = c.location(`user:claude-desktop:${cfg}`, `Claude Desktop${variant} · claude_desktop_config.json`, 'user', cfg, ['claude'])
+    c.mcp(parseClaudeMcpMap(await readJson(cfg)), loc)
+  }
+  for (const dataDir of P.claude.desktopDataDirs) await scanDesktopExtensions(c, dataDir)
+
+  // Claude Code (~/.claude) e le home Claude gestite da Orca: stessa struttura, consumatori diversi.
+  const claudeState = (await readJson<ClaudeStateJson>(P.claude.stateJson)) ?? {}
+  // Il .claude.json di ogni profilo Orca: lì finiscono i server spenti dal pannello /mcp della chat di Orca.
+  const orcaStates: OrcaState[] = []
+  for (const h of P.orca.claudeHomes) {
+    const file = path.join(h, '.claude.json')
+    const state = await readJson<ClaudeStateJson>(file)
+    if (state) orcaStates.push({ file, state })
+  }
+  const mainClaude = await scanClaudeHome(c, P.claude.home, P.claude.stateJson, 'claude', 'Claude', false)
+  if (P.orca.claudeHomes.length || P.orca.codexHomes.length) phase({ step: 'orca' })
+  for (const h of P.orca.claudeHomes) {
+    const id = orcaAccount(h)
+    const orca = await scanClaudeHome(c, h, path.join(h, '.claude.json'), 'orca-claude', `Orca · Claude (profilo ${id.slice(0, 8)})`, true, id)
+    drift.push(...compareClaudeHomes(mainClaude, orca))
+  }
+
+  // Codex (~/.codex) e le home Codex di Orca (una per account)
+  phase({ step: 'codex' })
+  const mainCodex = await scanCodexHome(c, P.codex.home, 'codex', 'Codex', false)
+  const agentsLoc = c.location('user:agents:skills', '~/.agents/skills', 'user', P.codex.agentsSkills, ['codex', 'orca-codex'])
+  await c.skillsDir(P.codex.agentsSkills, agentsLoc, { toggles: mainCodex.cfg?.skillToggles })
+  for (const h of P.orca.codexHomes) {
+    const id = orcaAccount(h)
+    const orcaCodex = await scanCodexHome(c, h, 'orca-codex', `Orca · Codex (account ${id.slice(0, 8)})`, true, id)
+    drift.push(...compareCodexHomes(mainCodex, orcaCodex))
+  }
+
+  // MCP "local scope" di Claude: definiti in ~/.claude.json per singolo progetto
+  for (const [proj, data] of Object.entries(claudeState.projects ?? {})) {
+    const parsed = parseClaudeMcpMap({ mcpServers: data.mcpServers ?? {} })
+    if (!parsed.length) continue
+    const p = path.normalize(proj)
+    const loc = c.location(`project:claude-local:${normalize(p)}`, 'Claude · MCP locali (~/.claude.json)', 'project', P.claude.stateJson, ['claude'], false, p)
+    c.mcp(parsed, loc)
+  }
+
+  // ---------------- Livello progetti ----------------
+  const trusted = new Set((mainCodex.cfg?.trustedProjects ?? []).map((p) => normalize(p)))
+  const projects: ProjectInfo[] = []
+  const exclude = new Set(opts.excludeDirs.map((d) => d.toLowerCase()))
+  let visited = 0
+  const maxDirs = opts.maxDirs ?? 60000
+  for (const root of opts.roots) {
+    phase({ step: 'projects', root })
+    if (!(await isDir(root))) {
+      c.issue(root, 'cartella root non trovata')
+      continue
+    }
+    const walk = async (dir: string, depth: number): Promise<void> => {
+      if (++visited > maxDirs) return
+      let ents: import('node:fs').Dirent[]
+      try {
+        ents = await fs.readdir(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      const names = new Set(ents.map((e) => e.name))
+      const markers = PROJECT_MARKERS.filter((m) => names.has(m))
+      if (markers.length) projects.push(await scanProject(c, dir, root, markers, claudeState, orcaStates, trusted))
+      if (depth >= opts.maxDepth) return
+      for (const e of ents) {
+        // Niente link (evita cicli e doppioni), niente cartelle nascoste o escluse.
+        if (!e.isDirectory() || e.isSymbolicLink()) continue
+        if (e.name.startsWith('.') || exclude.has(e.name.toLowerCase())) continue
+        await walk(path.join(dir, e.name), depth + 1)
+      }
+    }
+    await walk(root, 0)
+  }
+  if (visited > maxDirs) c.issue(opts.roots.join(', '), `scansione interrotta dopo ${maxDirs} cartelle: riduci la profondità o aggiungi esclusioni`)
+
+  // Collega i location "MCP locali" ai progetti trovati
+  for (const loc of c.locations.values()) {
+    if (!loc.id.startsWith('project:claude-local:')) continue
+    const proj = projects.find((p) => normalize(p.path) === normalize(loc.project ?? ''))
+    if (proj) proj.locationIds.push(loc.id)
+  }
+
+  const inventory: Inventory = {
+    scannedAt: new Date().toISOString(),
+    durationMs: Date.now() - t0,
+    platform: P.platform,
+    locations: [...c.locations.values()],
+    instances: c.instances,
+    entities: c.entities(),
+    projects,
+    issues: c.issues,
+    drift
+  }
+  return { inventory, mcpDefs: c.mcpDefs }
+}
+
+export const PROJECT_MARKERS = ['.git', 'AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md', '.mcp.json', '.claude', '.codex', '.agents', '.orca']
+
+// ---------------- Claude Desktop: estensioni (.mcpb / DXT) ----------------
+
+async function scanDesktopExtensions(c: Collector, dataDir: string): Promise<void> {
+  const extDir = path.join(dataDir, 'Claude Extensions')
+  const exts = await listDirs(extDir)
+  if (!exts.length) return
+  const loc = c.location(`user:claude-ext:${dataDir}`, 'Claude Desktop · estensioni', 'user', extDir, ['claude'])
+  for (const ext of exts) {
+    const manifest = await readJson<{ name?: string; server?: { mcp_config?: Record<string, unknown> } }>(path.join(ext, 'manifest.json'))
+    const cfg = manifest?.server?.mcp_config
+    if (!cfg) continue
+    const settings = await readJson<{ isEnabled?: boolean }>(path.join(dataDir, 'Claude Extensions Settings', `${path.basename(ext)}.json`))
+    const name = manifest?.name ?? path.basename(ext)
+    const parsed = parseClaudeMcpMap({ mcpServers: { [name]: cfg } }, { __dirname: ext })
+    for (const p of parsed) {
+      p.def.args = p.def.args?.map((a) => a.replace(/\$\{__dirname\}/g, ext))
+      p.def.command = p.def.command?.replace(/\$\{__dirname\}/g, ext)
+      if (settings?.isEnabled === false) {
+        p.enabled = false
+        p.disabledReason = 'estensione disattivata'
+      }
+    }
+    c.mcp(parsed, loc, `estensione:${name}`)
+  }
+}
+
+/** claude-profiles/<id>/home, codex-accounts/<id>/home → id del profilo o dell'account. */
+const orcaAccount = (home: string) => path.basename(path.dirname(home))
+
+// ---------------- Claude Code home ----------------
+
+interface ClaudeHomeScan {
+  home: string
+  settings?: ClaudeSettings
+  userMcp: string[]
+  pluginIds: Map<string, boolean>
+  instructionsHash?: string
+}
+
+async function scanClaudeHome(c: Collector, home: string, stateJson: string, app: AppId, label: string, readonly: boolean, account?: string): Promise<ClaudeHomeScan> {
+  const res: ClaudeHomeScan = { home, userMcp: [], pluginIds: new Map() }
+  if (!(await isDir(home))) return res
+  const consumers: AppId[] = [app]
+  const base = c.location(`user:${app}:${home}`, `${label} · ${shortHome(home)}`, 'user', home, consumers, readonly, undefined, account)
+  const skillsLoc = c.location(`user:${app}:skills:${home}`, `${label} · skills/`, 'user', path.join(home, 'skills'), consumers, readonly, undefined, account)
+
+  res.settings = await readJson<ClaudeSettings>(path.join(home, 'settings.json'))
+  const denied = new Set((res.settings?.deniedMcpServers ?? []).map((d) => d.serverName).filter(Boolean) as string[])
+
+  const instr = await c.instructions(path.join(home, 'CLAUDE.md'), base)
+  res.instructionsHash = instr?.contentHash
+  // skillOverrides "off" nei settings utente: la skill resta sul disco ma non entra nel contesto (un repo può riaccenderla con "on").
+  for (const s of await c.skillsDir(path.join(home, 'skills'), skillsLoc))
+    if (skillOverrideFor(res.settings?.skillOverrides, s) === 'off') {
+      s.enabled = false
+      s.disabledReason = USER_SKILL_OFF
+    }
+
+  const state = await readJson<ClaudeStateJson>(stateJson)
+  const userMcp = parseClaudeMcpMap({ mcpServers: state?.mcpServers ?? {} })
+  for (const m of userMcp) {
+    if (denied.has(m.name)) {
+      m.enabled = false
+      m.disabledReason = 'deniedMcpServers in settings.json'
+    }
+  }
+  res.userMcp = userMcp.map((m) => m.name)
+  if (userMcp.length) c.mcp(userMcp, c.location(`user:${app}:mcp:${stateJson}`, `${label} · MCP utente (.claude.json)`, 'user', stateJson, consumers, readonly, undefined, account))
+
+  // Plugin installati (installed_plugins.json v2: ogni voce è un array di installazioni)
+  const installed = await readJson<{ plugins?: Record<string, PluginEntry | PluginEntry[]> }>(path.join(home, 'plugins', 'installed_plugins.json'))
+  const pluginsLoc = c.location(`user:${app}:plugins:${home}`, `${label} · plugin`, 'user', path.join(home, 'plugins'), consumers, readonly, undefined, account)
+  for (const [id, raw] of Object.entries(installed?.plugins ?? {})) {
+    const entries = Array.isArray(raw) ? raw : [raw]
+    const entry = entries.find((e) => e.scope === 'user') ?? entries[0]
+    if (!entry?.installPath) continue
+    const declared = res.settings?.enabledPlugins?.[id]
+    const enabled = declared ?? true
+    if (declared === undefined) c.issue(path.join(home, 'settings.json'), `${label}: plugin ${id} installato ma non dichiarato in enabledPlugins (assunto attivo)`)
+    res.pluginIds.set(id, enabled)
+    const dir = entry.installPath
+    const children: Instance[] = []
+    if (await isDir(dir)) {
+      const pluginLoc = c.location(`user:${app}:plugin:${id}:${home}`, `${label} · plugin ${id}`, 'user', dir, consumers, readonly, undefined, account)
+      const skills = await c.skillsDir(path.join(dir, 'skills'), pluginLoc, { source: `plugin:${id}` })
+      const mcp = c.mcp(parseClaudeMcpMap(await readJson(path.join(dir, '.mcp.json')), { CLAUDE_PLUGIN_ROOT: dir }), pluginLoc, `plugin:${id}`)
+      children.push(...skills, ...mcp)
+      if (!enabled) for (const ch of children) {
+        ch.enabled = false
+        ch.disabledReason = 'plugin disattivato'
+      }
+    } else {
+      c.issue(dir, `plugin ${id}: cartella di installazione mancante`)
+    }
+    c.plugin(id, dir, pluginsLoc, enabled, children, await realPath(dir))
+  }
+  return res
+}
+
+// ---------------- Codex home ----------------
+
+interface CodexHomeScan {
+  home: string
+  cfg?: CodexConfig
+  instructionsHash?: string
+  /** Testo delle istruzioni globali, per riconoscere uno stub che rimanda a un altro AGENTS.md */
+  instructionsText?: string
+}
+
+async function scanCodexHome(c: Collector, home: string, app: AppId, label: string, readonly: boolean, account?: string): Promise<CodexHomeScan> {
+  const res: CodexHomeScan = { home }
+  if (!(await isDir(home))) return res
+  const consumers: AppId[] = [app]
+  const base = c.location(`user:${app}:${home}`, `${label} · ${shortHome(home)}`, 'user', home, consumers, readonly, undefined, account)
+  const cfgPath = path.join(home, 'config.toml')
+  const text = await readText(cfgPath)
+  if (text !== undefined) {
+    res.cfg = parseCodexToml(text)
+    if (res.cfg.parseError) c.issue(cfgPath, `config.toml non valido: ${res.cfg.parseError}`)
+    c.mcp(res.cfg.mcp, c.location(`user:${app}:mcp:${cfgPath}`, `${label} · config.toml`, 'user', cfgPath, consumers, readonly, undefined, account))
+  }
+  const override = path.join(home, 'AGENTS.override.md')
+  const instr = (await c.instructions(override, base)) ?? (await c.instructions(path.join(home, 'AGENTS.md'), base))
+  res.instructionsHash = instr?.contentHash
+  if (instr) res.instructionsText = (await readText(override)) ?? (await readText(path.join(home, 'AGENTS.md')))
+
+  const skillsLoc = c.location(`user:${app}:skills:${home}`, `${label} · skills/`, 'user', path.join(home, 'skills'), consumers, readonly, undefined, account)
+  await c.skillsDir(path.join(home, 'skills'), skillsLoc, { toggles: res.cfg?.skillToggles, bundledOff: res.cfg?.bundledSkills === false })
+
+  // Plugin: cache/<marketplace>/<nome>/<versione>/
+  const pluginsLoc = c.location(`user:${app}:plugins:${home}`, `${label} · plugin`, 'user', path.join(home, 'plugins'), consumers, readonly, undefined, account)
+  for (const p of res.cfg?.plugins ?? []) {
+    const [name, market] = p.id.split('@')
+    const dir = await latestVersionDir(path.join(home, 'plugins', 'cache', market ?? '', name))
+    const children: Instance[] = []
+    if (dir) {
+      const pluginLoc = c.location(`user:${app}:plugin:${p.id}:${home}`, `${label} · plugin ${p.id}`, 'user', dir, consumers, readonly, undefined, account)
+      children.push(...(await c.skillsDir(path.join(dir, 'skills'), pluginLoc, { source: `plugin:${p.id}` })))
+      children.push(...c.mcp(parseClaudeMcpMap(await readJson(path.join(dir, '.mcp.json'))), pluginLoc, `plugin:${p.id}`))
+      if (!p.enabled) for (const ch of children) {
+        ch.enabled = false
+        ch.disabledReason = 'plugin disattivato'
+      }
+    }
+    c.plugin(p.id, dir, pluginsLoc, p.enabled, children)
+  }
+  return res
+}
+
+async function latestVersionDir(dir: string): Promise<string | undefined> {
+  const subs = await listDirs(dir)
+  if (!subs.length) return undefined
+  const withTime = await Promise.all(subs.map(async (s) => ({ s, t: (await fs.stat(s)).mtimeMs })))
+  return withTime.sort((a, b) => b.t - a.t)[0].s
+}
+
+// ---------------- Progetto ----------------
+
+async function scanProject(
+  c: Collector,
+  dir: string,
+  root: string,
+  markers: string[],
+  claudeState: ClaudeStateJson,
+  orcaStates: OrcaState[],
+  trusted: Set<string>
+): Promise<ProjectInfo> {
+  const key = normalize(dir)
+  const locIds: string[] = []
+  const loc = (suffix: string, label: string, p: string, consumers: AppId[]): Location => {
+    const l = c.location(`project:${suffix}:${key}`, label, 'project', p, consumers, false, dir)
+    locIds.push(l.id)
+    return l
+  }
+  const claudeApps: AppId[] = ['claude', 'orca-claude']
+  const codexApps: AppId[] = ['codex', 'orca-codex']
+
+  // Istruzioni
+  const claudeInstr = loc('claude-instr', 'CLAUDE.md di progetto', dir, claudeApps)
+  for (const f of ['CLAUDE.md', 'CLAUDE.local.md', path.join('.claude', 'CLAUDE.md')]) await c.instructions(path.join(dir, f), claudeInstr, f.replace(/\\/g, '/'))
+  await c.instructions(path.join(dir, 'AGENTS.md'), loc('codex-instr', 'AGENTS.md di progetto', dir, codexApps), 'AGENTS.md')
+
+  // Skill
+  if (await isDir(path.join(dir, '.claude', 'skills'))) await c.skillsDir(path.join(dir, '.claude', 'skills'), loc('claude-skills', '.claude/skills', path.join(dir, '.claude', 'skills'), claudeApps))
+  if (await isDir(path.join(dir, '.agents', 'skills'))) await c.skillsDir(path.join(dir, '.agents', 'skills'), loc('agents-skills', '.agents/skills', path.join(dir, '.agents', 'skills'), codexApps))
+  if (await isDir(path.join(dir, '.codex', 'skills'))) await c.skillsDir(path.join(dir, '.codex', 'skills'), loc('codex-skills', '.codex/skills', path.join(dir, '.codex', 'skills'), ['codex']))
+
+  // MCP di progetto (Claude): .mcp.json, con approvazioni registrate in ~/.claude.json
+  const mcpJson = path.join(dir, '.mcp.json')
+  if (await exists(mcpJson)) {
+    const projState = findClaudeProject(claudeState, dir)
+    const disabled = new Set(projState?.disabledMcpjsonServers ?? [])
+    const parsed = parseClaudeMcpMap(await readJson(mcpJson), { CLAUDE_PROJECT_DIR: dir })
+    for (const p of parsed) if (disabled.has(p.name)) {
+      p.enabled = false
+      p.disabledReason = 'disabledMcpjsonServers in ~/.claude.json'
+    }
+    c.mcp(parsed, loc('mcp-json', '.mcp.json', mcpJson, claudeApps))
+  }
+  // MCP di progetto (Codex): .codex/config.toml, letto solo se il progetto è trusted
+  const codexToml = path.join(dir, '.codex', 'config.toml')
+  const t = await readText(codexToml)
+  if (t !== undefined) {
+    const cfg = parseCodexToml(t)
+    const isTrusted = trusted.has(key)
+    for (const m of cfg.mcp) if (!isTrusted) {
+      m.enabled = false
+      m.disabledReason = 'progetto non trusted in ~/.codex/config.toml'
+    }
+    c.mcp(cfg.mcp, loc('codex-toml', '.codex/config.toml', codexToml, ['codex']))
+  }
+
+  return {
+    path: dir,
+    name: path.basename(dir),
+    root,
+    isGit: markers.includes('.git'),
+    markers,
+    locationIds: [...new Set(locIds)].filter((id) => c.instances.some((i) => i.locationId === id)),
+    overrides: await projectOverrides(dir, claudeState, orcaStates, trusted.has(key))
+  }
+}
+
+/**
+ * Eccezioni del progetto su elementi definiti a livello utente: plugin e skill accesi o spenti
+ * nei settings di Claude, MCP spenti con /mcp (in Claude e nella chat di Orca), plugin e MCP accesi o spenti nel config.toml di Codex.
+ */
+async function projectOverrides(dir: string, claudeState: ClaudeStateJson, orcaStates: OrcaState[], codexTrusted: boolean): Promise<ProjectOverride[]> {
+  const out: ProjectOverride[] = []
+  const claudeApps: AppId[] = ['claude', 'orca-claude']
+  // settings.json prima, settings.local.json dopo: vince l'ultima (come in Claude Code).
+  const seen = new Map<string, number>()
+  const put = (o: ProjectOverride) => {
+    const k = `${o.apps.join(',')}|${o.kind}|${o.name.toLowerCase()}`
+    const i = seen.get(k)
+    if (i === undefined) seen.set(k, out.push(o) - 1)
+    else out[i] = o
+  }
+  for (const f of ['settings.json', 'settings.local.json']) {
+    const file = path.join(dir, '.claude', f)
+    const s = await readJson<{ enabledPlugins?: Record<string, unknown>; skillOverrides?: Record<string, unknown> }>(file)
+    for (const [id, v] of Object.entries(s?.enabledPlugins ?? {}))
+      if (typeof v === 'boolean') put({ apps: claudeApps, kind: 'plugin', name: id, value: v ? 'on' : 'off', file })
+    for (const [name, v] of Object.entries(s?.skillOverrides ?? {}))
+      if (v === 'on' || v === 'off' || v === 'name-only') put({ apps: claudeApps, kind: 'skill', name, value: v, file })
+  }
+  for (const name of findClaudeProject(claudeState, dir)?.disabledMcpServers ?? [])
+    put({ apps: ['claude'], kind: 'mcp', name, value: 'off', file: '~/.claude.json' })
+  for (const o of orcaStates)
+    for (const name of findClaudeProject(o.state, dir)?.disabledMcpServers ?? []) put({ apps: ['orca-claude'], kind: 'mcp', name, value: 'off', file: o.file })
+  const codexToml = path.join(dir, '.codex', 'config.toml')
+  const t = codexTrusted ? await readText(codexToml) : undefined
+  if (t) {
+    const cfg = parseCodexToml(t)
+    for (const p of cfg.plugins.filter((x) => x.explicit)) put({ apps: ['codex', 'orca-codex'], kind: 'plugin', name: p.id, value: p.enabled ? 'on' : 'off', file: codexToml })
+    // Solo le voci parziali (senza command/url) sono eccezioni a un server definito a livello utente.
+    for (const m of cfg.mcp)
+      if (!m.def.command && !m.def.url && m.partialEnabled !== undefined) put({ apps: ['codex', 'orca-codex'], kind: 'mcp', name: m.name, value: m.partialEnabled ? 'on' : 'off', file: codexToml })
+  }
+  return out
+}
+
+function findClaudeProject(state: ClaudeStateJson, dir: string) {
+  const k = normalize(dir)
+  for (const [p, v] of Object.entries(state.projects ?? {})) if (normalize(p) === k) return v
+  return undefined
+}
+
+// ---------------- Drift fra Claude/Codex e le copie gestite da Orca ----------------
+
+function compareClaudeHomes(main: ClaudeHomeScan, orca: ClaudeHomeScan): DriftNote[] {
+  const notes: DriftNote[] = []
+  const diffs: string[] = []
+  const ids = new Set([...main.pluginIds.keys(), ...orca.pluginIds.keys()])
+  for (const id of ids) {
+    const a = main.settings?.enabledPlugins?.[id]
+    const b = orca.settings?.enabledPlugins?.[id]
+    if (a !== b) diffs.push(`${id}: Claude=${fmt(a)} · Orca=${fmt(b)}`)
+  }
+  if (diffs.length)
+    notes.push({
+      title: 'Plugin abilitati diversamente fra Claude e Orca · Claude',
+      detail: diffs.join('\n'),
+      paths: [path.join(main.home, 'settings.json'), path.join(orca.home, 'settings.json')]
+    })
+  const so = (h: ClaudeHomeScan) => h.settings?.skillOverrides ?? {}
+  const skillDiffs = [...new Set([...Object.keys(so(main)), ...Object.keys(so(orca))])]
+    .filter((k) => so(main)[k] !== so(orca)[k])
+    .map((k) => `${k}: Claude=${String(so(main)[k] ?? '—')} · Orca=${String(so(orca)[k] ?? '—')}`)
+  if (skillDiffs.length)
+    notes.push({
+      title: 'Skill spente diversamente fra Claude e Orca · Claude',
+      detail: skillDiffs.join('\n'),
+      paths: [path.join(main.home, 'settings.json'), path.join(orca.home, 'settings.json')]
+    })
+  const onlyMain = main.userMcp.filter((n) => !orca.userMcp.includes(n))
+  const onlyOrca = orca.userMcp.filter((n) => !main.userMcp.includes(n))
+  if (onlyMain.length || onlyOrca.length)
+    notes.push({
+      title: 'MCP utente diversi fra Claude e Orca · Claude',
+      detail: [onlyMain.length ? `solo Claude: ${onlyMain.join(', ')}` : '', onlyOrca.length ? `solo Orca: ${onlyOrca.join(', ')}` : ''].filter(Boolean).join('\n'),
+      paths: [path.join(main.home, '..', '.claude.json'), path.join(orca.home, '.claude.json')]
+    })
+  return notes
+}
+
+function compareCodexHomes(main: CodexHomeScan, orca: CodexHomeScan): DriftNote[] {
+  const notes: DriftNote[] = []
+  const a = new Set(main.cfg?.mcp.map((m) => m.name) ?? [])
+  const b = new Set(orca.cfg?.mcp.map((m) => m.name) ?? [])
+  const onlyMain = [...a].filter((n) => !b.has(n))
+  const onlyOrca = [...b].filter((n) => !a.has(n))
+  if (onlyMain.length || onlyOrca.length)
+    notes.push({
+      title: 'MCP diversi fra Codex Desktop e Orca · Codex',
+      detail: [onlyMain.length ? `solo Codex: ${onlyMain.join(', ')}` : '', onlyOrca.length ? `solo Orca: ${onlyOrca.join(', ')}` : ''].filter(Boolean).join('\n'),
+      paths: [path.join(main.home, 'config.toml'), path.join(orca.home, 'config.toml')]
+    })
+  // [[skills.config]] per nome (quelle per percorso dipendono dalla home): l'ultima voce vince, come in Codex.
+  const toggles = (h: CodexHomeScan) => new Map((h.cfg?.skillToggles ?? []).filter((t) => t.name).map((t) => [t.name!, t.enabled]))
+  const ta = toggles(main)
+  const tb = toggles(orca)
+  const skillDiffs = [...new Set([...ta.keys(), ...tb.keys()])].filter((n) => (ta.get(n) ?? true) !== (tb.get(n) ?? true)).map((n) => `${n}: Codex=${fmt(ta.get(n))} · Orca=${fmt(tb.get(n))}`)
+  if (main.cfg && orca.cfg && main.cfg.bundledSkills !== orca.cfg.bundledSkills)
+    skillDiffs.push(`skill incluse ([skills.bundled]): Codex=${fmt(main.cfg.bundledSkills)} · Orca=${fmt(orca.cfg.bundledSkills)}`)
+  if (skillDiffs.length)
+    notes.push({
+      title: 'Skill spente diversamente fra Codex Desktop e Orca · Codex',
+      detail: skillDiffs.join('\n'),
+      paths: [path.join(main.home, 'config.toml'), path.join(orca.home, 'config.toml')]
+    })
+  // Uno stub che chiede di leggere l'AGENTS.md di Codex non è un drift: è il modo scelto per condividerlo.
+  const mainAgents = path.join(main.home, 'AGENTS.md').replace(/\\/g, '/').toLowerCase()
+  const pointsToMain = !!orca.instructionsText?.replace(/\\/g, '/').toLowerCase().includes(mainAgents)
+  if (main.instructionsHash && main.instructionsHash !== orca.instructionsHash && !pointsToMain)
+    notes.push({
+      title: orca.instructionsHash ? 'AGENTS.md globale diverso fra Codex e Orca · Codex' : 'Orca · Codex non vede l’AGENTS.md globale',
+      detail: `Codex legge ${path.join(main.home, 'AGENTS.md')}; Orca usa CODEX_HOME=${orca.home}.`,
+      paths: [path.join(main.home, 'AGENTS.md'), path.join(orca.home, 'AGENTS.md')]
+    })
+  return notes
+}
+
+function fmt(v: boolean | undefined): string {
+  return v === undefined ? '—' : v ? 'on' : 'off'
+}
+
+function shortHome(p: string): string {
+  return p.replace(/^.*[\\/](AppData[\\/]Roaming[\\/]orca)/i, '%APPDATA%\\orca').replace(/^C:\\Users\\[^\\]+/i, '~')
+}

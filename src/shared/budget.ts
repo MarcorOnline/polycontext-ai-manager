@@ -1,0 +1,205 @@
+// Conto del contesto e uso delle skill: funzioni pure, usate dal renderer (Progetti, Inventario) e dal motore delle regole nel main.
+import { USER_SKILL_OFF, type AppId, type Entity, type Instance, type Inventory, type Location, type McpProfileResult, type ProjectOverride, type SkillUsage, type SkillUse, type TokenWeight } from './types'
+
+export type ProfileMap = Map<string, McpProfileResult>
+
+export const isClaudeApp = (a: AppId) => a === 'claude' || a === 'orca-claude'
+
+/** Token rilevanti per l'app: Claude per Claude/Orca·Claude, o200k per Codex/Orca·Codex. */
+export function tokensFor(w: TokenWeight | undefined, app: AppId): { n: number; exact: boolean } | undefined {
+  if (!w) return undefined
+  return isClaudeApp(app) ? { n: w.claude, exact: w.claudeExact } : { n: w.openai, exact: true }
+}
+
+export function locMap(inv: Inventory): Map<string, Location> {
+  return new Map(inv.locations.map((l) => [l.id, l]))
+}
+
+export function instMap(inv: Inventory): Map<string, Instance> {
+  return new Map(inv.instances.map((i) => [i.id, i]))
+}
+
+/** Peso di un'istanza: per gli MCP viene dal profiler. */
+export function instanceWeight(i: Instance, profiles: ProfileMap): TokenWeight | undefined {
+  if (i.kind === 'mcp') {
+    const p = i.mcpConfigHash ? profiles.get(i.mcpConfigHash) : undefined
+    return p?.ok ? p.total : undefined
+  }
+  return i.weight
+}
+
+export function entityWeight(e: Entity, inv: Inventory, profiles: ProfileMap): TokenWeight | undefined {
+  if (e.kind !== 'mcp') return e.weight
+  const im = instMap(inv)
+  let best: TokenWeight | undefined
+  for (const id of e.instanceIds) {
+    const i = im.get(id)
+    if (!i?.enabled) continue
+    const w = instanceWeight(i, profiles)
+    if (w && (!best || w.openai > best.openai)) best = w
+  }
+  return best
+}
+
+export interface AppBudget {
+  app: AppId
+  total: TokenWeight
+  byKind: Record<'skill' | 'instructions' | 'mcp', TokenWeight & { count: number }>
+  mcpUnprofiled: number
+  /** Elementi utente accesi, spenti o ridotti dalle eccezioni del repo. */
+  overridesApplied: number
+  /** Skill caricate due volte dalla stessa app (stesso nome da location diverse). */
+  doubleLoaded: string[]
+  items: { inst: Instance; weight?: TokenWeight; loc: Location }[]
+}
+
+const zero = (): TokenWeight & { count: number } => ({ openai: 0, claude: 0, claudeExact: true, count: 0 })
+
+/**
+ * Cosa vede un'app a inizio sessione: livello macchina + utente (+ progetto se indicato).
+ * I plugin non si contano a parte: le loro skill e i loro MCP sono già istanze.
+ * extra: eccezioni simulate (suggerimenti), che si aggiungono a quelle del repo e vincono su di esse.
+ * Orca: una sessione usa un solo profilo o account (CLAUDE_CONFIG_DIR, CODEX_HOME). Con più account si conta
+ * quello che carica di più, e i doppioni di ognuno: le copie in account diversi non si sommano e non sono doppioni.
+ */
+export function appBudget(inv: Inventory, profiles: ProfileMap, app: AppId, projectPath?: string, extra: ProjectOverride[] = []): AppBudget {
+  const accounts = [...new Set(inv.locations.filter((l) => l.account && l.consumers.includes(app)).map((l) => l.account!))]
+  if (accounts.length < 2) return sessionBudget(inv, profiles, app, projectPath, extra)
+  const all = accounts.map((a) => sessionBudget(inv, profiles, app, projectPath, extra, a))
+  const n = (b: AppBudget) => tokensFor(b.total, app)?.n ?? 0
+  const top = all.reduce((m, b) => (n(b) > n(m) ? b : m))
+  return { ...top, doubleLoaded: [...new Set(all.flatMap((b) => b.doubleLoaded))] }
+}
+
+/** Una sessione dell'app: con account indicato, le location degli altri account di Orca restano fuori. */
+function sessionBudget(inv: Inventory, profiles: ProfileMap, app: AppId, projectPath: string | undefined, extra: ProjectOverride[], account?: string): AppBudget {
+  const locs = locMap(inv)
+  const byKind = { skill: zero(), instructions: zero(), mcp: zero() }
+  const seen = new Set<string>()
+  const names = new Map<string, number>()
+  const items: AppBudget['items'] = []
+  let mcpUnprofiled = 0
+  let overridesApplied = 0
+  const proj = projectPath?.toLowerCase()
+  const project = proj ? inv.projects.find((p) => p.path.toLowerCase() === proj) : undefined
+  const ov = new Map<string, ProjectOverride['value']>()
+  for (const o of [...(project?.overrides ?? []), ...extra]) if (o.apps.includes(app)) ov.set(`${o.kind}|${o.name.toLowerCase()}`, o.value)
+  for (const inst of inv.instances) {
+    if (inst.kind === 'plugin') continue
+    const loc = locs.get(inst.locationId)
+    if (!loc || !loc.consumers.includes(app)) continue
+    if (account && loc.account && loc.account !== account) continue
+    if (loc.level === 'project' && (!proj || loc.project?.toLowerCase() !== proj)) continue
+    // Eccezioni del repo: plugin (e quindi le sue skill e i suoi MCP), skill, MCP.
+    // skillOverrides vale anche per le skill del progetto (verificato il 10/12/2026); per gli MCP solo quelli utente.
+    let enabled = inst.enabled
+    let nameOnly = false
+    if ((loc.level !== 'project' || inst.kind === 'skill') && ov.size) {
+      const plugin = inst.source?.startsWith('plugin:') ? ov.get(`plugin|${inst.source.slice(7).toLowerCase()}`) : undefined
+      // /mcp chiama i server dei plugin "plugin:<plugin>:<server>".
+      const pluginMcp = inst.kind === 'mcp' && inst.source?.startsWith('plugin:') ? `mcp|plugin:${inst.source.slice(7).split('@')[0]}:${inst.name}`.toLowerCase() : ''
+      // skillOverrides non vale per le skill dei plugin (verificato il 10/12/2026).
+      const own = inst.kind === 'skill' && inst.source?.startsWith('plugin:') ? undefined : (ov.get(`${inst.kind}|${inst.name.toLowerCase()}`) ?? (pluginMcp ? ov.get(pluginMcp) : undefined))
+      if (plugin === 'off' && enabled) enabled = false
+      else if (plugin === 'on' && !enabled && inst.disabledReason === 'plugin disattivato') enabled = true
+      if (own === 'off') enabled = false
+      // "on" nel repo riaccende un MCP spento per l'utente, o una skill spenta con skillOverrides nei settings utente.
+      else if (own === 'on' && (inst.kind === 'mcp' || inst.disabledReason === USER_SKILL_OFF)) enabled = true
+      else if (own === 'name-only') nameOnly = true
+      if (enabled !== inst.enabled || nameOnly) overridesApplied++
+    }
+    if (!enabled) continue
+    const dedupe = `${inst.kind}|${inst.name.toLowerCase()}|${(inst.kind === 'mcp' ? inst.mcpConfigHash : inst.realPath)?.toLowerCase()}`
+    if (seen.has(dedupe)) continue
+    seen.add(dedupe)
+    if (inst.kind === 'skill') names.set(inst.name.toLowerCase(), (names.get(inst.name.toLowerCase()) ?? 0) + 1)
+    let w = instanceWeight(inst, profiles)
+    if (w && nameOnly) {
+      // Solo il nome in contesto: stima in proporzione ai caratteri di "- nome: descrizione".
+      const f = (inst.name.length + 2) / (inst.name.length + 4 + (inst.description?.length ?? 0))
+      w = { openai: Math.round(w.openai * f), claude: Math.round(w.claude * f), claudeExact: false }
+    }
+    items.push({ inst, weight: w, loc })
+    const k = byKind[inst.kind]
+    k.count++
+    if (!w) {
+      if (inst.kind === 'mcp') mcpUnprofiled++
+      continue
+    }
+    k.openai += w.openai
+    k.claude += w.claude
+    k.claudeExact &&= w.claudeExact
+  }
+  const total: TokenWeight = {
+    openai: byKind.skill.openai + byKind.instructions.openai + byKind.mcp.openai,
+    claude: byKind.skill.claude + byKind.instructions.claude + byKind.mcp.claude,
+    claudeExact: byKind.skill.claudeExact && byKind.instructions.claudeExact && byKind.mcp.claudeExact
+  }
+  return { app, total, byKind, mcpUnprofiled, overridesApplied, doubleLoaded: [...names].filter(([, n]) => n > 1).map(([k]) => k), items }
+}
+
+/** Nome confrontabile con l'inventario: senza prefisso del plugin ("plugin:skill"), minuscolo. */
+export const usageName = (s: string): string => s.toLowerCase().split(':').pop() ?? s.toLowerCase()
+
+const normDir = (p: string) => p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
+
+/** La cartella è il progetto o una sua sottocartella. */
+export function inProject(cwd: string, projectPath: string): boolean {
+  const c = normDir(cwd)
+  const p = normDir(projectPath)
+  return c === p || c.startsWith(`${p}\\`)
+}
+
+/** Sessioni che hanno usato ogni skill (nome normalizzato), solo nel progetto indicato se c'è. */
+export function skillUseCounts(usage: SkillUsage | undefined, family?: SkillUse['family'], projectPath?: string): Map<string, { n: number; last: string }> {
+  const out = new Map<string, { n: number; last: string }>()
+  if (!usage) return out
+  for (const u of usage.uses) {
+    if (family && u.family !== family) continue
+    if (projectPath && !inProject(u.cwd, projectPath)) continue
+    const k = usageName(u.skill)
+    const prev = out.get(k)
+    out.set(k, { n: (prev?.n ?? 0) + 1, last: prev && prev.last > u.t ? prev.last : u.t })
+  }
+  return out
+}
+
+/** Nome di un server MCP confrontabile fra inventario e cronologie: Claude sostituisce nei nomi ciò che non è lettera, cifra, - o _. */
+export const mcpUsageName = (s: string): string => s.toLowerCase().replace(/[^a-z0-9-]/g, '_')
+
+/** Nomi con cui un server MCP compare nelle cronologie: il suo, e per quelli dei plugin "plugin_<plugin>_<server>" (Claude). */
+export function mcpUsageKeys(name: string, source?: string): string[] {
+  const out = [mcpUsageName(name)]
+  if (source?.startsWith('plugin:')) out.push(mcpUsageName(`plugin_${source.slice(7).split('@')[0]}_${name}`))
+  return out
+}
+
+/** Sessioni che hanno chiamato ogni server MCP (nome di mcpUsageName), solo nel progetto indicato se c'è. */
+export function mcpUseCounts(usage: SkillUsage | undefined, family?: SkillUse['family'], projectPath?: string): Map<string, { n: number; last: string }> {
+  const out = new Map<string, { n: number; last: string }>()
+  for (const u of usage?.mcp ?? []) {
+    if (family && u.family !== family) continue
+    if (projectPath && !inProject(u.cwd, projectPath)) continue
+    const k = mcpUsageName(u.server)
+    const prev = out.get(k)
+    out.set(k, { n: (prev?.n ?? 0) + 1, last: prev && prev.last > u.t ? prev.last : u.t })
+  }
+  return out
+}
+
+/** Uso di un server MCP dell'inventario, sommando i nomi con cui compare. */
+export function mcpUseOf(counts: Map<string, { n: number; last: string }>, name: string, source?: string): { n: number; last: string } | undefined {
+  let r: { n: number; last: string } | undefined
+  for (const k of mcpUsageKeys(name, source)) {
+    const c = counts.get(k)
+    if (c) r = { n: (r?.n ?? 0) + c.n, last: r && r.last > c.last ? r.last : c.last }
+  }
+  return r
+}
+
+/** Sessioni aperte nel progetto (o sotto) nella finestra dell'uso, per famiglia di app. */
+export function sessionCounts(usage: SkillUsage | undefined, projectPath: string): Record<SkillUse['family'], number> {
+  const out = { claude: 0, codex: 0 }
+  for (const s of usage?.sessions ?? []) if (inProject(s.cwd, projectPath)) out[s.family]++
+  return out
+}

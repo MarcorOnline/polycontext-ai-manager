@@ -1,0 +1,530 @@
+import path from 'node:path'
+import { z } from 'zod'
+import type {
+  AdoptCandidate,
+  AppId,
+  CopilotPlanRequest,
+  Entity,
+  Instance,
+  Inventory,
+  ItemKind,
+  McpProfileResult,
+  RepoScopeStatus,
+  Rule,
+  RulesChange,
+  SkillUsage,
+  SuggestionsResult,
+  SyncPlan,
+  SyncStatus,
+  SyncTargetId,
+  TokenWeight
+} from '@shared/types'
+import { normalize, readJson, readText } from '../core/fsutil'
+import { maskSecrets } from '../core/secrets'
+import { mcpUseCounts } from '@shared/budget'
+
+/**
+ * Strumenti del copilota (M4) esposti dal server MCP di PolyContext.
+ * Quelli di lettura usano quello che l'app ha già rilevato e non avviano processi.
+ * Le cronologie delle chat arrivano solo come conteggi d'uso delle skill, mai come testo.
+ * Quelli di proposta (proponi_*) creano un piano in anteprima, che compare nella chat: non scrivono nulla.
+ * Lo applica solo l'utente, con un clic, come nelle altre viste.
+ */
+
+/** Quello che il copilota può leggere dell'app: un sottoinsieme del service, finto nei test. */
+export interface CopilotSource {
+  inventory(): Inventory | null
+  skillUsage(): Promise<SkillUsage>
+  suggestions(): Promise<SuggestionsResult>
+  profiles(): McpProfileResult[]
+  syncStatus(): Promise<SyncStatus>
+  repoScope(repo: string): Promise<RepoScopeStatus>
+  adoptCandidates(): Promise<AdoptCandidate[]>
+  /** Crea il piano e lo mostra nella chat. Non applica nulla. */
+  propose(title: string, req: CopilotPlanRequest): Promise<SyncPlan>
+}
+
+export interface CopilotTool {
+  name: string
+  description: string
+  input: z.ZodRawShape
+  run(args: Record<string, unknown>): Promise<unknown>
+}
+
+/** Errore da mostrare all'agente così com'è (argomento sbagliato, elemento inesistente). */
+export class ToolError extends Error {}
+
+/** Testo di un file letto per l'agente: al massimo questo, poi si tronca. */
+export const FILE_LIMIT = 20_000
+
+const KINDS = ['skill', 'mcp', 'instructions', 'plugin'] as const
+const TARGETS = ['claude', 'agents', 'codex', 'codex-agents', 'claude-md', 'mcp-claude', 'mcp-codex'] as const
+
+const list = z.array(z.string().min(1)).min(1).max(40)
+const WHEN = z
+  .object({ files: list.optional(), extensions: list.optional(), keywords: list.optional(), path: list.optional() })
+  .describe('condizioni sul repo: files, extensions, keywords, path')
+const RULE = z.object({
+  name: z.string().min(1).max(80),
+  when: WHEN.optional(),
+  unless: WHEN.optional(),
+  on: list.optional(),
+  off: list.optional(),
+  unused: z.number().int().min(1).max(30).optional(),
+  minSessions: z.number().int().min(1).optional(),
+  except: list.optional()
+})
+
+const title = z.string().min(3).max(120).describe('titolo breve del piano, in italiano, che dica cosa fa (es. "Spegni pdf in sito-cliente")')
+
+/** Quello che arriva a Claude da un piano: lo vede anche l'utente, nella chat, con le operazioni da spuntare. */
+function planReply(plan: SyncPlan) {
+  if (!plan.actions.length)
+    return { piano: 'nessuna operazione: è già tutto così, oppure la richiesta non si può fare', ...(plan.warnings.length ? { avvisi: plan.warnings } : {}) }
+  return {
+    piano: 'pronto in anteprima nella chat: l\'utente sceglie le operazioni e lo applica, lo scarta o lo rigenera. Non è ancora applicato.',
+    operazioni: plan.actions.slice(0, 40).map((a) => a.detail),
+    ...(plan.actions.length > 40 ? { altre: plan.actions.length - 40 } : {}),
+    conBackup: plan.actions.filter((a) => a.backup).length,
+    ...(plan.warnings.length ? { avvisi: plan.warnings } : {}),
+    ...(plan.notes?.length ? { effetto: plan.notes } : {}),
+    nota: 'Non ripetere l\'elenco delle operazioni: l\'utente lo vede. Riassumi in una frase cosa fa il piano e perché, e segnala gli avvisi.'
+  }
+}
+const APPS = ['claude', 'codex', 'orca-claude', 'orca-codex'] as const
+
+const clip = (s: string | undefined, n: number) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s)
+const tokens = (w?: TokenWeight) => (w ? { codex: w.openai, claude: w.claude, claudeStimato: !w.claudeExact } : undefined)
+
+function needInventory(src: CopilotSource): Inventory {
+  const inv = src.inventory()
+  if (!inv) throw new ToolError('Nessuna scansione disponibile: chiedi all\'utente di premere "Scansiona ora".')
+  return inv
+}
+
+/** Un progetto dell'inventario, dato il percorso (anche con / o \ e maiuscole diverse su Windows). */
+function findProject(inv: Inventory, p: string) {
+  const n = normalize(p)
+  const found = inv.projects.find((x) => normalize(x.path) === n)
+  if (!found) throw new ToolError(`"${p}" non è un progetto dell'inventario: usa i percorsi di panoramica.`)
+  return found
+}
+
+const inside = (child: string, parent: string) => {
+  const c = normalize(child)
+  const p = normalize(parent)
+  return c === p || c.startsWith(p.endsWith(path.sep) ? p : p + path.sep)
+}
+
+/** Testo di un file per l'agente: segreti mascherati, lunghezza limitata. */
+async function fileText(file: string): Promise<{ path: string; testo: string; troncato?: number } | undefined> {
+  const text = await readText(file)
+  if (text === undefined) return undefined
+  const masked = maskSecrets(text, [])
+  return masked.length > FILE_LIMIT ? { path: file, testo: masked.slice(0, FILE_LIMIT), troncato: masked.length } : { path: file, testo: masked }
+}
+
+function where(inv: Inventory, i: Instance) {
+  const loc = inv.locations.find((l) => l.id === i.locationId)
+  return {
+    percorso: i.path,
+    ...(i.linked ? { percorsoReale: i.realPath } : {}),
+    posizione: loc?.label,
+    livello: loc?.level,
+    ...(loc?.project ? { progetto: loc.project } : {}),
+    app: loc?.consumers,
+    ...(loc?.readonly ? { solaLettura: true } : {}),
+    attivo: i.enabled,
+    ...(i.disabledReason ? { perché: i.disabledReason } : {}),
+    ...(i.source ? { da: i.source } : {}),
+    ...(i.origin ? { installatoDa: i.origin } : {}),
+    ...(i.tracked ? { inGit: true } : {}),
+    hash: i.contentHash.slice(0, 12)
+  }
+}
+
+function row(inv: Inventory, e: Entity, byId: Map<string, Instance>) {
+  const insts = e.instanceIds.map((id) => byId.get(id)).filter((x): x is Instance => !!x)
+  const locs = insts.map((i) => inv.locations.find((l) => l.id === i.locationId))
+  const projects = [...new Set(locs.flatMap((l) => (l?.project ? [l.project] : [])))]
+  return {
+    chiave: e.key,
+    tipo: e.kind,
+    nome: e.name,
+    stato: e.status,
+    app: e.apps,
+    attivo: insts.some((i) => i.enabled),
+    livelli: [...new Set(locs.map((l) => l?.level).filter(Boolean))],
+    ...(projects.length ? { progetti: projects } : {}),
+    ...(insts.find((i) => i.source)?.source ? { da: insts.find((i) => i.source)!.source } : {}),
+    token: tokens(e.weight),
+    descrizione: clip(insts.find((i) => i.description)?.description, 120)
+  }
+}
+
+export function copilotTools(src: CopilotSource): CopilotTool[] {
+  return [
+    {
+      name: 'panoramica',
+      description:
+        "Riepilogo dell'ultima scansione di PolyContext: quanti elementi per tipo e stato, i progetti (con il loro percorso, da usare negli altri strumenti), gli elementi che pesano di più sul contesto, problemi e differenze fra Claude e Orca. Parti da qui.",
+      input: {},
+      async run() {
+        const inv = needInventory(src)
+        const count = (f: (e: Entity) => string) => inv.entities.reduce<Record<string, number>>((m, e) => ((m[f(e)] = (m[f(e)] ?? 0) + 1), m), {})
+        const byId = new Map(inv.instances.map((i) => [i.id, i]))
+        const heavy = inv.entities
+          .filter((e) => e.weight && e.instanceIds.some((id) => byId.get(id)?.enabled))
+          .sort((a, b) => b.weight!.openai - a.weight!.openai)
+          .slice(0, 15)
+          .map((e) => ({ chiave: e.key, app: e.apps, token: tokens(e.weight) }))
+        return {
+          scansione: inv.scannedAt,
+          elementiPerTipo: count((e) => e.kind),
+          elementiPerStato: count((e) => e.status),
+          progetti: inv.projects.map((p) => (p.isGit ? p.path : `${p.path} (senza git)`)),
+          piùPesanti: heavy,
+          problemi: { totale: inv.issues.length, primi: inv.issues.slice(0, 20).map((i) => `${i.path}: ${i.message}`) },
+          differenzeOrca: inv.drift.map((d) => ({ titolo: d.title, dettaglio: d.detail })),
+          note: "Le chiavi degli elementi sono tipo:nome (es. skill:pdf, mcp:github, plugin:x@marketplace). I token 'claude' sono stime quando claudeStimato è true."
+        }
+      }
+    },
+    {
+      name: 'elenca_elementi',
+      description:
+        "Elenca skill, server MCP, istruzioni e plugin rilevati, con stato (ok, collegato, duplicato, divergente), app che li vedono, livello (macchina, utente, progetto) e peso in token. Filtri facoltativi; 'progetto' tiene solo gli elementi che stanno dentro quel progetto (per ciò che è acceso in un repo usa interruttori_progetto).",
+      input: {
+        tipo: z.enum(KINDS).optional(),
+        app: z.enum(APPS).optional().describe('claude, codex, orca-claude, orca-codex'),
+        progetto: z.string().optional().describe('percorso di un progetto, come in panoramica'),
+        stato: z.enum(['ok', 'linked', 'duplicate', 'divergent']).optional(),
+        cerca: z.string().optional().describe('testo nel nome o nella descrizione'),
+        limite: z.number().int().min(1).max(500).optional().describe('massimo di righe, default 100')
+      },
+      async run(a) {
+        const inv = needInventory(src)
+        const byId = new Map(inv.instances.map((i) => [i.id, i]))
+        const project = typeof a.progetto === 'string' ? findProject(inv, a.progetto).path : undefined
+        const q = typeof a.cerca === 'string' ? a.cerca.toLowerCase() : undefined
+        const list = inv.entities.filter((e) => {
+          if (a.tipo && e.kind !== (a.tipo as ItemKind)) return false
+          if (a.app && !e.apps.includes(a.app as AppId)) return false
+          if (a.stato && e.status !== a.stato) return false
+          const insts = e.instanceIds.map((id) => byId.get(id)).filter((x): x is Instance => !!x)
+          if (project && !insts.some((i) => inside(i.path, project))) return false
+          if (q && !e.name.toLowerCase().includes(q) && !insts.some((i) => i.description?.toLowerCase().includes(q))) return false
+          return true
+        })
+        const limit = typeof a.limite === 'number' ? a.limite : 100
+        return { totale: list.length, ...(list.length > limit ? { mostrati: limit } : {}), elementi: list.slice(0, limit).map((e) => row(inv, e, byId)) }
+      }
+    },
+    {
+      name: 'dettaglio_elemento',
+      description:
+        "Tutto su un elemento: ogni copia con percorso, app, livello, progetto e stato; per una skill il testo di SKILL.md, per le istruzioni il file, per un plugin il README e il manifest, per un server MCP la definizione (segreti mascherati) e gli strumenti misurati dal profiler. I testi sono troncati a 20.000 caratteri.",
+      input: { chiave: z.string().describe('tipo:nome, es. skill:pdf') },
+      async run(a) {
+        const inv = needInventory(src)
+        const key = String(a.chiave)
+        const e = inv.entities.find((x) => x.key === key) ?? inv.entities.find((x) => x.key.toLowerCase() === key.toLowerCase())
+        if (!e) throw new ToolError(`Elemento "${key}" non trovato: usa elenca_elementi per le chiavi.`)
+        const insts = e.instanceIds.map((id) => inv.instances.find((i) => i.id === id)).filter((x): x is Instance => !!x)
+        const first = insts.find((i) => i.enabled) ?? insts[0]
+        const contenuto: Record<string, unknown> = {}
+        if (first) {
+          if (e.kind === 'skill') contenuto.skill = await fileText(path.join(first.path, 'SKILL.md'))
+          if (e.kind === 'instructions') contenuto.istruzioni = await fileText(first.path)
+          if (e.kind === 'plugin') {
+            contenuto.readme = (await fileText(path.join(first.path, 'README.md'))) ?? (await fileText(path.join(first.path, 'readme.md')))
+            const manifest = await readJson<Record<string, unknown>>(path.join(first.path, '.claude-plugin', 'plugin.json'))
+            if (manifest) contenuto.manifest = { nome: manifest.name, versione: manifest.version, descrizione: manifest.description }
+          }
+          if (e.kind === 'mcp') {
+            contenuto.definizione = first.mcp
+            const prof = first.mcpConfigHash ? src.profiles().find((p) => p.configHash === first.mcpConfigHash) : undefined
+            contenuto.profilo = prof
+              ? { ok: prof.ok, errore: prof.error, misurato: prof.profiledAt, token: tokens(prof.total), strumenti: prof.tools.map((t) => ({ nome: t.name, token: t.weight.openai, descrizione: clip(t.description, 160) })) }
+              : 'non misurato: il profiler si avvia solo dalla vista MCP, su richiesta dell\'utente'
+          }
+        }
+        const hashes = new Set(insts.map((i) => i.contentHash))
+        return {
+          ...row(inv, e, new Map(insts.map((i) => [i.id, i]))),
+          copie: insts.map((i) => where(inv, i)),
+          ...(hashes.size > 1 ? { nota: `Le copie hanno ${hashes.size} contenuti diversi: il testo mostrato è di ${first?.path}.` } : {}),
+          contenuto
+        }
+      }
+    },
+    {
+      name: 'interruttori_progetto',
+      description:
+        "Per un progetto: gli elementi gestiti da PolyContext e se sono accesi lì, per Claude e per Codex (default dell'elemento ed eccezione del repo), worktree, fiducia di Codex e note.",
+      input: { progetto: z.string().describe('percorso di un progetto, come in panoramica') },
+      async run(a) {
+        const p = findProject(needInventory(src), String(a.progetto))
+        return src.repoScope(p.path)
+      }
+    },
+    {
+      name: 'uso_skill',
+      description:
+        "Quante sessioni hanno usato ciascuna skill, e chiamato ciascun server MCP, negli ultimi 30 giorni, e quando l'ultima volta, ricavato dalle cronologie di Claude Code e Codex (solo nomi di skill e server, cartelle e orari: mai il testo delle conversazioni). Con 'progetto' conta solo le sessioni in quella cartella; con 'skill' una sola skill (e niente server MCP). I server dei plugin in Claude hanno il nome plugin_<plugin>_<server>.",
+      input: {
+        progetto: z.string().optional().describe('percorso di un progetto'),
+        skill: z.string().optional().describe('nome della skill, anche plugin:skill')
+      },
+      async run(a) {
+        const usage = await src.skillUsage()
+        const project = typeof a.progetto === 'string' ? findProject(needInventory(src), a.progetto).path : undefined
+        const skill = typeof a.skill === 'string' ? a.skill.toLowerCase() : undefined
+        const inScope = (cwd: string) => !project || inside(cwd, project)
+        const sessions = usage.sessions.filter((s) => inScope(s.cwd))
+        const by = new Map<string, { skill: string; app: Set<string>; sessioni: number; ultimoUso: string; cartelle: Set<string> }>()
+        for (const u of usage.uses) {
+          if (!inScope(u.cwd)) continue
+          if (skill && u.skill.toLowerCase() !== skill && !u.skill.toLowerCase().endsWith(`:${skill}`)) continue
+          const r = by.get(u.skill) ?? { skill: u.skill, app: new Set(), sessioni: 0, ultimoUso: u.t, cartelle: new Set() }
+          r.app.add(u.family)
+          r.sessioni++
+          if (u.t > r.ultimoUso) r.ultimoUso = u.t
+          r.cartelle.add(u.cwd)
+          by.set(u.skill, r)
+        }
+        return {
+          giorni: usage.days,
+          sessioniNelPeriodo: { claude: sessions.filter((s) => s.family === 'claude').length, codex: sessions.filter((s) => s.family === 'codex').length },
+          skill: [...by.values()]
+            .sort((x, y) => y.sessioni - x.sessioni)
+            .map((r) => ({ skill: r.skill, app: [...r.app], sessioni: r.sessioni, ultimoUso: r.ultimoUso, ...(project ? {} : { cartelle: [...r.cartelle].slice(0, 10) }) })),
+          ...(skill || !usage.mcp
+            ? {}
+            : {
+                serverMcp: [...mcpUseCounts(usage, undefined, project)].sort((x, y) => y[1].n - x[1].n).map(([server, c]) => ({ server, sessioni: c.n, ultimoUso: c.last }))
+              }),
+          nota: 'Una skill o un server MCP assente qui non è stato usato nel periodo. Il dato vale solo se le sessioni nel periodo sono abbastanza.'
+        }
+      }
+    },
+    {
+      name: 'suggerimenti',
+      description:
+        "I suggerimenti che PolyContext calcola già senza agente: per progetto (accendere o spegnere elementi secondo rules.yaml e l'uso) e per l'utente (elementi mai usati in nessun repo), con il motivo, l'effetto stimato sui token e le modifiche che servirebbero. Contiene anche le regole attive ed eventuali errori in rules.yaml.",
+      input: { progetto: z.string().optional().describe('percorso di un progetto: solo i suoi suggerimenti') },
+      async run(a) {
+        const r = await src.suggestions()
+        const project = typeof a.progetto === 'string' ? findProject(needInventory(src), a.progetto).path : undefined
+        const byRepo = project ? Object.fromEntries(Object.entries(r.byRepo).filter(([k]) => normalize(k) === normalize(project))) : r.byRepo
+        const slim = (list: SuggestionsResult['user']) =>
+          list.map(({ simulate: _s, ...x }) => x)
+        return {
+          calcolati: r.computedAt,
+          regole: r.rules,
+          perProgetto: Object.fromEntries(Object.entries(byRepo).map(([k, v]) => [k, slim(v)])),
+          ...(project ? {} : { perUtente: slim(r.user) }),
+          bloccati: r.stuck
+        }
+      }
+    },
+    {
+      name: 'profili_mcp',
+      description:
+        "I server MCP misurati dal profiler: esito, quanti strumenti espongono e quanti token pesano i loro schemi. Il profiler si avvia solo dalla vista MCP, su richiesta dell'utente: un server non misurato qui non c'è.",
+      input: {},
+      async run() {
+        return src.profiles().map((p) => ({
+          server: p.serverName,
+          ok: p.ok,
+          ...(p.ok ? {} : { errore: p.errorKind, dettaglio: clip(p.error, 300) }),
+          strumenti: p.tools.length,
+          token: tokens(p.total),
+          misurato: p.profiledAt
+        }))
+      }
+    },
+    {
+      name: 'stato_sincronizzazione',
+      description:
+        "Lo stato dell'archivio di PolyContext (~/polycontext): elementi gestiti, destinazioni collegate e il loro stato (mancante, link sbagliato, copia, conflitto…), repo con eccezioni.",
+      input: {},
+      async run() {
+        return src.syncStatus()
+      }
+    },
+    {
+      name: 'candidati_adozione',
+      description:
+        "Gli elementi che PolyContext potrebbe portare nell'archivio: skill, istruzioni e server MCP presenti in più posti o solo nei progetti, con le copie, se sono identiche, le destinazioni proposte e i motivi di blocco. Senza argomenti esclude quelli che l'utente ha scelto di ignorare e dà solo il numero di copie: con 'chiave' anche le copie, una per una.",
+      input: {
+        tipo: z.enum(['skill', 'instructions', 'mcp']).optional(),
+        chiave: z.string().optional().describe('un solo candidato, es. skill:pdf'),
+        ignorati: z.boolean().optional().describe('includi anche quelli ignorati dall\'utente')
+      },
+      async run(a) {
+        const list = (await src.adoptCandidates()).filter(
+          (c) => (a.ignorati === true || !c.ignored || c.key === a.chiave) && (!a.tipo || c.kind === a.tipo) && (!a.chiave || c.key === a.chiave)
+        )
+        return {
+          totale: list.length,
+          candidati: list.map((c) => ({
+            chiave: c.key,
+            identiche: c.identical,
+            destinazioniProposte: c.defaultTargets,
+            ...(c.projects?.length ? { soloNeiProgetti: c.projects } : {}),
+            ...(c.blocked ? { bloccato: c.blocked } : {}),
+            ...(c.notes?.length ? { note: a.chiave ? c.notes : c.notes.map((n) => clip(n, 160)) } : {}),
+            ...(c.ignored ? { ignorato: true } : {}),
+            // Senza chiave basta il numero di copie: l'elenco di un PC vero ha decine di candidati.
+            copie: !a.chiave ? c.copies.length : c.copies.map((x) => ({
+              percorso: x.path,
+              ...(x.label ? { dove: x.label } : {}),
+              hash: x.hash.slice(0, 12),
+              modificata: x.mtime,
+              ...(x.origin ? { installatoDa: x.origin } : {}),
+              ...(x.tracked ? { inGit: true } : {}),
+              ...(x.authored ? { sorgenteDelRepo: true } : {})
+            }))
+          }))
+        }
+      }
+    },
+    {
+      name: 'proponi_interruttori',
+      description:
+        "Prepara un piano per accendere o spegnere elementi: in un progetto (eccezione del repo) o come default per tutti. Vale per gli elementi gestiti dall'archivio (skill:, mcp:) e per plugin e skill fuori dall'archivio. Come il pulsante Applica della vista Progetti. Il piano compare nella chat in anteprima e lo applica l'utente.",
+      input: {
+        titolo: title,
+        modifiche: z
+          .array(
+            z.object({
+              chiave: z.string().describe("skill:<nome>, mcp:<nome>, plugin:<id>, o codex:bundled-skills per tutte le skill incluse con Codex insieme (solo per l'utente, senza progetto)"),
+              progetto: z.string().optional().describe('percorso del progetto; assente: cambia il default dell\'elemento per tutti'),
+              valore: z.enum(['on', 'off', 'inherit']).describe('inherit: togli l\'eccezione del progetto e torna al default'),
+              app: z.enum(['claude', 'codex']).optional().describe('solo per il default di plugin e skill fuori dall\'archivio: l\'app a cui si applica (assente: tutte)'),
+              personale: z
+                .boolean()
+                .optional()
+                .describe('solo plugin in un progetto: scrive in .claude/settings.local.json, che vale solo su questo PC e vince sul file condiviso del team')
+            })
+          )
+          .min(1)
+          .max(50)
+      },
+      async run(a) {
+        const inv = needInventory(src)
+        const changes = (a.modifiche as { chiave: string; progetto?: string; valore: 'on' | 'off' | 'inherit'; app?: 'claude' | 'codex'; personale?: boolean }[]).map((m) => ({
+          key: m.chiave,
+          ...(m.progetto ? { repo: findProject(inv, m.progetto).path } : {}),
+          value: m.valore,
+          ...(m.app ? { app: m.app } : {}),
+          ...(m.personale ? { personal: true } : {})
+        }))
+        return planReply(await src.propose(String(a.titolo), { kind: 'scope', changes }))
+      }
+    },
+    {
+      name: 'proponi_adozione',
+      description:
+        "Prepara un piano per portare nell'archivio di PolyContext skill, istruzioni o server MCP fra i candidati all'adozione (vedi candidati_adozione), come il pulsante della vista Sincronizzazione. Le copie installate diventano collegamenti all'archivio; ciò che si sovrascrive va nel backup. Senza 'sorgente' usa la copia più recente; senza 'destinazioni' quelle proposte; un candidato solo nei progetti resta spento di default e acceso solo lì.",
+      input: {
+        titolo: title,
+        elementi: z
+          .array(
+            z.object({
+              chiave: z.string().describe('chiave del candidato, es. skill:pdf'),
+              sorgente: z.string().optional().describe('percorso della copia da tenere, fra quelle di candidati_adozione con chiave'),
+              destinazioni: z.array(z.enum(TARGETS)).optional().describe('dove collegarlo; assente: quelle proposte'),
+              accesoSoloIn: z.array(z.string()).optional().describe('spento di default, acceso solo in questi progetti')
+            })
+          )
+          .min(1)
+          .max(30)
+      },
+      async run(a) {
+        const inv = needInventory(src)
+        const cands = new Map((await src.adoptCandidates()).map((c) => [c.key, c]))
+        const requests = (a.elementi as { chiave: string; sorgente?: string; destinazioni?: SyncTargetId[]; accesoSoloIn?: string[] }[]).map((el) => {
+          const c = cands.get(el.chiave)
+          if (!c) throw new ToolError(`"${el.chiave}" non è fra i candidati all'adozione: usa candidati_adozione.`)
+          if (c.blocked) throw new ToolError(`"${el.chiave}" non si può adottare: ${c.blocked}`)
+          const newest = [...c.copies].sort((x, y) => (y.mtime ?? '').localeCompare(x.mtime ?? ''))[0]
+          const source = el.sorgente ? c.copies.find((x) => normalize(x.path) === normalize(el.sorgente!) || normalize(x.realPath) === normalize(el.sorgente!)) : newest
+          if (!source) throw new ToolError(`"${el.sorgente}" non è una copia di ${el.chiave}: usa candidati_adozione con chiave.`)
+          const only = el.accesoSoloIn?.map((p) => findProject(inv, p).path) ?? c.projects
+          return { key: c.key, sourcePath: source.realPath, targets: el.destinazioni?.length ? el.destinazioni : c.defaultTargets, ...(only?.length ? { offExcept: only } : {}) }
+        })
+        return planReply(await src.propose(String(a.titolo), { kind: 'adopt', requests }))
+      }
+    },
+    {
+      name: 'proponi_fine_gestione',
+      description:
+        "Prepara un piano per smettere di gestire elementi dell'archivio: ogni destinazione torna una copia normale, l'archivio non li sincronizza più. Non cancella l'elemento dalle app.",
+      input: { titolo: title, chiavi: z.array(z.string()).min(1).max(50).describe('chiavi di elementi gestiti, come in stato_sincronizzazione') },
+      async run(a) {
+        return planReply(await src.propose(String(a.titolo), { kind: 'unmanage', keys: a.chiavi as string[] }))
+      }
+    },
+    {
+      name: 'proponi_disinstallazione',
+      description:
+        "Prepara un piano per disinstallare plugin di Claude Code (solo Claude: per Codex non è possibile). Una operazione per installazione: utente, progetto condiviso (.claude/settings.json) o progetto personale (.claude/settings.local.json). Applicarlo esegue `claude plugin uninstall <id> --scope <scope> --keep-data` dopo aver copiato nel backup i file che cambia; si ripristina dalla vista Sincronizzazione. Per non caricarlo solo in un progetto o per l'utente basta spegnerlo (proponi_interruttori): proponi la disinstallazione quando il plugin non serve più.",
+      input: {
+        titolo: title,
+        plugin: z
+          .array(
+            z.object({
+              id: z.string().describe('id del plugin, <nome>@<marketplace> (la chiave plugin:<id> senza il prefisso)'),
+              scope: z.enum(['user', 'project', 'local']).optional().describe('assente: tutte le installazioni del plugin, una operazione ciascuna'),
+              progetto: z.string().optional().describe('scope project o local: la cartella del progetto')
+            })
+          )
+          .min(1)
+          .max(20)
+      },
+      async run(a) {
+        const requests = (a.plugin as { id: string; scope?: 'user' | 'project' | 'local'; progetto?: string }[]).map((p) => ({
+          id: p.id.replace(/^plugin:/, ''),
+          ...(p.scope ? { scope: p.scope } : {}),
+          ...(p.progetto ? { project: p.progetto } : {})
+        }))
+        return planReply(await src.propose(String(a.titolo), { kind: 'uninstall', requests }))
+      }
+    },
+    {
+      name: 'proponi_regole',
+      description: [
+        "Prepara un piano per modificare ~/polycontext/rules.yaml, le regole con cui PolyContext calcola i suggerimenti per progetto (accendere o spegnere elementi). Le regole non scrivono nulla: producono suggerimenti, che l'utente applica dalla vista Progetti. Le regole attuali sono in suggerimenti.regole; se il file manca vale la predefinita «Skill mai usate».",
+        'Formato di una regola: name (unico, identifica la regola); when e unless con files (glob dalla radice del repo, es. "artisan", "**/*.csproj"), extensions (es. "php", fino a 4 livelli), keywords (testo in README, AGENTS.md, CLAUDE.md e nei manifest dei pacchetti), path (glob sul percorso del repo); on e off con skill:<nome>, mcp:<nome>, plugin:<id>, anche con *; unused (giorni da 1 a 30, solo con off: non usata nel repo) e minSessions (solo con unused); except. Chiavi diverse valgono insieme, i valori di una lista sono alternative.',
+        "Sullo stesso elemento vince la prima regola: le nuove vanno in fondo, usa ordine per cambiarlo. Un'eccezione già scritta nel repo vince sulle regole su file, estensioni, parole chiave e percorso.",
+        "Il piano scrive il file intero, dopo averne messo la versione attuale nel backup, e si ripristina dalla vista Sincronizzazione. Nell'anteprima c'è il testo del file e quanti suggerimenti darebbero le regole proposte: se una regola non ne dà nessuno, dillo all'utente."
+      ].join(' '),
+      input: {
+        titolo: title,
+        regole: z.array(RULE).max(30).optional().describe('regole nuove, o che sostituiscono quella con lo stesso name'),
+        togli: z.array(z.string()).max(30).optional().describe('name delle regole da togliere'),
+        ordine: z.array(z.string()).max(60).optional().describe("name nell'ordine voluto: vanno in cima così, le altre seguono come prima")
+      },
+      async run(a) {
+        const change: RulesChange = {
+          ...(Array.isArray(a.regole) && a.regole.length ? { set: a.regole as Rule[] } : {}),
+          ...(Array.isArray(a.togli) && a.togli.length ? { remove: a.togli as string[] } : {}),
+          ...(Array.isArray(a.ordine) && a.ordine.length ? { order: a.ordine as string[] } : {})
+        }
+        if (!change.set && !change.remove && !change.order) throw new ToolError('Serve almeno una fra regole, togli e ordine.')
+        return planReply(await src.propose(String(a.titolo), { kind: 'rules', change }))
+      }
+    },
+    {
+      name: 'proponi_riallineamento',
+      description:
+        "Prepara un piano per rimettere in ordine le destinazioni degli elementi gestiti (collegamenti mancanti o sbagliati, copie al posto dei collegamenti, conflitti), come \"Riallinea\" nella vista Sincronizzazione.",
+      input: { titolo: title },
+      async run(a) {
+        return planReply(await src.propose(String(a.titolo), { kind: 'realign' }))
+      }
+    }
+  ]
+}

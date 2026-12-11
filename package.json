@@ -1,0 +1,43 @@
+{
+  "name": "polycontext-ai-manager",
+  "productName": "PolyContext",
+  "version": "0.6.1",
+  "description": "Monitora, sincronizza e ottimizza skill, plugin, istruzioni e server MCP tra Claude Desktop, Codex Desktop e Orca.",
+  "author": "Marco Rinaldi",
+  "license": "MIT",
+  "main": "./out/main/index.js",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "vitest run",
+    "scan": "vite-node --config vitest.config.mts scripts/scan-cli.ts",
+    "sync:dry": "vite-node --config vitest.config.mts scripts/sync-dry.ts",
+    "dist": "electron-vite build && electron-builder"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.341",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "js-tiktoken": "^1.0.21",
+    "smol-toml": "^1.9.1",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vite-node": "^6.0.0",
+    "vitest": "^5.1.2"
+  }
+}

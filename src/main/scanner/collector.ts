@@ -1,0 +1,231 @@
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { CODEX_BUNDLED_OFF, CODEX_SKILL_OFF, type AppId, type Entity, type EntityStatus, type Instance, type ItemKind, type Level, type Location, type McpServerDef, type ScanIssue, type TokenWeight } from '@shared/types'
+import { contentHash, exists, isDir, linkInfo, normalize, readText, sha256 } from '../core/fsutil'
+import { maskDef } from '../core/secrets'
+import { addWeights, estimateWeight } from '../core/tokens'
+import { isTracked } from '../core/gitIndex'
+import { originText, skillOrigin } from './origin'
+import { mcpConfigHash, mcpShapeHash, parseFrontmatter, resolveInstructions, type ParsedMcp } from './parsers'
+
+const SKILL_CONTAINERS = new Set(['synced', '.system'])
+const SKIP_IN_SKILLS = new Set(['.trash', '.staging', 'node_modules', '.git'])
+
+export interface SkillToggle {
+  name?: string
+  path?: string
+  enabled: boolean
+}
+
+/** Accumula location e istanze durante la scansione. */
+export class Collector {
+  locations = new Map<string, Location>()
+  instances: Instance[] = []
+  issues: ScanIssue[] = []
+  /** Definizioni MCP con i segreti reali: restano nel main process per il profiler. */
+  mcpDefs = new Map<string, McpServerDef>()
+
+  constructor(private home: string) {}
+
+  location(id: string, label: string, level: Level, p: string, consumers: AppId[], readonly = false, project?: string, account?: string): Location {
+    const existing = this.locations.get(id)
+    if (existing) return existing
+    const loc: Location = { id, label, level, path: p, consumers, readonly, project }
+    if (account) loc.account = account
+    this.locations.set(id, loc)
+    return loc
+  }
+
+  issue(p: string, message: string): void {
+    this.issues.push({ path: p, message })
+  }
+
+  private id(kind: ItemKind, loc: Location, name: string, p: string): string {
+    return sha256(`${kind}|${loc.id}|${name}|${p}`).slice(0, 16)
+  }
+
+  /**
+   * Cartella di skill: ogni sottocartella con SKILL.md. Si scende solo nei contenitori noti
+   * (`synced/<bucket>/` di Claude, `.system/` di Codex): le app non caricano skill annidate altrove.
+   */
+  async skillsDir(dir: string, loc: Location, opts: { source?: string; toggles?: SkillToggle[]; bundledOff?: boolean } = {}, inContainer = false): Promise<Instance[]> {
+    const out: Instance[] = []
+    let ents: import('node:fs').Dirent[]
+    try {
+      ents = await fs.readdir(dir, { withFileTypes: true })
+    } catch {
+      return out
+    }
+    for (const e of ents) {
+      const sub = path.join(dir, e.name)
+      if (SKIP_IN_SKILLS.has(e.name)) continue
+      if (e.isSymbolicLink() && !(await isDir(sub))) {
+        // Tipico: symlink relativo visto attraverso una junction (es. la home Claude di Orca).
+        // fs.access su Windows controlla il reparse point, non il bersaglio: serve stat.
+        const broken = await fs.stat(sub).then(
+          () => false,
+          () => true
+        )
+        if (broken) this.issue(sub, `link non risolvibile da «${loc.label}»: la skill «${e.name}» non è visibile qui`)
+        continue
+      }
+      if (!e.isDirectory() && !e.isSymbolicLink()) continue
+      if (await exists(path.join(sub, 'SKILL.md'))) {
+        const inst = await this.skill(sub, loc, opts)
+        if (inst) out.push(inst)
+      } else if (inContainer || SKILL_CONTAINERS.has(e.name)) {
+        const source = opts.source ?? (e.name === '.system' ? 'system' : e.name === 'synced' ? 'claude.ai' : undefined)
+        // contenitore → bucket → skill: al massimo due livelli extra.
+        out.push(...(await this.skillsDir(sub, loc, { ...opts, source }, !inContainer)))
+      }
+    }
+    return out
+  }
+
+  async skill(dir: string, loc: Location, opts: { source?: string; toggles?: SkillToggle[]; bundledOff?: boolean } = {}): Promise<Instance | undefined> {
+    const file = path.join(dir, 'SKILL.md')
+    const text = await readText(file)
+    if (text === undefined) return undefined
+    const fm = parseFrontmatter(text)
+    const name = fm.name ?? path.basename(dir)
+    const { real, linked } = await linkInfo(dir)
+    // Come Codex: le voci si applicano in ordine, l'ultima che corrisponde vince.
+    const toggle = opts.toggles?.filter((t) => (t.name && t.name === name) || (t.path && normalize(t.path).startsWith(normalize(dir)))).pop()
+    // [skills.bundled] enabled = false: Codex non carica le skill incluse, e [[skills.config]] non le riaccende.
+    const bundledOff = opts.bundledOff && opts.source === 'system'
+    const enabled = bundledOff ? false : toggle ? toggle.enabled : true
+    const inst: Instance = {
+      id: this.id('skill', loc, name, dir),
+      kind: 'skill',
+      name,
+      locationId: loc.id,
+      path: dir,
+      realPath: real,
+      linked,
+      contentHash: contentHash(text),
+      enabled,
+      disabledReason: enabled ? undefined : bundledOff ? CODEX_BUNDLED_OFF : CODEX_SKILL_OFF,
+      description: fm.description,
+      // Sempre in contesto: solo nome e descrizione; il corpo si carica quando la skill viene invocata.
+      weight: estimateWeight(`- ${name}: ${fm.description ?? ''}`),
+      onDemandWeight: estimateWeight(fm.body),
+      source: opts.source
+    }
+    if (loc.level === 'project') {
+      // Skill locale: chi l'ha installata e se è versionata (per proporre di portarla fuori).
+      const origin = originText(await skillOrigin(dir, text, loc.project))
+      if (origin) inst.origin = origin
+      if ((await isTracked(dir)) || (linked && (await isTracked(real)))) inst.tracked = true
+    }
+    if (!fm.description) this.issue(file, 'SKILL.md senza description nel frontmatter: il modello non sa quando usarla')
+    this.instances.push(inst)
+    return inst
+  }
+
+  mcp(parsed: ParsedMcp[], loc: Location, source?: string): Instance[] {
+    const out: Instance[] = []
+    for (const p of parsed) {
+      const hash = mcpConfigHash(p.def)
+      // MCP di progetto: le app li avviano con la cartella del progetto come cwd.
+      this.mcpDefs.set(hash, loc.project && !p.def.cwd ? { ...p.def, cwd: loc.project } : p.def)
+      const inst: Instance = {
+        id: this.id('mcp', loc, p.name, loc.path + (source ?? '')),
+        kind: 'mcp',
+        name: p.name,
+        locationId: loc.id,
+        path: loc.path,
+        realPath: loc.path,
+        linked: false,
+        contentHash: mcpShapeHash(p.def),
+        enabled: p.enabled,
+        disabledReason: p.disabledReason,
+        source,
+        mcp: maskDef(p.def),
+        mcpConfigHash: hash
+      }
+      this.instances.push(inst)
+      out.push(inst)
+    }
+    return out
+  }
+
+  async instructions(file: string, loc: Location, name?: string): Promise<Instance | undefined> {
+    if (!(await exists(file))) return undefined
+    const r = await resolveInstructions(file, this.home)
+    const { real, linked } = await linkInfo(file)
+    for (const m of r.missing) this.issue(file, `import non trovato: @${m}`)
+    const inst: Instance = {
+      id: this.id('instructions', loc, file, file),
+      kind: 'instructions',
+      name: name ?? path.basename(file),
+      locationId: loc.id,
+      path: file,
+      realPath: real,
+      linked,
+      contentHash: contentHash(r.text),
+      enabled: true,
+      weight: estimateWeight(r.text),
+      imports: r.imports
+    }
+    this.instances.push(inst)
+    return inst
+  }
+
+  plugin(id: string, dir: string | undefined, loc: Location, enabled: boolean, children: Instance[], realDir?: string): Instance {
+    const childSkills = children.filter((c) => c.kind === 'skill' && c.enabled)
+    const inst: Instance = {
+      id: this.id('plugin', loc, id, dir ?? id),
+      kind: 'plugin',
+      name: id,
+      locationId: loc.id,
+      path: dir ?? loc.path,
+      realPath: realDir ?? dir ?? loc.path,
+      linked: !!realDir && !!dir && normalize(realDir) !== normalize(dir),
+      contentHash: sha256(children.map((c) => `${c.kind}:${c.name}:${c.contentHash}`).sort().join('|')),
+      enabled,
+      disabledReason: enabled ? undefined : 'plugin disattivato',
+      weight: childSkills.length ? addWeights(childSkills.map((c) => c.weight)) : undefined,
+      description: `${children.filter((c) => c.kind === 'skill').length} skill, ${children.filter((c) => c.kind === 'mcp').length} MCP`
+    }
+    this.instances.push(inst)
+    return inst
+  }
+
+  /** Raggruppa le istanze in entità e calcola lo stato. */
+  entities(): Entity[] {
+    const groups = new Map<string, Instance[]>()
+    for (const i of this.instances) {
+      // Le istruzioni sono legate al loro file: non si confrontano per nome fra progetti.
+      const key = i.kind === 'instructions' ? `${i.kind}:${normalize(i.realPath)}` : `${i.kind}:${i.name.toLowerCase()}`
+      const g = groups.get(key)
+      if (g) g.push(i)
+      else groups.set(key, [i])
+    }
+    const out: Entity[] = []
+    for (const [key, insts] of groups) {
+      // La stessa copia in account diversi di Orca (stesso posto nella home, stesso contenuto) conta una volta sola:
+      // ogni sessione usa un account, quindi le copie non si caricano mai insieme e non sono doppioni.
+      const distinct = new Map<string, Instance>()
+      for (const i of insts) {
+        const loc = this.locations.get(i.locationId)
+        const k = loc?.account ? `${loc.consumers.join(',')}|${normalize(i.path).toLowerCase().split(loc.account.toLowerCase()).join('*')}|${i.contentHash}` : i.id
+        if (!distinct.has(k)) distinct.set(k, i)
+      }
+      const copies = [...distinct.values()]
+      const reals = new Set(copies.map((i) => normalize(i.realPath)))
+      const hashes = new Set(copies.map((i) => i.contentHash))
+      let status: EntityStatus = 'ok'
+      if (copies.length > 1) {
+        if (hashes.size > 1) status = 'divergent'
+        else if (reals.size > 1) status = 'duplicate'
+        else status = 'linked'
+      }
+      const apps = new Set<AppId>()
+      for (const i of insts) if (i.enabled) for (const a of this.locations.get(i.locationId)?.consumers ?? []) apps.add(a)
+      const active = insts.filter((i) => i.enabled && i.weight)
+      const weight = active.reduce<TokenWeight | undefined>((m, i) => (!m || (i.weight?.openai ?? 0) > m.openai ? i.weight : m), undefined)
+      out.push({ key, kind: insts[0].kind, name: insts[0].name, status, apps: [...apps], instanceIds: insts.map((i) => i.id), weight })
+    }
+    return out.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name))
+  }
+}

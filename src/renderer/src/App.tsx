@@ -1,0 +1,216 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { AppInfo, CopilotSignal, Inventory, McpProfileResult, ScanStatus, Settings, SkillUsage, SyncNotice } from '@shared/types'
+import { CopilotPanel } from './copilot/CopilotPanel'
+import { starters } from './copilot/prompts'
+import { relTime, type ProfileMap } from './lib/model'
+import { Dashboard } from './views/Dashboard'
+import { InventoryView } from './views/InventoryView'
+import { McpView } from './views/McpView'
+import { Onboarding } from './views/Onboarding'
+import { Projects } from './views/Projects'
+import { SettingsView } from './views/SettingsView'
+import { SyncView } from './views/SyncView'
+
+type Tab = 'dashboard' | 'inventory' | 'mcp' | 'projects' | 'sync' | 'settings'
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'dashboard', label: 'Dashboard' },
+  { id: 'inventory', label: 'Inventario' },
+  { id: 'mcp', label: 'MCP Profiler' },
+  { id: 'projects', label: 'Progetti' },
+  { id: 'sync', label: 'Sincronizzazione' },
+  { id: 'settings', label: 'Impostazioni' }
+]
+
+export interface Ctx {
+  info: AppInfo
+  settings: Settings
+  inventory: Inventory | null
+  status: ScanStatus
+  profiles: ProfileMap
+  running: Set<string>
+  /** Uso delle skill negli ultimi 30 giorni; undefined finché non è pronto. */
+  usage?: SkillUsage
+  saveSettings: (p: Partial<Settings>) => Promise<void>
+  profile: (hashes: string[], force: boolean) => void
+  goto: (t: Tab, filter?: string) => void
+  filter?: string
+  /** Apre l'assistente AI con il testo già scritto nella casella: lo manda l'utente. */
+  ask: (text: string) => void
+  /** Cosa è aperto nella scheda (progetto, elemento): va all'assistente AI col messaggio. Si azzera cambiando scheda. */
+  setFocus: (text: string | undefined) => void
+}
+
+export function App() {
+  const [info, setInfo] = useState<AppInfo>()
+  const [settings, setSettings] = useState<Settings>()
+  const [inventory, setInventory] = useState<Inventory | null>(null)
+  const [status, setStatus] = useState<ScanStatus>({ running: false })
+  const [profiles, setProfiles] = useState<ProfileMap>(new Map())
+  const [running, setRunning] = useState<Set<string>>(new Set())
+  const [tab, setTab] = useState<Tab>('dashboard')
+  const [filter, setFilter] = useState<string>()
+  const [focus, setFocus] = useState<string>()
+  const [notice, setNotice] = useState<SyncNotice>()
+  const [usage, setUsage] = useState<SkillUsage>()
+  // L'assistente AI parte aperto; chiuso resta chiuso fino al prossimo avvio.
+  const [copilot, setCopilot] = useState<boolean>()
+  const [draft, setDraft] = useState<{ text: string; n: number }>()
+  const [signal, setSignal] = useState<CopilotSignal>()
+
+  useEffect(() => {
+    void (async () => {
+      const [i, s, inv, st, pr] = await Promise.all([
+        window.api.getAppInfo(),
+        window.api.getSettings(),
+        window.api.getInventory(),
+        window.api.getScanStatus(),
+        window.api.getProfiles()
+      ])
+      setInfo(i)
+      setSettings(s)
+      setInventory(inv)
+      setStatus(st)
+      setProfiles(new Map(pr.map((p: McpProfileResult) => [p.configHash, p])))
+      // Cronologie lette in background: la prima volta qualche secondo, poi solo le parti nuove.
+      if (s.onboarded) window.api.getSkillUsage().then(setUsage, () => undefined)
+    })()
+    const offs = [
+      window.api.onScanStatus(setStatus),
+      window.api.onInventory(setInventory),
+      window.api.onSyncNotice(setNotice),
+      window.api.onSkillUsage(setUsage),
+      window.api.onProfileProgress((p) => {
+        setRunning((prev) => {
+          const n = new Set(prev)
+          if (p.state === 'running') n.add(p.configHash)
+          else n.delete(p.configHash)
+          return n
+        })
+        const r = p.result
+        if (r) setProfiles((prev) => new Map(prev).set(p.configHash, r))
+      })
+    ]
+    return () => offs.forEach((f) => f())
+  }, [])
+
+  const saveSettings = useCallback(async (p: Partial<Settings>) => setSettings(await window.api.updateSettings(p)), [])
+  const profile = useCallback((hashes: string[], force: boolean) => {
+    setRunning((prev) => new Set([...prev, ...hashes]))
+    void window.api.profileMcp(hashes, force)
+  }, [])
+  const goto = useCallback((t: Tab, f?: string) => {
+    setFilter(f)
+    setFocus(undefined)
+    setTab(t)
+  }, [])
+
+  // Segnale locale dell'assistente AI, senza agente: si ricalcola con ogni scansione e con l'uso delle skill aggiornato.
+  const refreshSignal = useCallback(() => void window.api.copilotSignal().then(setSignal, () => undefined), [])
+  useEffect(() => {
+    if (inventory && settings?.onboarded) refreshSignal()
+  }, [inventory, usage, settings?.onboarded, refreshSignal])
+
+  const ask = useCallback((text: string) => {
+    setDraft({ text, n: Date.now() })
+    setCopilot(true)
+  }, [])
+  const open = copilot ?? info?.assistantAtStart ?? false
+  const starts = useMemo(() => (inventory ? starters({ inv: inventory, profiles, usage }) : []), [inventory, profiles, usage])
+
+  useEffect(() => {
+    if (!notice) return
+    const t = setTimeout(() => setNotice(undefined), 8000)
+    return () => clearTimeout(t)
+  }, [notice])
+
+  const ctx = useMemo<Ctx | undefined>(
+    () => (info && settings ? { info, settings, inventory, status, profiles, running, usage, saveSettings, profile, goto, filter, ask, setFocus } : undefined),
+    [info, settings, inventory, status, profiles, running, usage, saveSettings, profile, goto, filter, ask]
+  )
+
+  if (!ctx) return <div className="boot">Caricamento…</div>
+  if (!ctx.settings.onboarded) return <Onboarding ctx={ctx} />
+
+  return (
+    <div className={open ? 'shell with-copilot' : 'shell'}>
+      <nav className="side">
+        <div className="brand">
+          <span className="logo" aria-hidden>
+            <i style={{ background: 'var(--claude)' }} />
+            <i style={{ background: 'var(--codex)' }} />
+            <i style={{ background: 'var(--orca)' }} />
+          </span>
+          PolyContext
+        </div>
+        {TABS.map((t) => (
+          <button key={t.id} className={tab === t.id ? 'nav active' : 'nav'} onClick={() => goto(t.id)}>
+            {t.label}
+          </button>
+        ))}
+        <div className="side-foot">
+          <div className="muted small">v{info?.version}</div>
+        </div>
+      </nav>
+      <main className="content">
+        <header className="topbar">
+          <div className="scanline">
+            {status.running ? (
+              <span className="pill run">Scansione in corso…</span>
+            ) : (
+              <span className="muted">
+                Ultima scansione {relTime(status.lastScanAt)}
+                {inventory ? ` · ${inventory.durationMs} ms` : ''}
+                {status.nextScanAt ? ` · prossima ${relTime(status.nextScanAt)}` : ''}
+              </span>
+            )}
+            {status.error && <span className="pill err">{status.error}</span>}
+          </div>
+          <div className="row">
+            <button className="btn" disabled={status.running} onClick={() => void window.api.scanNow()}>
+              Scansiona ora
+            </button>
+            {!open && (
+              <button className="btn" onClick={() => setCopilot(true)} title={signal?.level === 'worth' ? `Vale la pena un'analisi:\n${signal.reasons.join('\n')}` : undefined}>
+                Poly · Assistente AI
+                {signal?.level === 'worth' && <span className="signal-dot" aria-label="vale la pena un'analisi" />}
+              </button>
+            )}
+          </div>
+        </header>
+        <div className="page">
+          {tab === 'settings' ? (
+            <SettingsView ctx={ctx} />
+          ) : tab === 'sync' ? (
+            <SyncView ctx={ctx} />
+          ) : !inventory ? (
+            <div className="empty">{status.running ? 'Prima scansione in corso…' : 'Nessuna scansione ancora disponibile. Avvia la prima con «Scansiona ora».'}</div>
+          ) : tab === 'dashboard' ? (
+            <Dashboard ctx={ctx} inv={inventory} />
+          ) : tab === 'inventory' ? (
+            <InventoryView ctx={ctx} inv={inventory} />
+          ) : tab === 'mcp' ? (
+            <McpView ctx={ctx} inv={inventory} />
+          ) : (
+            <Projects ctx={ctx} inv={inventory} />
+          )}
+        </div>
+      </main>
+      {open && (
+        <CopilotPanel
+          context={`Scheda aperta: ${TABS.find((t) => t.id === tab)?.label}${filter ? ` · filtro: ${filter}` : ''}${focus ? ` · ${focus}` : ''}`}
+          onClose={() => setCopilot(false)}
+          signal={signal}
+          onAnalyzed={refreshSignal}
+          starters={starts}
+          draft={draft}
+        />
+      )}
+      {notice && (
+        <button className={`toast ${notice.level}`} onClick={() => goto('sync')}>
+          <b>{notice.title}</b>
+          <span>{notice.detail}</span>
+        </button>
+      )}
+    </div>
+  )
+}

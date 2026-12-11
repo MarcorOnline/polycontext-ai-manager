@@ -1,0 +1,325 @@
+import { execFile } from 'node:child_process'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import YAML from 'yaml'
+import type { BackupInfo, InstructionsTargetId, ItemDefault, LinkMode, McpTargetId, SkillTargetId, SyncLogEntry } from '@shared/types'
+import { exists } from '../core/fsutil'
+import { inspect, move, removeLink } from './fsops'
+
+// ---------------- Manifest dell'archivio (polycontext.yaml) ----------------
+
+export interface Manifest {
+  version: 1
+  /** default off: nessun collegamento globale, l'elemento si accende solo nei repo che lo chiedono. */
+  skills: Record<string, { targets: SkillTargetId[]; default?: ItemDefault }>
+  instructions: Record<string, { file: string; targets: InstructionsTargetId[] }>
+  mcp: Record<string, { targets: McpTargetId[]; default?: ItemDefault }>
+  /** Eccezioni per repo (percorso del repo principale): chiavi skill:<nome> e mcp:<nome>. */
+  repos: Record<string, RepoRules>
+}
+
+export interface RepoRules {
+  on?: string[]
+  off?: string[]
+}
+
+export const MANIFEST_FILE = 'polycontext.yaml'
+const MANIFEST_HEADER = `# PolyContext: elementi gestiti da questo archivio e dove vengono collegati.
+# Destinazioni skill: claude (~/.claude/skills), agents (~/.agents/skills: Codex e Orca·Codex), codex (~/.codex/skills).
+# Destinazioni istruzioni: codex-agents (~/.codex/AGENTS.md), claude-md (import in ~/.claude/CLAUDE.md).
+# Destinazioni MCP: mcp-claude (~/.claude.json, anche Orca·Claude), mcp-codex (~/.codex/config.toml, anche Orca·Codex).
+# default: on (acceso ovunque, se manca) oppure off (acceso solo nei repo elencati in repos.<percorso>.on).
+# repos: eccezioni per repo. on accende un elemento spento di default, off spegne uno acceso.
+`
+
+export function emptyManifest(): Manifest {
+  return { version: 1, skills: {}, instructions: {}, mcp: {}, repos: {} }
+}
+
+export async function loadManifest(root: string): Promise<Manifest | null> {
+  try {
+    const raw = YAML.parse(await fs.readFile(path.join(root, MANIFEST_FILE), 'utf8')) as Partial<Manifest> | null
+    return { version: 1, skills: raw?.skills ?? {}, instructions: raw?.instructions ?? {}, mcp: raw?.mcp ?? {}, repos: raw?.repos ?? {} }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw new Error(`${MANIFEST_FILE} non leggibile: ${(e as Error).message}`)
+  }
+}
+
+export async function saveManifest(root: string, m: Manifest): Promise<void> {
+  const sorted: Manifest = {
+    version: 1,
+    skills: Object.fromEntries(Object.keys(m.skills).sort().map((k) => [k, m.skills[k]])),
+    instructions: m.instructions,
+    mcp: Object.fromEntries(Object.keys(m.mcp).sort().map((k) => [k, m.mcp[k]])),
+    repos: Object.fromEntries(
+      Object.keys(m.repos ?? {})
+        .sort()
+        .map((k): [string, RepoRules] => {
+          const r = m.repos[k]
+          const out: RepoRules = {}
+          if (r.on?.length) out.on = [...new Set(r.on)].sort()
+          if (r.off?.length) out.off = [...new Set(r.off)].sort()
+          return [k, out]
+        })
+        .filter(([, r]) => r.on || r.off)
+    )
+  }
+  await fs.writeFile(path.join(root, MANIFEST_FILE), MANIFEST_HEADER + YAML.stringify(sorted))
+}
+
+const README = `# Archivio PolyContext
+
+Fonte unica di skill, istruzioni e server MCP condivisi fra Claude, Codex e Orca.
+
+- \`skills/<nome>/\`: sorgenti delle skill. Le cartelle delle app puntano qui con junction (Windows) o symlink.
+- \`instructions/AGENTS.md\`: istruzioni globali condivise.
+- \`mcp/<nome>.yaml\`: server MCP. Nessun segreto: solo i nomi delle variabili d'ambiente che li contengono.
+- \`${MANIFEST_FILE}\`: cosa è gestito e dove viene collegato.
+
+Puoi modificare i file qui o dalle cartelle delle app: è lo stesso contenuto.
+PolyContext registra ogni modifica con un commit git in questa cartella.
+`
+
+/** Crea la struttura dell'archivio e il repository git, se mancano. */
+export async function ensureArchive(root: string): Promise<{ git: boolean }> {
+  await fs.mkdir(path.join(root, 'skills'), { recursive: true })
+  await fs.mkdir(path.join(root, 'instructions'), { recursive: true })
+  await fs.mkdir(path.join(root, 'mcp'), { recursive: true })
+  if (!(await exists(path.join(root, 'README.md')))) await fs.writeFile(path.join(root, 'README.md'), README)
+  if (!(await exists(path.join(root, MANIFEST_FILE)))) await saveManifest(root, emptyManifest())
+  // Byte esatti: niente conversioni di fine riga, altrimenti cambierebbero gli hash delle skill.
+  if (!(await exists(path.join(root, '.gitattributes')))) await fs.writeFile(path.join(root, '.gitattributes'), '* -text\n')
+  const git = await gitAvailable()
+  if (git && !(await exists(path.join(root, '.git')))) await runGit(root, ['init', '-q'])
+  return { git: git && (await exists(path.join(root, '.git'))) }
+}
+
+// ---------------- Git (solo commit locali, mai push) ----------------
+
+let gitProbe: Promise<boolean> | undefined
+export function gitAvailable(): Promise<boolean> {
+  gitProbe ??= runGit(process.cwd(), ['--version']).then(
+    () => true,
+    () => false
+  )
+  return gitProbe
+}
+
+function runGit(cwd: string, args: string[]): Promise<string> {
+  const env = { ...process.env }
+  for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete env[k]
+  return new Promise((resolve, reject) => {
+    execFile('git', ['-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', ...args], { cwd, env, windowsHide: true, timeout: 30_000 }, (err, stdout, stderr) => {
+      if (err) reject(new Error((stderr || err.message).trim()))
+      else resolve(stdout)
+    })
+  })
+}
+
+/** Commit di tutte le modifiche dell'archivio. False se non c'era nulla da registrare o git manca. */
+export async function commitAll(root: string, message: string): Promise<boolean> {
+  if (!(await exists(path.join(root, '.git')))) return false
+  const dirty = await runGit(root, ['status', '--porcelain'])
+  if (!dirty.trim()) return false
+  await runGit(root, ['add', '-A'])
+  await runGit(root, ['commit', '-q', '-m', message])
+  return true
+}
+
+// ---------------- Stato dell'ultima sincronizzazione ----------------
+
+export interface ItemRecord {
+  ssotHash?: string
+  /** base: versione dell'archivio con cui la destinazione era allineata (serve a distinguere modifica esterna e conflitto). */
+  targets: Partial<Record<string, { hash: string; mode?: LinkMode; base?: string }>>
+  /** Collegamento nel repo → ora del manifest dell'installatore già segnalato (riscrittura attraverso il collegamento). */
+  rewrites?: Record<string, number>
+}
+
+export class StateFile {
+  items: Record<string, ItemRecord> = {}
+  constructor(private file: string) {}
+
+  async load(): Promise<void> {
+    try {
+      this.items = JSON.parse(await fs.readFile(this.file, 'utf8')).items ?? {}
+    } catch {
+      this.items = {}
+    }
+  }
+
+  async save(): Promise<void> {
+    await fs.mkdir(path.dirname(this.file), { recursive: true })
+    await fs.writeFile(this.file, JSON.stringify({ items: this.items }, null, 2))
+  }
+}
+
+// ---------------- Registro (JSON Lines, ruotato a ~1 MB) ----------------
+
+export class SyncLog {
+  constructor(private file: string) {}
+
+  async append(entries: SyncLogEntry[]): Promise<void> {
+    if (!entries.length) return
+    await fs.mkdir(path.dirname(this.file), { recursive: true })
+    try {
+      if ((await fs.stat(this.file)).size > 1_000_000) await fs.rename(this.file, `${this.file}.1`)
+    } catch {
+      // primo scritto
+    }
+    await fs.appendFile(this.file, entries.map((e) => JSON.stringify(e)).join('\n') + '\n')
+  }
+
+  async tail(limit: number): Promise<SyncLogEntry[]> {
+    try {
+      const lines = (await fs.readFile(this.file, 'utf8')).trim().split('\n').filter(Boolean)
+      return lines
+        .slice(-limit)
+        .map((l) => JSON.parse(l) as SyncLogEntry)
+        .reverse()
+    } catch {
+      return []
+    }
+  }
+}
+
+// ---------------- Backup ----------------
+
+interface StoredEntry {
+  originalPath: string
+  /** absent: file che prima non c'era (rules.yaml nuovo, .orphaned_at scritto da un comando); il ripristino lo toglie. */
+  kind: 'dir' | 'file' | 'link' | 'mcp' | 'value' | 'absent'
+  /**
+   * kind 'value': chiave dentro un file JSON o tabella TOML; stored contiene il valore precedente (null se mancava).
+   * toml-skill: voce [[skills.config]] di Codex per nome (keyPath skills/config/<nome>), stored è enabled.
+   */
+  format?: 'json' | 'toml' | 'toml-skill'
+  keyPath?: string[]
+  linkTarget?: string
+  /** kind 'mcp': voce di un file di configurazione; stored contiene la voce precedente (null se non c'era). */
+  mcpName?: string
+  mcpTarget?: McpTargetId
+  /** Nome dentro la cartella del backup (assente per i link: basta la destinazione). */
+  stored?: string
+}
+
+interface BackupManifest {
+  id: string
+  createdAt: string
+  label: string
+  entries: StoredEntry[]
+}
+
+/** Una sessione di backup per ogni applicazione di piano: sposta (non copia) ciò che verrebbe sovrascritto. */
+export class BackupSession {
+  readonly id: string
+  private entries: StoredEntry[] = []
+  private dir: string
+
+  constructor(
+    private backupsRoot: string,
+    private label: string
+  ) {
+    const d = new Date()
+    const pad = (n: number) => String(n).padStart(2, '0')
+    this.id = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-${Math.random().toString(36).slice(2, 6)}`
+    this.dir = path.join(backupsRoot, this.id)
+  }
+
+  get used(): boolean {
+    return this.entries.length > 0
+  }
+
+  /** Libera `p` mettendo da parte ciò che contiene. Nessuna operazione se il percorso è vuoto. */
+  async stash(p: string): Promise<void> {
+    const o = await inspect(p)
+    if (o.kind === 'missing') return
+    if (o.kind === 'link') {
+      await removeLink(p)
+      this.entries.push({ originalPath: p, kind: 'link', linkTarget: o.target })
+    } else {
+      const stored = `${this.entries.length}-${path.basename(p)}`
+      await move(p, path.join(this.dir, stored))
+      this.entries.push({ originalPath: p, kind: o.kind, stored })
+    }
+    await this.flush()
+  }
+
+  /** Conserva la voce MCP che sta per essere sovrascritta (il file di configurazione resta dov'è). */
+  async keepMcpEntry(file: string, target: McpTargetId, name: string, entry: unknown): Promise<void> {
+    if (this.entries.some((e) => e.kind === 'mcp' && e.mcpTarget === target && e.mcpName === name)) return
+    const stored = `${this.entries.length}-mcp-${name}.json`
+    await fs.mkdir(this.dir, { recursive: true })
+    await fs.writeFile(path.join(this.dir, stored), JSON.stringify(entry ?? null, null, 2))
+    this.entries.push({ originalPath: file, kind: 'mcp', mcpName: name, mcpTarget: target, stored })
+    await this.flush()
+  }
+
+  /**
+   * Copia un file che un comando esterno sta per cambiare (resta al suo posto). Una volta sola per sessione:
+   * conta la versione prima della prima modifica. Nessuna operazione se il file non c'è.
+   */
+  async keepCopy(p: string): Promise<void> {
+    if (this.entries.some((e) => e.kind === 'file' && e.originalPath === p)) return
+    if ((await inspect(p)).kind !== 'file') return
+    const stored = `${this.entries.length}-${path.basename(p)}`
+    await fs.mkdir(this.dir, { recursive: true })
+    await fs.copyFile(p, path.join(this.dir, stored))
+    this.entries.push({ originalPath: p, kind: 'file', stored })
+    await this.flush()
+  }
+
+  /** Un file che sta per nascere dove prima non c'era (rules.yaml nuovo, .orphaned_at di Claude Code): il ripristino lo toglie. */
+  async keepAbsent(p: string): Promise<void> {
+    if (this.entries.some((e) => e.kind === 'absent' && e.originalPath === p)) return
+    this.entries.push({ originalPath: p, kind: 'absent' })
+    await this.flush()
+  }
+
+  /** Conserva il valore di una chiave (JSON) o di una tabella (TOML) prima di cambiarlo. */
+  async keepValue(file: string, format: 'json' | 'toml' | 'toml-skill', keyPath: string[], value: unknown): Promise<void> {
+    const same = (e: StoredEntry) => e.kind === 'value' && e.originalPath === file && e.keyPath?.join('\0') === keyPath.join('\0')
+    if (this.entries.some(same)) return
+    const stored = `${this.entries.length}-value.json`
+    await fs.mkdir(this.dir, { recursive: true })
+    await fs.writeFile(path.join(this.dir, stored), JSON.stringify(value ?? null, null, 2))
+    this.entries.push({ originalPath: file, kind: 'value', format, keyPath, stored })
+    await this.flush()
+  }
+
+  /** Scritto dopo ogni elemento: un'interruzione a metà lascia comunque il backup ripristinabile. */
+  private async flush(): Promise<void> {
+    await fs.mkdir(this.dir, { recursive: true })
+    const m: BackupManifest = { id: this.id, createdAt: new Date().toISOString(), label: this.label, entries: this.entries }
+    await fs.writeFile(path.join(this.dir, 'backup.json'), JSON.stringify(m, null, 2))
+  }
+}
+
+export async function listBackups(backupsRoot: string): Promise<BackupInfo[]> {
+  const out: BackupInfo[] = []
+  let names: string[] = []
+  try {
+    names = await fs.readdir(backupsRoot)
+  } catch {
+    return out
+  }
+  for (const n of names) {
+    const m = await readBackup(backupsRoot, n)
+    if (m) out.push({ id: m.id, createdAt: m.createdAt, label: m.label, entries: m.entries.map(({ originalPath, kind, linkTarget, mcpName, keyPath }) => ({ originalPath, kind, linkTarget, mcpName, keyPath })) })
+  }
+  return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+export async function readBackup(backupsRoot: string, id: string): Promise<(BackupManifest & { dir: string }) | null> {
+  if (!/^[\w-]+$/.test(id)) return null
+  const dir = path.join(backupsRoot, id)
+  try {
+    const m = JSON.parse(await fs.readFile(path.join(dir, 'backup.json'), 'utf8')) as BackupManifest
+    return { ...m, dir }
+  } catch {
+    return null
+  }
+}
+
+export type { StoredEntry }

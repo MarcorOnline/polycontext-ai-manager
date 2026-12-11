@@ -1,0 +1,427 @@
+import path from 'node:path'
+import { parse as parseToml } from 'smol-toml'
+import type { ItemDefault, McpTargetId, RepoScopeApp, RepoScopeItem, RepoScopeStatus } from '@shared/types'
+import { exists, normalize, readText } from '../core/fsutil'
+import { isTracked } from '../core/gitIndex'
+import type { ResolvedPaths } from '../paths/resolver'
+import { claudeFiles, claudeSettingEdits, claudeSettingValues, outsideSkillItems, pickString, skillText } from './claudeSettings'
+import { inspect, pointsTo, samePath } from './fsops'
+import { canonical, mcpFile, normalizeDef, readDef, readJsonPath, readTomlTable, toClaude, type McpDef } from './mcp'
+import { analyzePlugins } from './plugins'
+import { claudeProjectKey, excludeRef, gitLayout, repoSkillDir, type ExcludeRef, type GitLayout } from './repo'
+import type { Manifest } from './store'
+
+/**
+ * Interruttori per progetto (M3): confronta lo stato voluto (default dell'elemento + eccezioni del repo)
+ * con i file reali e produce le modifiche puntuali. Non scrive nulla: le modifiche passano dai piani del motore.
+ *
+ * Come si accende o spegne, per tipo (docs/INTERRUTTORI.md):
+ * - skill spenta di default, accesa nel repo: collegamento in .claude/skills e .agents/skills del repo, escluso da git;
+ * - skill accesa di default, spenta nel repo: skillOverrides "off" in .claude/settings.local.json (Codex non può);
+ * - MCP spento di default, acceso nel repo: Claude projects.<repo>.mcpServers in ~/.claude.json,
+ *   Codex enabled = true in .codex/config.toml del repo (che deve essere fidato);
+ * - MCP acceso di default, spento nel repo: Claude disabledMcpServers, Codex enabled = false.
+ */
+
+type Json = Record<string, unknown>
+
+export interface ScopeCtx {
+  root: string
+  manifest: Manifest
+  paths: ResolvedPaths
+  /** Percorso abbreviato per i testi (~/…). */
+  short: (p: string) => string
+  /** Definizioni MCP non ancora nell'archivio (adozione in corso): valgono al posto del file. */
+  defs?: Map<string, McpDef>
+  /** Copie di skill che lo stesso piano sposta nel backup (adozione in corso): contano come già tolte. */
+  retiring?: string[]
+}
+
+/**
+ * Nella home i file "del progetto" sono quelli utente (.claude/settings.json, .claude/skills, .codex/config.toml, .agents/skills):
+ * un'eccezione per repo scritta lì cambierebbe il default ovunque. Caso reale: crm, definito per il progetto C:/Users/utente.
+ */
+export function isUserFile(paths: ResolvedPaths, p: string): boolean {
+  const n = normalize(p)
+  return [paths.claude.home, paths.codex.home, paths.codex.agentsSkills].some((d) => {
+    const rel = path.relative(normalize(d), n)
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+  })
+}
+
+export const editPath = (e: RepoEdit): string => (e.kind === 'link' || e.kind === 'unlink' ? e.path : e.file)
+const HOME_NOTE = "È la cartella home: qui i file del progetto (.claude, .codex, .agents) sono quelli utente, quindi valgono solo le eccezioni MCP di Claude (voce del progetto in ~/.claude.json)"
+
+
+export type RepoEdit =
+  | { kind: 'link'; path: string; ssot: string; exclude?: ExcludeRef }
+  | { kind: 'unlink'; path: string; ssot: string; exclude?: ExcludeRef }
+  | { kind: 'json'; file: string; keyPath: string[]; value: unknown; exclude?: ExcludeRef }
+  /** Aggiunge o toglie un nome da una lista JSON (es. disabledMcpServers), senza toccare gli altri. */
+  | { kind: 'jsonList'; file: string; keyPath: string[]; item: string; add: boolean }
+  | { kind: 'toml'; file: string; keys: [string, string]; value: Json | undefined; exclude?: ExcludeRef }
+  /** Voce [[skills.config]] di Codex per nome: enabled undefined la toglie (src/main/sync/userDefaults.ts). */
+  | { kind: 'skillToggle'; file: string; name: string; enabled: boolean | undefined }
+
+export interface PlannedEdit {
+  /** repo: file del repo o voce del progetto; trust: fiducia di Codex; user: default a livello utente. */
+  op: 'repo' | 'trust' | 'user'
+  itemKey: string
+  edit: RepoEdit
+  detail: string
+  auto: boolean
+}
+
+const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+export function splitKey(key: string): { kind: 'skill' | 'mcp'; name: string } {
+  const i = key.indexOf(':')
+  const kind = key.slice(0, i)
+  if (kind !== 'skill' && kind !== 'mcp') throw new Error(`chiave non valida: ${key}`)
+  return { kind, name: key.slice(i + 1) }
+}
+
+export function itemDefault(m: Manifest, key: string): ItemDefault {
+  const { kind, name } = splitKey(key)
+  return (kind === 'skill' ? m.skills[name]?.default : m.mcp[name]?.default) ?? 'on'
+}
+
+export function repoRulesKey(m: Manifest, repo: string): string | undefined {
+  return Object.keys(m.repos).find((k) => samePath(k, repo))
+}
+
+export function overrideOf(m: Manifest, key: string, repo: string): 'on' | 'off' | undefined {
+  const k = repoRulesKey(m, repo)
+  if (!k) return undefined
+  const r = m.repos[k]
+  if (r.on?.includes(key)) return 'on'
+  if (r.off?.includes(key)) return 'off'
+  return undefined
+}
+
+export function isActive(m: Manifest, key: string, repo: string): boolean {
+  const o = overrideOf(m, key, repo)
+  return o ? o === 'on' : itemDefault(m, key) === 'on'
+}
+
+/** Definizione da scrivere nella configurazione utente: Codex spegne con enabled = false, Claude non la riceve affatto. */
+export function withDefault(def: McpDef, t: McpTargetId, dflt: ItemDefault | undefined): McpDef {
+  if (t !== 'mcp-codex' || !dflt) return def
+  const codex = { ...(def.codex ?? {}) }
+  delete codex.enabled
+  if (dflt === 'off') codex.enabled = false
+  return normalizeDef({ ...def, codex })
+}
+
+/** Stato voluto in .codex/config.toml del repo: true/false esplicito, undefined se vale il default utente. */
+function codexWant(m: Manifest, key: string, repo: string): boolean | undefined {
+  const d = itemDefault(m, key)
+  const a = isActive(m, key, repo)
+  if (d === 'off' && a) return true
+  if (d === 'on' && !a) return false
+  return undefined
+}
+
+const skillOffWanted = (m: Manifest, key: string, repo: string) => itemDefault(m, key) === 'on' && !isActive(m, key, repo)
+
+/** [projects.'<dir>'] trust_level = "trusted" nel config.toml utente (confronto senza maiuscole su Windows, come Codex). */
+export async function isCodexTrusted(configFile: string, dir: string): Promise<boolean> {
+  try {
+    const raw = await readText(configFile)
+    const t = raw ? (parseToml(raw) as Json) : {}
+    const projects = isObj(t.projects) ? t.projects : {}
+    return Object.entries(projects).some(([k, v]) => samePath(k, dir) && isObj(v) && v.trust_level === 'trusted')
+  } catch {
+    return false
+  }
+}
+
+export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest): Promise<{ status: RepoScopeStatus; edits: PlannedEdit[] }> {
+  const layout = await gitLayout(repoIn)
+  const repo = layout.project
+  const m = c.manifest
+  const notes: string[] = []
+  const edits: PlannedEdit[] = []
+  const items: RepoScopeItem[] = []
+  const planned = new Set<string>()
+  const norm = (p: string) => path.resolve(p).toLowerCase()
+  let needTrust = false
+  const claudeJson = c.paths.claude.stateJson
+  const projects = ((await readJsonPath(claudeJson, ['projects']).catch(() => undefined)) ?? {}) as Json
+  const projectKeys = (dir: string) => {
+    const ks = Object.keys(projects).filter((k) => samePath(k, dir))
+    return ks.length ? ks : [claudeProjectKey(dir)]
+  }
+  const atHome = layout.dirs.some((d) => samePath(d, c.paths.home))
+  if (!layout.isGit && !atHome) notes.push('Non è un repo git: i collegamenti creati qui non vengono esclusi dal controllo versione')
+
+  // ---- Skill
+  for (const [name, e] of Object.entries(m.skills)) {
+    const key = `skill:${name}`
+    const dflt = e.default ?? 'on'
+    const ov = overrideOf(m, key, repo)
+    const active = ov ? ov === 'on' : dflt === 'on'
+    const ssot = path.join(c.root, 'skills', name)
+    const apps: RepoScopeApp[] = []
+    for (const app of ['claude', 'codex'] as const) {
+      const inScope = app === 'claude' ? e.targets.includes('claude') : e.targets.some((t) => t !== 'claude')
+      if (!inScope) continue
+      const st: RepoScopeApp = { app, state: 'ok' }
+      const wantLink = active && dflt === 'off'
+      for (const dir of layout.dirs) {
+        const d = await repoSkillDir(dir, app)
+        if ('error' in d) {
+          if (wantLink) Object.assign(st, { state: 'conflict', detail: d.error })
+          continue
+        }
+        const p = path.join(d.dir, name)
+        const o = c.retiring?.some((x) => samePath(x, p)) ? ({ kind: 'missing' } as const) : await inspect(p)
+        const ours = o.kind === 'link' && !o.broken && (await pointsTo(p, ssot))
+        if (wantLink && !ours) {
+          // Un collegamento al posto di una cartella versionata: git lo attraverserebbe e vedrebbe la versione dell'archivio come modifica.
+          if (o.kind === 'missing' && (await isTracked(p))) {
+            Object.assign(st, { state: 'conflict', detail: `${c.short(p)} è ancora versionata in git: committa la rimozione, poi il riallineamento crea il collegamento` })
+            continue
+          }
+          if (o.kind !== 'missing') {
+            Object.assign(st, { state: 'conflict', detail: `in ${c.short(p)} c'è già ${o.kind === 'link' ? `un collegamento verso ${c.short(o.target)}` : 'una skill con lo stesso nome'}` })
+            continue
+          }
+          // Un conflitto in un'altra cartella (worktree) resta visibile.
+          if (st.state !== 'conflict') st.state = 'align'
+          if (planned.has(norm(p))) continue
+          planned.add(norm(p))
+          const ex = excludeRef(layout, dir, p)
+          edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'link', path: p, ssot, exclude: ex }, detail: `Collega ${c.short(p)} alla skill ${name} dell'archivio${ex ? ', escluso da git' : ''}` })
+        } else if (!wantLink && ours) {
+          st.state = 'align'
+          if (planned.has(norm(p))) continue
+          planned.add(norm(p))
+          edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'unlink', path: p, ssot, exclude: excludeRef(layout, dir, p) }, detail: `Togli il collegamento ${c.short(p)}: qui la skill ${name} è spenta` })
+        }
+      }
+      if (app === 'claude') {
+        // Stesso schema dei plugin: si scrive dove la chiave c'è già, altrimenti in settings.local.json.
+        const wantOff = dflt === 'on' && !active
+        for (const dir of layout.dirs) {
+          const v = await claudeSettingValues(dir, ['skillOverrides', name], pickString)
+          const cur = v.local ?? v.shared
+          if (wantOff && cur !== 'off') {
+            st.state = 'align'
+            edits.push(...(await claudeSettingEdits(c, layout, dir, { itemKey: key, keyPath: ['skillOverrides', name], pick: pickString, want: 'off', auto: true, text: skillText(name) })))
+          } else if (!wantOff && cur === 'off') {
+            if (prev && skillOffWanted(prev, key, repo)) {
+              st.state = 'align'
+              edits.push(
+                ...(await claudeSettingEdits(c, layout, dir, { itemKey: key, keyPath: ['skillOverrides', name], pick: pickString, want: undefined, removeOnly: (x) => x === 'off', auto: true, text: skillText(name) }))
+              )
+            } else Object.assign(st, { state: 'conflict', detail: `spenta a mano in ${c.short(v.local !== undefined ? claudeFiles(dir).local : claudeFiles(dir).shared)}` })
+          }
+        }
+      } else if (dflt === 'on' && !active) {
+        Object.assign(st, { state: 'unsupported', detail: 'Codex non ha un interruttore per progetto per le skill: qui resta accesa' })
+      }
+      apps.push(st)
+    }
+    items.push({ key, kind: 'skill', name, default: dflt, override: ov, active, apps })
+  }
+
+  // ---- Server MCP
+  for (const [name, e] of Object.entries(m.mcp)) {
+    const key = `mcp:${name}`
+    const dflt = e.default ?? 'on'
+    const ov = overrideOf(m, key, repo)
+    const active = ov ? ov === 'on' : dflt === 'on'
+    let def: McpDef | undefined = c.defs?.get(name)
+    try {
+      def ??= await readDef(mcpFile(c.root, name))
+    } catch {
+      def = undefined
+    }
+    const apps: RepoScopeApp[] = []
+    if (e.targets.includes('mcp-claude')) {
+      const st: RepoScopeApp = { app: 'claude', state: 'ok' }
+      const want = def ? toClaude(def) : undefined
+      const wantDisabled = dflt === 'on' && !active
+      const prevDisabled = prev ? itemDefault(prev, key) === 'on' && !isActive(prev, key, repo) : false
+      for (const dir of layout.dirs) {
+        for (const pk of projectKeys(dir)) {
+          const proj = isObj(projects[pk]) ? (projects[pk] as Json) : undefined
+          const servers = isObj(proj?.mcpServers) ? (proj!.mcpServers as Json) : {}
+          const cur = servers[name]
+          const keyPath = ['projects', pk, 'mcpServers', name]
+          if (dflt === 'off' && active) {
+            if (!want) Object.assign(st, { state: 'conflict', detail: "la definizione manca nell'archivio" })
+            else if (cur === undefined) {
+              st.state = 'align'
+              edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'json', file: claudeJson, keyPath, value: want }, detail: `Accendi ${name} per Claude in ${c.short(dir)} (voce del progetto in ~/.claude.json)` })
+            } else if (canonical(cur) !== canonical(want)) Object.assign(st, { state: 'conflict', detail: "qui c'è una definizione locale diversa da quella dell'archivio" })
+          } else if (dflt === 'off' && cur !== undefined) {
+            if (want && canonical(cur) === canonical(want)) {
+              st.state = 'align'
+              edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'json', file: claudeJson, keyPath, value: undefined }, detail: `Togli ${name} dalla voce di ${c.short(dir)} in ~/.claude.json: qui è spento` })
+            } else Object.assign(st, { state: 'conflict', detail: 'qui resta acceso da una definizione locale, diversa da quella dell’archivio' })
+          }
+          const disabled = Array.isArray(proj?.disabledMcpServers) ? (proj!.disabledMcpServers as unknown[]).map(String) : []
+          const listPath = ['projects', pk, 'disabledMcpServers']
+          if (wantDisabled && !disabled.includes(name)) {
+            st.state = 'align'
+            edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'jsonList', file: claudeJson, keyPath: listPath, item: name, add: true }, detail: `Spegni ${name} per Claude in ${c.short(dir)} (disabledMcpServers in ~/.claude.json)` })
+          } else if (!wantDisabled && disabled.includes(name)) {
+            if (prevDisabled) {
+              st.state = 'align'
+              edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'jsonList', file: claudeJson, keyPath: listPath, item: name, add: false }, detail: `Riaccendi ${name} per Claude in ${c.short(dir)}` })
+            } else if (active) Object.assign(st, { state: 'conflict', detail: 'spento a mano da /mcp per questo progetto' })
+          }
+        }
+      }
+      // Orca copia projects.<repo>.mcpServers da ~/.claude.json nel suo profilo all'avvio di ogni sessione
+      // (sostituendolo, anche vuoto), ma non disabledMcpServers: verificato il 10/12/2026 (INTERRUTTORI.md, passo 4).
+      if ((dflt === 'off' && active && want) || wantDisabled) {
+        for (const h of c.paths.orca.claudeHomes) {
+          const op = ((await readJsonPath(path.join(h, '.claude.json'), ['projects']).catch(() => undefined)) ?? {}) as Json
+          const entries = Object.entries(op).filter(([k, v]) => samePath(k, repo) && isObj(v)).map(([, v]) => v as Json)
+          if (wantDisabled) {
+            const off = entries.some((v) => Array.isArray(v.disabledMcpServers) && (v.disabledMcpServers as unknown[]).map(String).includes(name))
+            if (!off) notes.push(`Orca·Claude non copia lo spento per repo (disabledMcpServers di ~/.claude.json): nelle sessioni Orca ${name} resta acceso qui finché non lo spegni dal pannello /mcp di Orca`)
+          } else if (!entries.some((v) => isObj(v.mcpServers) && name in (v.mcpServers as Json)))
+            notes.push(`Orca·Claude non ha ancora ${name} qui: lo copia da ~/.claude.json all'avvio della prossima sessione Orca`)
+        }
+      }
+      apps.push(st)
+    }
+    if (e.targets.includes('mcp-codex')) {
+      const st: RepoScopeApp = { app: 'codex', state: 'ok' }
+      const want = codexWant(m, key, repo)
+      const prevWant = prev ? codexWant(prev, key, repo) : undefined
+      for (const dir of layout.dirs) {
+        const file = path.join(dir, '.codex', 'config.toml')
+        let cur: Json | undefined
+        try {
+          cur = await readTomlTable(file, ['mcp_servers', name])
+        } catch (err) {
+          Object.assign(st, { state: 'conflict', detail: `${c.short(file)} non leggibile: ${(err as Error).message}` })
+          continue
+        }
+        const curEnabled = typeof cur?.enabled === 'boolean' ? cur.enabled : undefined
+        if (want !== undefined) {
+          needTrust = true
+          if (curEnabled === want) continue
+          st.state = 'align'
+          const created = !(await exists(file))
+          edits.push({
+            op: 'repo',
+            itemKey: key,
+            auto: created,
+            edit: { kind: 'toml', file, keys: ['mcp_servers', name], value: { ...(cur ?? {}), enabled: want }, exclude: created ? excludeRef(layout, dir, file) : undefined },
+            detail: `${want ? 'Accendi' : 'Spegni'} ${name} per Codex in ${c.short(file)} (enabled = ${want})${created ? ', file nuovo escluso da git' : ''}`
+          })
+        } else if (curEnabled !== undefined) {
+          if (prevWant !== undefined && curEnabled === prevWant) {
+            st.state = 'align'
+            const rest = Object.fromEntries(Object.entries(cur!).filter(([k]) => k !== 'enabled'))
+            edits.push({
+              op: 'repo',
+              itemKey: key,
+              auto: false,
+              edit: { kind: 'toml', file, keys: ['mcp_servers', name], value: Object.keys(rest).length ? rest : undefined },
+              detail: `Togli da ${c.short(file)} l'eccezione per ${name}: torna a valere il default`
+            })
+          } else if (curEnabled !== (dflt === 'on')) Object.assign(st, { state: 'conflict', detail: `${curEnabled ? 'acceso' : 'spento'} a mano in ${c.short(file)}` })
+        }
+      }
+      apps.push(st)
+    }
+    items.push({ key, kind: 'mcp', name, default: dflt, override: ov, active, apps })
+  }
+
+  // ---- Home: niente eccezioni scritte nei file utente. Plugin e skill fuori dall'archivio lì sono i default, non eccezioni del repo.
+  if (atHome) {
+    // Skill (collegamenti, skillOverrides) e MCP di Codex vivrebbero in ~/.claude, ~/.agents e ~/.codex: lo stato lì è il default, non un'eccezione.
+    for (const it of items)
+      for (const st of it.apps)
+        if (st.state !== 'ok' && (it.kind === 'skill' || st.app === 'codex')) Object.assign(st, { state: 'unsupported', detail: 'nella home i file del progetto sono quelli utente: qui niente eccezione' })
+    edits.splice(0, edits.length, ...edits.filter((x) => !(x.op === 'repo' && isUserFile(c.paths, editPath(x.edit)))))
+    notes.push(HOME_NOTE)
+    needTrust = false
+  } else {
+    // ---- Plugin: solo lettura qui, le scritture nascono da planScope (pluginEdits).
+    const pluginItems = await analyzePlugins(c, layout)
+    items.push(...pluginItems)
+    // ---- Skill fuori dall'archivio spente o accese nei settings del repo: solo lettura, le scritture nascono da planScope.
+    items.push(...(await outsideSkillItems(c, layout)))
+    if (pluginItems.some((i) => i.apps.some((a) => a.app === 'codex' && a.detail?.includes('config.toml')))) needTrust = true
+  }
+
+  // ---- Fiducia di Codex: senza, .codex/config.toml del repo viene ignorato in silenzio.
+  let codexTrusted: boolean | undefined
+  if (needTrust) {
+    const t = await codexTrust(c, layout)
+    codexTrusted = t.trusted
+    if (t.edit) edits.push(t.edit)
+    notes.push(...t.notes)
+  }
+
+  return { status: { repo, isGit: layout.isGit, worktrees: layout.dirs.slice(1), codexTrusted, items, notes: [...new Set(notes)] }, edits }
+}
+
+/** Fiducia di Codex per il repo: senza, .codex/config.toml del repo viene ignorato in silenzio. */
+export async function codexTrust(c: ScopeCtx, layout: GitLayout): Promise<{ trusted: boolean; edit?: PlannedEdit; notes: string[] }> {
+  const trustDir = layout.root ?? layout.project
+  const userCfg = path.join(c.paths.codex.home, 'config.toml')
+  const trusted = await isCodexTrusted(userCfg, trustDir)
+  const notes: string[] = []
+  const edit: PlannedEdit | undefined = trusted
+    ? undefined
+    : {
+        op: 'trust',
+        itemKey: `repo:${layout.project}`,
+        auto: false,
+        edit: { kind: 'toml', file: userCfg, keys: ['projects', trustDir], value: { trust_level: 'trusted' } },
+        detail: `Segna ${c.short(trustDir)} come fidato per Codex in ~/.codex/config.toml: senza fiducia Codex ignora .codex/config.toml del repo`
+      }
+  for (const h of c.paths.orca.codexHomes) {
+    if (!(await isCodexTrusted(path.join(h, 'config.toml'), trustDir)))
+      notes.push(`Orca·Codex (account ${path.basename(path.dirname(h)).slice(0, 8)}): la fiducia per questo repo non c'è ancora. Orca la copia da ~/.codex/config.toml quando usi quell'account`)
+  }
+  return { trusted, edit, notes }
+}
+
+/**
+ * Voci MCP per progetto in ~/.claude.json identiche all'archivio, rimaste in progetti senza eccezioni
+ * dove il server è spento di default: residui da togliere (condizione di Marco: nessun residuo).
+ */
+export async function claudeResidues(c: ScopeCtx, coveredDirs: string[]): Promise<PlannedEdit[]> {
+  const claudeJson = c.paths.claude.stateJson
+  const projects = ((await readJsonPath(claudeJson, ['projects']).catch(() => undefined)) ?? {}) as Json
+  const out: PlannedEdit[] = []
+  for (const [name, e] of Object.entries(c.manifest.mcp)) {
+    if ((e.default ?? 'on') !== 'off' || !e.targets.includes('mcp-claude')) continue
+    const def = await readDef(mcpFile(c.root, name)).catch(() => undefined)
+    if (!def) continue
+    const want = canonical(toClaude(def))
+    for (const [pk, v] of Object.entries(projects)) {
+      if (coveredDirs.some((d) => samePath(d, pk))) continue
+      const cur = isObj(v) && isObj(v.mcpServers) ? (v.mcpServers as Json)[name] : undefined
+      if (cur === undefined || canonical(cur) !== want) continue
+      out.push({
+        op: 'repo',
+        itemKey: `mcp:${name}`,
+        auto: false,
+        edit: { kind: 'json', file: claudeJson, keyPath: ['projects', pk, 'mcpServers', name], value: undefined },
+        detail: `Togli ${name} dalla voce di ${c.short(pk)} in ~/.claude.json: è spento di default e lì non c'è un'eccezione`
+      })
+    }
+  }
+  return out
+}
+
+/** Progetti in ~/.claude.json che definiscono già il server: diventano eccezioni "on" quando lo si spegne di default. */
+export async function claudeProjectsWith(c: ScopeCtx, name: string): Promise<string[]> {
+  const projects = ((await readJsonPath(c.paths.claude.stateJson, ['projects']).catch(() => undefined)) ?? {}) as Json
+  const out: string[] = []
+  for (const [pk, v] of Object.entries(projects)) {
+    if (isObj(v) && isObj(v.mcpServers) && name in (v.mcpServers as Json) && (await exists(pk)) && !out.some((x) => samePath(x, pk))) out.push(path.resolve(pk))
+  }
+  return out
+}

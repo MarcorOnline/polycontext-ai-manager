@@ -1,0 +1,142 @@
+import type { Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { CopilotPlanRequest, SyncPlan } from '@shared/types'
+import type { CopilotDeps } from './chat'
+
+/**
+ * Solo sviluppo (POLYCONTEXT_FAKE_COPILOT=1, ignorato nell'app installata): un Claude Code finto per gli snapshot della UI
+ * (Codex risulta non installato).
+ * Non avvia processi e non legge nulla: risponde sempre con lo stesso testo, uno strumento, una tabella e un piano finto
+ * (che non si può applicare: il motore di sincronizzazione non lo conosce).
+ */
+const ANSWER = [
+  'Ho guardato la **panoramica**. Le skill più pesanti per Claude sono queste:',
+  '',
+  '| Skill | Token Claude | Usata negli ultimi 30 giorni |',
+  '|---|---|---|',
+  '| `docx` | ≈ 2.400 | no |',
+  '| `pdf` | ≈ 1.900 | sì, 4 sessioni |',
+  '',
+  'Ti ho preparato il piano per spegnere `docx` per l’utente: lo vedi qui sopra, in anteprima.'
+].join('\n')
+
+const PLAN_TITLE = 'Spegni docx per l’utente'
+const PLAN_REQUEST: CopilotPlanRequest = { kind: 'scope', changes: [{ key: 'skill:docx', value: 'off' }] }
+const fakePlan = (): SyncPlan => ({
+  id: `scope-finto-${Date.now().toString(36)}`,
+  kind: 'scope',
+  createdAt: new Date().toISOString(),
+  actions: [
+    { id: 'user:skill:docx:claude', op: 'user', itemKey: 'skill:docx', path: '~/.claude/settings.json', detail: 'Claude: skill docx spenta per l’utente (skillOverrides)', auto: false, backup: true },
+    { id: 'user:skill:docx:codex', op: 'user', itemKey: 'skill:docx', path: '~/.codex/config.toml', detail: 'Codex: skill docx disattivata in [[skills.config]]', auto: false, backup: true }
+  ],
+  warnings: []
+})
+
+const RULES_ANSWER = [
+  'Ho letto **suggerimenti** e **uso_skill**. In ordine di utilità:',
+  '',
+  '1. Nei 4 progetti Laravel accendi sempre le stesse skill a mano: meglio una regola.',
+  '2. `docx` e `pptx` non le usi da 30 giorni in nessun progetto: si possono spegnere per l’utente.',
+  '',
+  'Ti ho preparato la regola per rules.yaml: la vedi qui sopra, con il testo del file.'
+].join('\n')
+const RULES_TITLE = 'Regola per i progetti Laravel'
+const RULES_REQUEST: CopilotPlanRequest = { kind: 'rules', change: { set: [{ name: 'Laravel', when: { files: ['artisan'] }, on: ['skill:laravel-*'] }] } }
+const RULES_TEXT = [
+  '# Regole dei suggerimenti per progetto di PolyContext (formato in docs/INTERRUTTORI.md).',
+  '# Le scrive l’assistente AI di PolyContext tramite piano, con anteprima e backup: sullo stesso elemento vince la prima regola.',
+  'version: 1',
+  'rules:',
+  '  - name: Skill mai usate',
+  '    off:',
+  '      - skill:*',
+  '    unused: 30',
+  '    minSessions: 5',
+  '  - name: Laravel',
+  '    when:',
+  '      files:',
+  '        - artisan',
+  '    on:',
+  '      - skill:laravel-*',
+  ''
+].join('\n')
+const fakeRulesPlan = (): SyncPlan => ({
+  id: `rules-finto-${Date.now().toString(36)}`,
+  kind: 'rules',
+  createdAt: new Date().toISOString(),
+  actions: [
+    { id: 'rules:rules.yaml', op: 'rules', itemKey: 'rules', path: '~/polycontext/rules.yaml', detail: 'Crea ~/polycontext/rules.yaml: aggiunge «Laravel»', auto: false, backup: false, preview: RULES_TEXT }
+  ],
+  warnings: ['~/polycontext/rules.yaml non c\'è: finora valeva la regola predefinita «Skill mai usate», che resta solo se è fra quelle proposte'],
+  notes: ['Suggerimenti per progetto con le regole proposte: 46 in 21 progetti (ora 42 in 21); per l\'utente 40 (ora 40)', '«Laravel»: 4 suggerimenti in 4 progetti (shop-oms, sito-a, sito-b, sito-c)']
+})
+
+type AddPlan = (title: string, req: CopilotPlanRequest, plan: SyncPlan) => void
+
+const fakeQuery = (addPlan?: AddPlan) => ({ prompt }: { prompt: AsyncIterable<SDKUserMessage> | string }): Query => {
+  let closed = false
+  const session = 'fake-session-0001'
+  async function* run(): AsyncGenerator<SDKMessage> {
+    if (typeof prompt === 'string') return
+    for await (const msg of prompt) {
+      if (closed) return
+      const content = msg.message.content
+      const analyze = (typeof content === 'string' ? content : JSON.stringify(content)).includes('Analizza la mia configurazione')
+      const [title, req, plan, answer, tool] = analyze
+        ? [RULES_TITLE, RULES_REQUEST, fakeRulesPlan, RULES_ANSWER, 'proponi_regole']
+        : [PLAN_TITLE, PLAN_REQUEST, fakePlan, ANSWER, 'proponi_interruttori']
+      const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+      yield { type: 'system', subtype: 'init', session_id: session, model: 'claude-opus-5-5' } as unknown as SDKMessage
+      yield {
+        type: 'assistant',
+        uuid: 'a1',
+        parent_tool_use_id: null,
+        message: { id: 'm1', content: [{ type: 'tool_use', id: 'tool-1', name: 'mcp__polycontext__panoramica', input: {} }] }
+      } as unknown as SDKMessage
+      await wait(150)
+      yield {
+        type: 'user',
+        parent_tool_use_id: null,
+        message: { content: [{ type: 'tool_result', tool_use_id: 'tool-1', content: '{"conteggi": {"skill": 42}}' }] }
+      } as unknown as SDKMessage
+      yield {
+        type: 'assistant',
+        uuid: 'a3',
+        parent_tool_use_id: null,
+        message: { id: 'm3', content: [{ type: 'tool_use', id: 'tool-2', name: `mcp__polycontext__${tool}`, input: { titolo: title } }] }
+      } as unknown as SDKMessage
+      addPlan?.(title, req, plan())
+      yield {
+        type: 'user',
+        parent_tool_use_id: null,
+        message: { content: [{ type: 'tool_result', tool_use_id: 'tool-2', content: '{"piano": "pronto in anteprima nella chat"}' }] }
+      } as unknown as SDKMessage
+      yield { type: 'assistant', uuid: 'a2', parent_tool_use_id: null, message: { id: 'm2', content: [{ type: 'text', text: answer }] } } as unknown as SDKMessage
+      yield { type: 'result', subtype: 'success' } as unknown as SDKMessage
+    }
+  }
+  const it = run()
+  return Object.assign(it, {
+    initializationResult: async () => ({}),
+    supportedModels: async () => [
+      { value: 'claude-opus-5-5', displayName: 'Opus 5.5', description: '', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { value: 'claude-fable-5-2', displayName: 'Fable 5.2', description: '', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { value: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5', description: '', supportedEffortLevels: ['low', 'medium', 'high'] }
+    ],
+    getContextUsage: async () => ({ totalTokens: 18_400, rawMaxTokens: 200_000, percentage: 9.2 }),
+    interrupt: async () => undefined,
+    close: () => void (closed = true)
+  }) as unknown as Query
+}
+
+/** addPlan: la scheda del piano finto nella chat (service.copilot.addPlan). */
+export function fakeCopilot(addPlan?: AddPlan): Partial<CopilotDeps> {
+  return {
+    makePlan: async () => fakePlan(),
+    probe: async () => ({ path: 'claude (finto)', version: '2.1.341', loggedIn: true }),
+    // Niente processi nemmeno per Codex: in sviluppo con il motore finto risulta non installato.
+    codex: { probe: async () => null },
+    runQuery: fakeQuery(addPlan) as CopilotDeps['runQuery'],
+    startMcp: async () => ({ url: 'http://127.0.0.1:0/mcp', token: 'finto', close: async () => undefined })
+  }
+}

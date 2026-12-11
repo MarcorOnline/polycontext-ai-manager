@@ -1,0 +1,178 @@
+import os from 'node:os'
+import path from 'node:path'
+import { exists, isDir, listDirs } from '../core/fsutil'
+
+/**
+ * Unico punto che conosce i percorsi reali per sistema operativo.
+ * Restituisce solo candidati esistenti (tranne le home "canoniche", sempre presenti).
+ */
+export interface ResolvedPaths {
+  platform: NodeJS.Platform
+  home: string
+  claude: {
+    /** Claude Code (anche dentro Claude Desktop): CLAUDE_CONFIG_DIR o ~/.claude */
+    home: string
+    /** ~/.claude.json: MCP utente e per-progetto */
+    stateJson: string
+    /** claude_desktop_config.json trovati (MSIX, classico, varianti 3p) */
+    desktopConfigs: string[]
+    /** Cartella dati Desktop (per mcp-user-tool-toggles.json ecc.) */
+    desktopDataDirs: string[]
+  }
+  codex: {
+    home: string
+    agentsSkills: string
+  }
+  orca: {
+    root?: string
+    claudeHomes: string[]
+    /** CODEX_HOME delle sessioni Codex di Orca: una per account (codex-accounts/<id>/home) */
+    codexHomes: string[]
+  }
+  machine: {
+    claudeManaged: string[]
+    codex: string[]
+  }
+}
+
+async function firstExisting(cands: string[]): Promise<string | undefined> {
+  for (const c of cands) if (await exists(c)) return c
+  return undefined
+}
+
+async function existing(cands: string[]): Promise<string[]> {
+  const out: string[] = []
+  for (const c of cands) if (await exists(c)) out.push(c)
+  return out
+}
+
+export async function resolvePaths(env: NodeJS.ProcessEnv = process.env, platform = process.platform): Promise<ResolvedPaths> {
+  const home = os.homedir()
+  const appData = env.APPDATA ?? path.join(home, 'AppData', 'Roaming')
+  const localAppData = env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local')
+  const xdgConfig = env.XDG_CONFIG_HOME ?? path.join(home, '.config')
+  const macSupport = path.join(home, 'Library', 'Application Support')
+
+  // ---- Claude Desktop: il pacchetto MSIX reindirizza i dati in %LOCALAPPDATA%\Claude-Data\claude_<publisher>
+  const desktopDataCands: string[] = []
+  if (platform === 'win32') {
+    const claudeData = path.join(localAppData, 'Claude-Data')
+    for (const d of await listDirs(claudeData)) if (/^claude_/i.test(path.basename(d))) desktopDataCands.push(d)
+    desktopDataCands.push(path.join(appData, 'Claude'))
+    for (const pkg of await listDirs(path.join(localAppData, 'Packages'))) {
+      if (/^Claude_/i.test(path.basename(pkg))) desktopDataCands.push(path.join(pkg, 'LocalCache', 'Roaming', 'Claude'))
+    }
+    // Variante "3p" (gateway di terze parti), separata dalla principale.
+    desktopDataCands.push(path.join(localAppData, 'Claude-3p'))
+  } else if (platform === 'darwin') {
+    desktopDataCands.push(path.join(macSupport, 'Claude'), path.join(macSupport, 'Claude-3p'))
+  } else {
+    desktopDataCands.push(path.join(xdgConfig, 'Claude'))
+  }
+  const desktopDataDirs = (await existing(desktopDataCands)).filter(Boolean)
+  const desktopConfigs = await existing(desktopDataDirs.map((d) => path.join(d, 'claude_desktop_config.json')))
+
+  // ---- Orca: dati utente dell'app Electron (nome cartella "orca")
+  const orcaRoot = await firstExisting(
+    platform === 'win32'
+      ? [path.join(appData, 'orca')]
+      : platform === 'darwin'
+        ? [path.join(macSupport, 'orca'), path.join(macSupport, 'Orca')]
+        : [path.join(xdgConfig, 'orca'), path.join(xdgConfig, 'Orca')]
+  )
+  const claudeHomes: string[] = []
+  const codexHomes: string[] = []
+  if (orcaRoot) {
+    for (const prof of await listDirs(path.join(orcaRoot, 'claude-profiles'))) {
+      const h = path.join(prof, 'home')
+      if (await isDir(h)) claudeHomes.push(h)
+    }
+    // Ogni account Codex di Orca ha la sua home (config.toml e skills/ propri, il resto collegato a ~/.codex).
+    // codex-runtime-home contiene solo voci di fiducia: si usa solo se non ci sono account (Orca più vecchio).
+    for (const acc of await listDirs(path.join(orcaRoot, 'codex-accounts'))) {
+      const h = path.join(acc, 'home')
+      if (await isDir(h)) codexHomes.push(h)
+    }
+    const runtime = path.join(orcaRoot, 'codex-runtime-home', 'home')
+    if (!codexHomes.length && (await isDir(runtime))) codexHomes.push(runtime)
+  }
+
+  // ---- Livello macchina (policy enterprise): solo se presenti
+  const programData = env.ProgramData ?? 'C:\\ProgramData'
+  const programFiles = env.ProgramFiles ?? 'C:\\Program Files'
+  const claudeManaged = await existing(
+    platform === 'win32'
+      ? [path.join(programFiles, 'ClaudeCode'), path.join(programData, 'ClaudeCode')]
+      : platform === 'darwin'
+        ? ['/Library/Application Support/ClaudeCode']
+        : ['/etc/claude-code']
+  )
+  const codexMachine = await existing(
+    platform === 'win32' ? [path.join(programData, 'OpenAI', 'Codex'), path.join(programData, 'codex')] : ['/etc/codex']
+  )
+
+  // CLAUDE_CONFIG_DIR / CODEX_HOME volutamente ignorati: descrivono l'ambiente di *questo* processo
+  // (es. lanciato da un terminale Orca), non quello delle app desktop, che usano sempre le home canoniche.
+  return {
+    platform,
+    home,
+    claude: {
+      home: path.join(home, '.claude'),
+      stateJson: path.join(home, '.claude.json'),
+      desktopConfigs,
+      desktopDataDirs
+    },
+    codex: {
+      home: path.join(home, '.codex'),
+      agentsSkills: path.join(home, '.agents', 'skills')
+    },
+    orca: { root: orcaRoot, claudeHomes, codexHomes },
+    machine: { claudeManaged, codex: codexMachine }
+  }
+}
+
+/**
+ * Cartelle delle cronologie delle chat (sola lettura), per l'uso delle skill.
+ * Orca collega le sue a quelle di Claude e Codex: i doppioni si tolgono risolvendo i link.
+ */
+export function transcriptDirs(P: ResolvedPaths): { family: 'claude' | 'codex'; dir: string }[] {
+  return [
+    { family: 'claude' as const, dir: path.join(P.claude.home, 'projects') },
+    ...P.orca.claudeHomes.map((h) => ({ family: 'claude' as const, dir: path.join(h, 'projects') })),
+    { family: 'codex' as const, dir: path.join(P.codex.home, 'sessions') },
+    { family: 'codex' as const, dir: path.join(P.codex.home, 'archived_sessions') },
+    ...P.orca.codexHomes.map((h) => ({ family: 'codex' as const, dir: path.join(h, 'sessions') }))
+  ]
+}
+
+/** Cartelle progetto da proporre nel wizard del primo avvio. */
+export async function suggestProjectRoots(): Promise<string[]> {
+  const home = os.homedir()
+  const cands = [
+    path.join(home, 'source', 'repos'),
+    path.join(home, 'Projects'),
+    path.join(home, 'projects'),
+    path.join(home, 'Code'),
+    path.join(home, 'code'),
+    path.join(home, 'dev'),
+    path.join(home, 'Developer'),
+    path.join(home, 'src'),
+    path.join(home, 'repos'),
+    path.join(home, 'git'),
+    path.join(home, 'Documents', 'GitHub')
+  ]
+  if (process.platform === 'win32') {
+    for (const drive of ['C:', 'D:', 'E:']) {
+      cands.push(`${drive}\\server\\www`, `${drive}\\laragon\\www`, `${drive}\\Projects`, `${drive}\\dev`, `${drive}\\repos`, `${drive}\\xampp\\htdocs`)
+    }
+  }
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const c of cands) {
+    const k = process.platform === 'win32' ? c.toLowerCase() : c
+    if (seen.has(k)) continue
+    seen.add(k)
+    if (await isDir(c)) out.push(c)
+  }
+  return out
+}

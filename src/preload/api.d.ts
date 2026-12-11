@@ -1,0 +1,110 @@
+import type {
+  AdoptCandidate,
+  AdoptRequest,
+  AppInfo,
+  BackupInfo,
+  CopilotArchived,
+  CopilotEffort,
+  CopilotEngine,
+  CopilotEvent,
+  CopilotItem,
+  CopilotModel,
+  CopilotSignal,
+  CopilotState,
+  Inventory,
+  McpProfileResult,
+  ProfileProgress,
+  RepoScopeStatus,
+  ScopeChange,
+  ScanStatus,
+  Settings,
+  SkillUsage,
+  SuggestionsResult,
+  SyncApplyResult,
+  SyncLogEntry,
+  SyncNotice,
+  SyncPlan,
+  SyncStatus,
+  UninstallRequest
+} from '../shared/types'
+
+/** API esposta al renderer come `window.api`. Unica dichiarazione: preload e renderer la condividono. */
+export interface PolyApi {
+  getAppInfo(): Promise<AppInfo>
+  getSettings(): Promise<Settings>
+  updateSettings(patch: Partial<Settings>): Promise<Settings>
+  pickFolders(): Promise<string[]>
+  getInventory(): Promise<Inventory | null>
+  getScanStatus(): Promise<ScanStatus>
+  scanNow(): Promise<void>
+  getProfiles(): Promise<McpProfileResult[]>
+  /** Avvia i server MCP indicati (hash di configurazione). Solo su azione esplicita dell'utente. */
+  profileMcp(hashes: string[], force: boolean): Promise<void>
+  /** Uso delle skill negli ultimi 30 giorni, dalle cronologie delle chat (sola lettura, solo nomi di skill e cartelle). */
+  getSkillUsage(): Promise<SkillUsage>
+  /** Suggerimenti per progetto da rules.yaml (o dalla regola predefinita sull'uso). Non scrivono nulla: si applicano con planScope. */
+  getSuggestions(): Promise<SuggestionsResult>
+  /** "Ignora" un suggerimento (id repo|chiave|azione): stato interno dell'app, nella cartella dati. */
+  ignoreSuggestion(id: string, ignored: boolean): Promise<void>
+  reveal(path: string): Promise<void>
+  // Copilota (M4): il Claude Code installato, isolato, che legge tramite il server MCP di PolyContext e non scrive.
+  // Gli errori attesi tornano come { error } (testo da mostrare).
+  /** Stato e righe; al primo uso cerca il motore, Claude Code o Codex (l'esito arriva con onCopilot), salvo peek. */
+  copilotState(peek?: boolean): Promise<CopilotState>
+  /** Modelli ammessi e livelli di ragionamento del motore (avvia Claude Code o Codex per chiederli). */
+  copilotModels(): Promise<CopilotModel[] | { error: string }>
+  /** Modello e ragionamento per le conversazioni nuove; con engine diverso dall'attuale cambia motore e azzera la scelta. */
+  copilotSetOptions(model: string | null, effort: CopilotEffort | null, engine?: CopilotEngine): Promise<CopilotState | { error: string }>
+  /** context: cosa sta guardando l'utente (scheda, filtro, progetto o elemento aperto), passato al copilota con il messaggio. */
+  copilotSay(text: string, context?: string): Promise<CopilotState | { error: string }>
+  /** Analizza: un messaggio preparato al copilota, a partire dal segnale locale; il segnale riparte da zero. */
+  copilotAnalyze(context?: string): Promise<CopilotState | { error: string }>
+  /** Segnale locale, senza agente: quando vale la pena chiedere un'analisi. */
+  copilotSignal(): Promise<CopilotSignal>
+  copilotStop(): Promise<CopilotState | { error: string }>
+  /** /compact: Claude riassume la conversazione per liberare contesto. */
+  copilotCompact(): Promise<CopilotState | { error: string }>
+  /** Archivia la conversazione e ne apre una nuova. */
+  copilotReset(): Promise<CopilotState | { error: string }>
+  copilotHistory(): Promise<CopilotArchived[] | { error: string }>
+  copilotArchived(id: string): Promise<(CopilotArchived & { items: CopilotItem[] }) | { error: string }>
+  /** Riprende un'archiviata: quella aperta va in archivio. */
+  copilotResume(id: string): Promise<CopilotState | { error: string }>
+  /** Installa Claude Code e/o apre l'accesso nel browser; cancel chiude l'accesso in attesa. */
+  copilotSetup(cancel?: boolean): Promise<CopilotState | { error: string }>
+  /** Applica un piano proposto da Claude (scheda della chat), con le operazioni spuntate. */
+  copilotApplyPlan(itemId: string, actionIds: string[]): Promise<CopilotState | { error: string }>
+  copilotDiscardPlan(itemId: string): Promise<CopilotState | { error: string }>
+  /** Rifà l'anteprima scaduta con la stessa richiesta. */
+  copilotRefreshPlan(itemId: string): Promise<CopilotState | { error: string }>
+  onCopilot(cb: (e: CopilotEvent) => void): () => void
+  // Sincronizzazione: ogni scrittura passa da un piano (anteprima) e da apply con gli id approvati.
+  getSyncStatus(): Promise<SyncStatus>
+  verifySync(): Promise<SyncStatus>
+  getAdoptCandidates(): Promise<AdoptCandidate[]>
+  planAdopt(reqs: AdoptRequest[]): Promise<SyncPlan>
+  planRealign(): Promise<SyncPlan>
+  planUnmanage(keys: string[]): Promise<SyncPlan>
+  planRestore(backupId: string): Promise<SyncPlan>
+  /** Disinstallazione di plugin di Claude: applicarla avvia `claude plugin uninstall`, solo con il clic su Applica. */
+  planUninstall(reqs: UninstallRequest[]): Promise<SyncPlan>
+  /** Interruttori (M3): default di un elemento o eccezione di un repo. Anteprima come gli altri piani. */
+  planScope(changes: ScopeChange[]): Promise<SyncPlan>
+  /** Stato degli interruttori di un progetto (elementi gestiti, per app). */
+  getRepoScope(repo: string): Promise<RepoScopeStatus>
+  applyPlan(planId: string, actionIds: string[]): Promise<SyncApplyResult>
+  getSyncLog(): Promise<SyncLogEntry[]>
+  getBackups(): Promise<BackupInfo[]>
+  onSyncStatus(cb: (s: SyncStatus) => void): () => void
+  onSyncNotice(cb: (n: SyncNotice) => void): () => void
+  onScanStatus(cb: (s: ScanStatus) => void): () => void
+  onInventory(cb: (i: Inventory) => void): () => void
+  onProfileProgress(cb: (p: ProfileProgress) => void): () => void
+  onSkillUsage(cb: (u: SkillUsage) => void): () => void
+}
+
+declare global {
+  interface Window {
+    api: PolyApi
+  }
+}
