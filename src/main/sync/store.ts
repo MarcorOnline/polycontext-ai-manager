@@ -123,7 +123,10 @@ export async function commitAll(root: string, message: string): Promise<boolean>
   const dirty = await runGit(root, ['status', '--porcelain'])
   if (!dirty.trim()) return false
   await runGit(root, ['add', '-A'])
-  await runGit(root, ['commit', '-q', '-m', message])
+  // Senza un'identità git configurata il commit fallirebbe: l'archivio è di PolyContext, firma lui.
+  const configured = async (key: string): Promise<boolean> => !!(await runGit(root, ['config', key]).catch(() => '')).trim()
+  const identity = (await configured('user.name')) && (await configured('user.email')) ? [] : ['-c', 'user.name=PolyContext', '-c', 'user.email=polycontext@localhost']
+  await runGit(root, [...identity, 'commit', '-q', '-m', message])
   return true
 }
 
