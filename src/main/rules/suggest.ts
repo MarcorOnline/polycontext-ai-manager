@@ -3,6 +3,7 @@ import { appBudget, inProject, mcpUsageKeys, mcpUsageName, usageName } from '@sh
 import type { Manifest } from '../sync/store'
 import { isActive, overrideOf } from '../sync/scope'
 import { keyMatches } from './rules'
+import { tr } from '@shared/i18n'
 
 /**
  * Suggerimenti per progetto: dalle regole (rules.yaml o la predefinita) e dall'uso delle skill.
@@ -29,6 +30,14 @@ const APPS: Record<Family, AppId[]> = { claude: ['claude', 'orca-claude'], codex
 const LABEL: Record<Family, string> = { claude: 'Claude', codex: 'Codex' }
 const DAY = 86_400_000
 const DEFAULT_MIN_SESSIONS = 5
+
+/** Spegnere o accendere in .codex/config.toml del repo. */
+const codexRepo = (on: boolean) => tr(`enabled = ${on} in .codex/config.toml del repo (serve la fiducia)`, `enabled = ${on} in the repo's .codex/config.toml (requires trust)`)
+const stayOnLibrary = () => tr('resta accesa: per spegnerla qui la skill deve essere spenta di default nell’archivio', 'stays on: to turn it off here, the skill must be off by default in the library')
+const stayOnOutside = () => tr('resta accesa: Codex non ha un interruttore per repo per le skill fuori dall’archivio', 'stays on: Codex has no per-repo switch for skills outside the library')
+const claudeMcpOff = () => tr('disabledMcpServers nella voce del progetto (~/.claude.json)', 'disabledMcpServers in the project entry (~/.claude.json)')
+const sessions = (n: number) => tr(`${n} sessioni`, n === 1 ? '1 session' : `${n} sessions`)
+const lastDays = (n: number) => tr(`negli ultimi ${n} giorni`, `in the last ${n} days`)
 
 export interface SuggestInput {
   inv: Inventory
@@ -94,9 +103,9 @@ const mcpUsed = (used: Set<string>, name: string, source?: string) => mcpUsageKe
 
 /** Testo dei pezzi di un plugin non usati: "la sua skill x", "nessuna delle sue 3 skill (…) né il server MCP y". */
 function pluginUnusedText(skills: string[], servers: string[]): string {
-  const sk = skills.length === 0 ? '' : skills.length === 1 ? `la sua skill ${skills[0]}` : `nessuna delle sue ${skills.length} skill (${skills.join(', ')})`
-  const mc = servers.length === 0 ? '' : servers.length === 1 ? `il server MCP ${servers[0]}` : `i server MCP ${servers.join(', ')}`
-  return [sk, mc].filter(Boolean).join(skills.length > 1 ? ' né ' : ' e ')
+  const sk = skills.length === 0 ? '' : skills.length === 1 ? tr(`la sua skill ${skills[0]}`, `its skill ${skills[0]}`) : tr(`nessuna delle sue ${skills.length} skill (${skills.join(', ')})`, `none of its ${skills.length} skills (${skills.join(', ')})`)
+  const mc = servers.length === 0 ? '' : servers.length === 1 ? tr(`il server MCP ${servers[0]}`, `the MCP server ${servers[0]}`) : tr(`i server MCP ${servers.join(', ')}`, `the MCP servers ${servers.join(', ')}`)
+  return [sk, mc].filter(Boolean).join(skills.length > 1 ? tr(' né ', ' nor ') : tr(' e ', ' and '))
 }
 
 /** Famiglie servite da un server MCP dell'archivio. */
@@ -156,7 +165,7 @@ export async function suggest(input: SuggestInput): Promise<SuggestionsResult> {
         if (!ev) continue
       }
       if (rule.unless && (await input.evidence(repo, rule.unless))) continue
-      const reason = ev || 'il repo non corrisponde alle eccezioni della regola'
+      const reason = ev || tr('il repo non corrisponde alle eccezioni della regola', "the repo matches none of the rule's exceptions")
       for (const action of ['on', 'off'] as const) {
         const patterns = rule[action]
         if (!patterns?.length) continue
@@ -192,7 +201,7 @@ function userSuggestions(rules: Rule[], usage: SkillUsage, now: number, inv: Inv
     const min = rule.minSessions ?? DEFAULT_MIN_SESSIONS
     const total = (fams: Iterable<Family>) => [...fams].reduce((n, f) => n + ses[f], 0)
     const candidate = (name: string) => keyMatches(`skill:${name}`, rule.off) && !keyMatches(`skill:${name}`, rule.except) && !used.has(usageName(name))
-    const window = `negli ultimi ${rule.unused} giorni`
+    const window = lastDays(rule.unused)
 
     // Skill incluse con Codex: se nessuna si usa, una proposta sola per tutte ([skills.bundled]); se no, una per una.
     const bundled = loaded.filter((s) => s.system && !s.pluginId)
@@ -202,13 +211,13 @@ function userSuggestions(rules: Rule[], usage: SkillUsage, now: number, inv: Inv
       add({
         key: CODEX_BUNDLED_KEY,
         kind: 'skill',
-        name: `skill incluse con Codex (${names.length})`,
+        name: tr(`skill incluse con Codex (${names.length})`, `skills bundled with Codex (${names.length})`),
         action: 'off',
         rule: rule.name,
-        reason: `${names.join(', ')}: nessuna usata in nessuna cartella, ${ses.codex} sessioni ${window} (Codex ${ses.codex})`,
+        reason: tr(`${names.join(', ')}: nessuna usata in nessuna cartella, ${sessions(ses.codex)} ${window} (Codex ${ses.codex})`, `${names.join(', ')}: none used in any folder, ${sessions(ses.codex)} ${window} (Codex ${ses.codex})`),
         changes: [{ key: CODEX_BUNDLED_KEY, value: 'off' }],
         simulate: names.map((name) => ({ apps: APPS.codex, kind: 'skill' as const, name, value: 'off' as const, file: '' })),
-        effects: [{ app: 'codex', ok: true, detail: '[skills.bundled] enabled = false in ~/.codex/config.toml: Codex non le carica in nessun repo, la cartella resta' }],
+        effects: [{ app: 'codex', ok: true, detail: tr('[skills.bundled] enabled = false in ~/.codex/config.toml: Codex non le carica in nessun repo, la cartella resta', "[skills.bundled] enabled = false in ~/.codex/config.toml: Codex doesn't load them in any repo, the folder stays") }],
         unusedEverywhere: true
       })
     }
@@ -225,7 +234,7 @@ function userSuggestions(rules: Rule[], usage: SkillUsage, now: number, inv: Inv
         name: s.name,
         action: 'off' as const,
         rule: rule.name,
-        reason: `mai usata in nessuna cartella: ${total(s.fams)} sessioni ${window} (${famText(s.fams, ses)})`,
+        reason: tr(`mai usata in nessuna cartella: ${sessions(total(s.fams))} ${window} (${famText(s.fams, ses)})`, `never used in any folder: ${sessions(total(s.fams))} ${window} (${famText(s.fams, ses)})`),
         simulate: [{ apps: fams.flatMap((f) => APPS[f]), kind: 'skill' as const, name: s.name, value: 'off' as const, file: '' }],
         unusedEverywhere: true
       }
@@ -233,7 +242,7 @@ function userSuggestions(rules: Rule[], usage: SkillUsage, now: number, inv: Inv
         add({
           ...base,
           changes: [{ key, value: 'off' }],
-          effects: fams.map((f) => ({ app: f, ok: true, detail: "spenta di default nell'archivio: via i collegamenti globali, si accende nei repo scelti" }))
+          effects: fams.map((f) => ({ app: f, ok: true, detail: tr("spenta di default nell'archivio: via i collegamenti globali, si accende nei repo scelti", 'off by default in the library: global links removed, turned on in the chosen repos') }))
         })
       else
         add({
@@ -242,7 +251,10 @@ function userSuggestions(rules: Rule[], usage: SkillUsage, now: number, inv: Inv
           effects: fams.map((f) => ({
             app: f,
             ok: true,
-            detail: f === 'claude' ? 'skillOverrides "off" in ~/.claude/settings.json: un repo può riaccenderla' : '[[skills.config]] enabled = false in ~/.codex/config.toml: vale in tutti i repo'
+            detail:
+              f === 'claude'
+                ? tr('skillOverrides "off" in ~/.claude/settings.json: un repo può riaccenderla', 'skillOverrides "off" in ~/.claude/settings.json: a repo can turn it back on')
+                : tr('[[skills.config]] enabled = false in ~/.codex/config.toml: vale in tutti i repo', '[[skills.config]] enabled = false in ~/.codex/config.toml: applies to every repo')
           }))
         })
     }
@@ -261,10 +273,10 @@ function userSuggestions(rules: Rule[], usage: SkillUsage, now: number, inv: Inv
           name,
           action: 'off',
           rule: rule.name,
-          reason: `mai chiamato in nessuna cartella: ${total(fams)} sessioni ${window} (${famText(fams, ses)})`,
+          reason: tr(`mai chiamato in nessuna cartella: ${sessions(total(fams))} ${window} (${famText(fams, ses)})`, `never called in any folder: ${sessions(total(fams))} ${window} (${famText(fams, ses)})`),
           changes: [{ key, value: 'off' }],
           simulate: [{ apps: fams.flatMap((f) => APPS[f]), kind: 'mcp', name, value: 'off', file: '' }],
-          effects: fams.map((f) => ({ app: f, ok: true, detail: "spento di default nell'archivio: via la definizione utente, si accende nei repo scelti" })),
+          effects: fams.map((f) => ({ app: f, ok: true, detail: tr("spento di default nell'archivio: via la definizione utente, si accende nei repo scelti", 'off by default in the library: user definition removed, turned on in the chosen repos') })),
           unusedEverywhere: true
         })
       }
@@ -289,13 +301,13 @@ function userSuggestions(rules: Rule[], usage: SkillUsage, now: number, inv: Inv
         name: id,
         action: 'off',
         rule: rule.name,
-        reason: `${pluginUnusedText(names, servers)}: nessun uso in nessuna cartella, ${total(fams)} sessioni ${window} (${famText(fams, ses)})`,
+        reason: tr(`${pluginUnusedText(names, servers)}: nessun uso in nessuna cartella, ${sessions(total(fams))} ${window} (${famText(fams, ses)})`, `${pluginUnusedText(names, servers)}: no use in any folder, ${sessions(total(fams))} ${window} (${famText(fams, ses)})`),
         changes: [...fams].map((f) => ({ key, value: 'off' as const, app: f })),
         simulate: [{ apps: [...fams].flatMap((f) => APPS[f]), kind: 'plugin', name: id, value: 'off', file: '' }],
         effects: [...fams].map((f) => ({
           app: f,
           ok: true,
-          detail: `${f === 'claude' ? 'enabledPlugins false in ~/.claude/settings.json' : 'enabled = false in ~/.codex/config.toml'}: resta acceso nei repo che lo accendono`
+          detail: `${f === 'claude' ? 'enabledPlugins false in ~/.claude/settings.json' : 'enabled = false in ~/.codex/config.toml'}: ${tr('resta acceso nei repo che lo accendono', 'stays on in the repos that turn it on')}`
         })),
         unusedEverywhere: true
       })
@@ -329,13 +341,13 @@ function usageRule(
   const enough = (fams: Iterable<Family>) => [...fams].reduce((n, f) => n + ses[f], 0) >= min
   const total = (fams: Iterable<Family>) => [...fams].reduce((n, f) => n + ses[f], 0)
   const candidate = (name: string) => keyMatches(`skill:${name}`, rule.off) && !keyMatches(`skill:${name}`, rule.except) && !usedHere.has(usageName(name))
-  const window = `negli ultimi ${days} giorni`
+  const window = lastDays(days)
 
   // Skill singole (non dei plugin).
   for (const s of loaded) {
     if (s.pluginId || s.own || !candidate(s.name) || !enough(s.fams)) continue
     const key = `skill:${s.name}`
-    const reason = `mai usata in ${total(s.fams)} sessioni ${window} (${famText(s.fams, ses)})`
+    const reason = tr(`mai usata in ${sessions(total(s.fams))} ${window} (${famText(s.fams, ses)})`, `never used in ${sessions(total(s.fams))} ${window} (${famText(s.fams, ses)})`)
     const everywhere = !usedAnywhere.has(usageName(s.name))
     const claudeOv = projectOverride(p, 'skill', s.name, APPS.claude)
     const entry = m?.skills[s.name]
@@ -352,7 +364,7 @@ function usageRule(
         reason,
         changes: [{ key, repo, value: 'inherit' }],
         simulate: [{ apps: fams.flatMap((f) => APPS[f]), kind: 'skill', name: s.name, value: 'off', file: '' }],
-        effects: fams.map((f) => ({ app: f, ok: true, detail: `togli il collegamento ${f === 'claude' ? '.claude/skills' : '.agents/skills'}/${s.name} (la skill è spenta di default)` })),
+        effects: fams.map((f) => ({ app: f, ok: true, detail: tr(`togli il collegamento ${f === 'claude' ? '.claude/skills' : '.agents/skills'}/${s.name} (la skill è spenta di default)`, `remove the link ${f === 'claude' ? '.claude/skills' : '.agents/skills'}/${s.name} (the skill is off by default)`) })),
         unusedEverywhere: everywhere
       })
       continue
@@ -363,9 +375,9 @@ function usageRule(
     }
     if (claudeOv === 'off' || claudeOv === 'name-only') continue // già spenta o ridotta per Claude
     if (entry && overrideOf(m!, key, repo) === 'off') continue
-    const effects: SuggestionEffect[] = [{ app: 'claude', ok: true, detail: 'skillOverrides "off" nei settings del repo (dove è già dichiarata, se no in settings.local.json)' }]
+    const effects: SuggestionEffect[] = [{ app: 'claude', ok: true, detail: tr('skillOverrides "off" nei settings del repo (dove è già dichiarata, se no in settings.local.json)', 'skillOverrides "off" in the repo settings (where it\'s already declared, otherwise in settings.local.json)') }]
     if (s.fams.has('codex'))
-      effects.push({ app: 'codex', ok: false, detail: entry ? 'resta accesa: per spegnerla qui la skill deve essere spenta di default nell’archivio' : 'resta accesa: Codex non ha un interruttore per repo per le skill fuori dall’archivio' })
+      effects.push({ app: 'codex', ok: false, detail: entry ? stayOnLibrary() : stayOnOutside() })
     add({ key, kind: 'skill', name: s.name, action: 'off', rule: rule.name, reason, changes: [{ key, repo, value: 'off' }], simulate: [{ apps: APPS.claude, kind: 'skill', name: s.name, value: 'off', file: '' }], effects, unusedEverywhere: everywhere })
   }
 
@@ -379,7 +391,7 @@ function usageRule(
       const fams = mcpFams(e.targets as string[])
       if (!fams.length || !enough(fams)) continue
       const effects: SuggestionEffect[] = fams.map((f) =>
-        f === 'claude' ? { app: f, ok: true, detail: 'disabledMcpServers nella voce del progetto (~/.claude.json)' } : { app: f, ok: true, detail: 'enabled = false in .codex/config.toml del repo (serve la fiducia)' }
+        f === 'claude' ? { app: f, ok: true, detail: claudeMcpOff() } : { app: f, ok: true, detail: codexRepo(false) }
       )
       add({
         key,
@@ -387,7 +399,7 @@ function usageRule(
         name,
         action: 'off',
         rule: rule.name,
-        reason: `mai chiamato in ${total(fams)} sessioni ${window} (${famText(fams, ses)})`,
+        reason: tr(`mai chiamato in ${sessions(total(fams))} ${window} (${famText(fams, ses)})`, `never called in ${sessions(total(fams))} ${window} (${famText(fams, ses)})`),
         changes: [{ key, repo, value: 'off' }],
         simulate: [{ apps: fams.flatMap((f) => APPS[f]), kind: 'mcp', name, value: 'off', file: '' }],
         effects,
@@ -417,13 +429,13 @@ function usageRule(
       name: id,
       action: 'off',
       rule: rule.name,
-      reason: `${pluginUnusedText(names, servers)}: nessun uso in ${total(fams)} sessioni ${window} (${famText(fams, ses)})`,
+      reason: tr(`${pluginUnusedText(names, servers)}: nessun uso in ${sessions(total(fams))} ${window} (${famText(fams, ses)})`, `${pluginUnusedText(names, servers)}: no use in ${sessions(total(fams))} ${window} (${famText(fams, ses)})`),
       changes: [{ key, repo, value: 'off' }],
       simulate: [{ apps: [...fams].flatMap((f) => APPS[f]), kind: 'plugin', name: id, value: 'off', file: '' }],
       effects: [...fams].map((f) => ({
         app: f,
         ok: true,
-        detail: f === 'claude' ? 'enabledPlugins false nei settings del repo; spegne anche comandi, agent e hook del plugin' : 'enabled = false in .codex/config.toml del repo (serve la fiducia)'
+        detail: f === 'claude' ? tr('enabledPlugins false nei settings del repo; spegne anche comandi, agent e hook del plugin', "enabledPlugins false in the repo settings; also turns off the plugin's commands, agents and hooks") : codexRepo(false)
       })),
       unusedEverywhere: list.every((s) => !usedAnywhere.has(usageName(s.name))) && !servers.some((n) => mcpUsed(mcpAnywhere!, n, `plugin:${id}`))
     })
@@ -459,8 +471,8 @@ function shadowRule(inv: Inventory, p: ProjectInfo, plugins: PluginState[], add:
     const rest = [...skills].filter(([n]) => !local.has(n)).map(([, name]) => name).sort()
     const mcp = [...new Set(inv.instances.filter((i) => i.kind === 'mcp' && pluginOf(i) === id).map((i) => i.name))].sort()
     const lost = [
-      rest.length ? `${rest.length === 1 ? 'la skill' : `le ${rest.length} skill`} ${rest.join(', ')}` : '',
-      mcp.length ? `${mcp.length === 1 ? 'il server MCP' : 'i server MCP'} ${mcp.join(', ')}` : ''
+      rest.length ? `${rest.length === 1 ? tr('la skill', 'the skill') : tr(`le ${rest.length} skill`, `the ${rest.length} skills`)} ${rest.join(', ')}` : '',
+      mcp.length ? `${mcp.length === 1 ? tr('il server MCP', 'the MCP server') : tr('i server MCP', 'the MCP servers')} ${mcp.join(', ')}` : ''
     ].filter(Boolean)
     const codex = !!plugins.find((x) => x.id === id)?.fams.has('codex')
     const key = `plugin:${id}`
@@ -469,16 +481,27 @@ function shadowRule(inv: Inventory, p: ProjectInfo, plugins: PluginState[], add:
       kind: 'plugin',
       name: id,
       action: 'off',
-      rule: SHADOW_RULE,
-      reason:
+      rule: tr(SHADOW_RULE, 'same-name skill (always on)'),
+      reason: tr(
         `${same.length === 1 ? `la skill del repo ${same[0]} ha lo stesso nome di una` : `${same.length} skill del repo hanno lo stesso nome di skill`} del plugin` +
-        `${same.length === 1 ? '' : ` (${same.join(', ')})`}: Claude le carica tutte e due, /${same[0]} lancia quella del repo, ma quando sceglie da solo può prendere quella del plugin` +
-        (lost.length ? `. Spento qui, mancano anche ${lost.join(' e ')}` : ''),
+          `${same.length === 1 ? '' : ` (${same.join(', ')})`}: Claude le carica tutte e due, /${same[0]} lancia quella del repo, ma quando sceglie da solo può prendere quella del plugin` +
+          (lost.length ? `. Spento qui, mancano anche ${lost.join(' e ')}` : ''),
+        `${same.length === 1 ? `the repo skill ${same[0]} has the same name as one` : `${same.length} repo skills have the same name as skills`} of the plugin` +
+          `${same.length === 1 ? '' : ` (${same.join(', ')})`}: Claude loads both, /${same[0]} runs the repo one, but when it picks on its own it may take the plugin one` +
+          (lost.length ? `. Turning it off here also drops ${lost.join(' and ')}` : '')
+      ),
       changes: [{ key, repo: p.path, value: 'off', personal: true }],
       simulate: [{ apps: codex ? [...APPS.claude, ...APPS.codex] : APPS.claude, kind: 'plugin', name: id, value: 'off', file: '' }],
       effects: [
-        { app: 'claude', ok: true, detail: "enabledPlugins false in .claude/settings.local.json del repo: vale solo su questo PC e vince sul file condiviso, che resta com'è; spegne anche comandi, agent e hook del plugin" },
-        ...(codex ? [{ app: 'codex' as const, ok: true, detail: 'enabled = false in .codex/config.toml del repo (serve la fiducia)' }] : [])
+        {
+          app: 'claude',
+          ok: true,
+          detail: tr(
+            "enabledPlugins false in .claude/settings.local.json del repo: vale solo su questo PC e vince sul file condiviso, che resta com'è; spegne anche comandi, agent e hook del plugin",
+            "enabledPlugins false in the repo's .claude/settings.local.json: applies only on this PC and wins over the shared file, which stays as it is; also turns off the plugin's commands, agents and hooks"
+          )
+        },
+        ...(codex ? [{ app: 'codex' as const, ok: true, detail: codexRepo(false) }] : [])
       ],
       duplicate: true
     })
@@ -523,7 +546,6 @@ function staticRule(
 ) {
   const repo = p.path
   const pick = (key: string) => keyMatches(key, patterns) && !keyMatches(key, rule.except)
-  const verb = action === 'off' ? 'Spegni' : 'Accendi'
   const base = { action, rule: rule.name, reason }
 
   // Elementi dell'archivio: una scelta già fatta per il repo vince sulla regola.
@@ -544,13 +566,20 @@ function staticRule(
         effects.push({
           app: 'claude',
           ok: true,
-          detail: kind === 'skill' ? (action === 'off' ? 'skillOverrides "off" nei settings del repo' : 'collegamento in .claude/skills del repo') : action === 'off' ? 'disabledMcpServers nella voce del progetto (~/.claude.json)' : 'server nella voce del progetto (~/.claude.json)'
+          detail:
+            kind === 'skill'
+              ? action === 'off'
+                ? tr('skillOverrides "off" nei settings del repo', 'skillOverrides "off" in the repo settings')
+                : tr('collegamento in .claude/skills del repo', "link in the repo's .claude/skills")
+              : action === 'off'
+                ? claudeMcpOff()
+                : tr('server nella voce del progetto (~/.claude.json)', 'server in the project entry (~/.claude.json)')
         })
       if (codex)
         effects.push(
           kind === 'skill' && action === 'off'
-            ? { app: 'codex', ok: false, detail: 'resta accesa: per spegnerla qui la skill deve essere spenta di default nell’archivio' }
-            : { app: 'codex', ok: true, detail: kind === 'skill' ? 'collegamento in .agents/skills del repo' : `enabled = ${action === 'on'} in .codex/config.toml del repo (serve la fiducia)` }
+            ? { app: 'codex', ok: false, detail: stayOnLibrary() }
+            : { app: 'codex', ok: true, detail: kind === 'skill' ? tr('collegamento in .agents/skills del repo', "link in the repo's .agents/skills") : codexRepo(action === 'on') }
         )
       const apps = effects.filter((x) => x.ok).flatMap((x) => APPS[x.app])
       add({ ...base, key, kind, name, changes: [{ key, repo, value: action }], simulate: [{ apps, kind, name, value: action, file: '' }], effects })
@@ -570,7 +599,7 @@ function staticRule(
       name: pl.id,
       changes: [{ key, repo, value: action }],
       simulate: [{ apps: [...pl.fams].flatMap((f) => APPS[f]), kind: 'plugin', name: pl.id, value: action, file: '' }],
-      effects: [...pl.fams].map((f) => ({ app: f, ok: true, detail: f === 'claude' ? `${verb.toLowerCase()} con enabledPlugins nei settings del repo` : `enabled = ${action === 'on'} in .codex/config.toml del repo (serve la fiducia)` }))
+      effects: [...pl.fams].map((f) => ({ app: f, ok: true, detail: f === 'claude' ? (action === 'off' ? tr('spegni con enabledPlugins nei settings del repo', 'turn off with enabledPlugins in the repo settings') : tr('accendi con enabledPlugins nei settings del repo', 'turn on with enabledPlugins in the repo settings')) : codexRepo(action === 'on') }))
     })
   }
 
@@ -580,8 +609,8 @@ function staticRule(
     if (s.pluginId || s.own || m?.skills[s.name] || !s.fams.has('claude')) continue
     const key = `skill:${s.name}`
     if (!pick(key) || projectOverride(p, 'skill', s.name, APPS.claude) !== undefined) continue
-    const effects: SuggestionEffect[] = [{ app: 'claude', ok: true, detail: 'skillOverrides "off" nei settings del repo' }]
-    if (s.fams.has('codex')) effects.push({ app: 'codex', ok: false, detail: 'resta accesa: Codex non ha un interruttore per repo per le skill fuori dall’archivio' })
+    const effects: SuggestionEffect[] = [{ app: 'claude', ok: true, detail: tr('skillOverrides "off" nei settings del repo', 'skillOverrides "off" in the repo settings') }]
+    if (s.fams.has('codex')) effects.push({ app: 'codex', ok: false, detail: stayOnOutside() })
     add({ ...base, key, kind: 'skill', name: s.name, changes: [{ key, repo, value: 'off' }], simulate: [{ apps: APPS.claude, kind: 'skill', name: s.name, value: 'off', file: '' }], effects })
   }
 }

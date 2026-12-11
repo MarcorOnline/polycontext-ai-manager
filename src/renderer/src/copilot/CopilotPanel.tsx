@@ -1,9 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { CopilotArchived, CopilotEffort, CopilotEngine, CopilotEvent, CopilotItem, CopilotModel, CopilotSignal, CopilotState } from '@shared/types'
-import { PlanChecklist, usePlanChecks } from '../views/SyncView'
+import type { CopilotArchived, CopilotEffort, CopilotEngine, CopilotEvent, CopilotItem, CopilotModel, CopilotSignal, CopilotState, SyncPlan } from '@shared/types'
+import { lang, locale, tr } from '@shared/i18n'
+import { checkGroup, defaultChecks, PlanChecklist, toggleCheck, type PlanChecks } from '../views/SyncView'
 import { Markdown } from './Markdown'
 
-const EFFORT_LABEL: Record<CopilotEffort, string> = { low: 'Basso', medium: 'Medio', high: 'Alto', xhigh: 'Molto alto', max: 'Massimo' }
+const EFFORT_LABEL: Record<CopilotEffort, string> = {
+  low: tr('Basso', 'Low'),
+  medium: tr('Medio', 'Medium'),
+  high: tr('Alto', 'High'),
+  xhigh: tr('Molto alto', 'Very high'),
+  max: tr('Massimo', 'Max')
+}
 /** Il programma installato e chi lavora: «Cerco Claude Code», «Codex sta lavorando». */
 const ENGINE: Record<CopilotEngine, { app: string; who: string; account: string }> = {
   claude: { app: 'Claude Code', who: 'Claude', account: 'Claude' },
@@ -14,7 +21,11 @@ type Result<T> = T | { error: string }
 type Call = <T>(p: Promise<Result<T>>) => Promise<T | null>
 const failed = <T,>(r: Result<T>): r is { error: string } => !!r && typeof r === 'object' && 'error' in r && typeof (r as { error: unknown }).error === 'string'
 
-const kTokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000).toLocaleString('it-IT')}k` : String(n))
+type PlanItem = Extract<CopilotItem, { kind: 'plan' }>
+/** Conversazione archiviata: le spunte non si cambiano. */
+const fixedChecks = (plan: SyncPlan): PlanChecks => ({ checked: defaultChecks(plan), toggle: () => {}, group: checkGroup })
+
+const kTokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000).toLocaleString(locale())}k` : String(n))
 
 /** La conversazione dal main: stato iniziale, righe aggiornate dagli eventi. */
 function useCopilot() {
@@ -94,6 +105,11 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
   const list = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const stick = useRef(true)
+  // Le spunte dei piani stanno qui, non nelle schede: la scheda nella chat e il riepilogo in fondo ne condividono una sola.
+  // Per id del piano: un piano rigenerato riparte dalle spunte predefinite.
+  const [checks, setChecks] = useState<Record<string, Set<string>>>({})
+  const [picked, setPicked] = useState<Set<string>>(() => new Set())
+  const [bulk, setBulk] = useState(false)
 
   // «Chiedi a Poly»: il testo va nella casella, non parte. Si torna alla conversazione se era aperta la cronologia.
   useEffect(() => {
@@ -127,7 +143,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
     if (el && stick.current) el.scrollTop = el.scrollHeight
   }, [items, reading])
 
-  if (!state) return <aside className="copilot"><div className="cp-empty muted">Caricamento…</div></aside>
+  if (!state) return <aside className="copilot"><div className="cp-empty muted">{tr('Caricamento…', 'Loading…')}</div></aside>
 
   const running = state.status === 'running'
   const fresh = !state.items.length && !state.sessionId
@@ -156,9 +172,31 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
     setHistory(await call(window.api.copilotHistory()))
   }
 
+  const checksFor = (plan: SyncPlan): PlanChecks => ({
+    checked: checks[plan.id] ?? defaultChecks(plan),
+    group: checkGroup,
+    toggle: (a, on) => setChecks((prev) => ({ ...prev, [plan.id]: toggleCheck(plan, prev[plan.id] ?? defaultChecks(plan), a, on) }))
+  })
+  const pending = state.items.filter((i): i is PlanItem => i.kind === 'plan' && i.status === 'ready')
+  // Applicare dal riepilogo è come premere Applica su ogni scheda: uno dopo l'altro, nell'ordine della chat, con le operazioni spuntate.
+  // Un piano che fallisce o è scaduto mostra l'errore sulla sua scheda e non ferma gli altri.
+  const applyPlans = async (plans: PlanItem[]) => {
+    setBulk(true)
+    for (const p of plans) {
+      const ids = [...checksFor(p.plan).checked]
+      if (ids.length) await call(window.api.copilotApplyPlan(p.id, ids))
+    }
+    setPicked(new Set())
+    setBulk(false)
+  }
+  const showPlan = (id: string) => {
+    stick.current = false
+    document.getElementById(`cp-plan-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
   const modelName = (v: string | null) => (v ? (models?.find((m) => m.value === v)?.displayName ?? v) : null)
   const eng = ENGINE[state.engine]
-  const sub = !fresh ? [eng.app, modelName(state.model), state.effort && `ragionamento ${EFFORT_LABEL[state.effort].toLowerCase()}`].filter(Boolean).join(' · ') : ''
+  const sub = !fresh ? [eng.app, modelName(state.model), state.effort && tr(`ragionamento ${EFFORT_LABEL[state.effort].toLowerCase()}`, `${EFFORT_LABEL[state.effort].toLowerCase()} reasoning effort`)].filter(Boolean).join(' · ') : ''
   const setEngine = async (e: CopilotEngine) => {
     if (e === state.engine) return
     const r = await call(window.api.copilotSetOptions(null, null, e))
@@ -169,32 +207,38 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
     <aside className="copilot">
       <header className="cp-head">
         <div className="cp-title">
-          <b>Poly · Assistente AI</b>
+          <b>{tr('Poly · Assistente AI', 'Poly · AI Assistant')}</b>
           {sub && <span className="muted small">{sub}</span>}
         </div>
         <div className="row">
           <button className="btn small ghost" disabled={running} onClick={() => void (history ? setHistory(null) : openHistory())}>
-            {history ? 'Chiudi cronologia' : 'Cronologia'}
+            {history ? tr('Chiudi cronologia', 'Close history') : tr('Cronologia', 'History')}
           </button>
-          <button className="btn small ghost" disabled={running || fresh} onClick={() => void call(window.api.copilotReset())} title="Archivia questa conversazione e ne apre una nuova">
-            Nuova
+          <button className="btn small ghost" disabled={running || fresh} onClick={() => void call(window.api.copilotReset())} title={tr('Archivia questa conversazione e ne apre una nuova', 'Archives this conversation and opens a new one')}>
+            {tr('Nuova', 'New')}
           </button>
-          <button className="btn small ghost" onClick={onClose} title="Chiudi l’assistente AI" aria-label="Chiudi l’assistente AI">
+          <button className="btn small ghost" onClick={onClose} title={tr('Chiudi l’assistente AI', 'Close the AI assistant')} aria-label={tr('Chiudi l’assistente AI', 'Close the AI assistant')}>
             ✕
           </button>
         </div>
       </header>
 
       {state.context && !history && (
-        <div className={`cp-context${state.context.percent >= 80 ? ' high' : ''}`} title={`${state.context.tokens.toLocaleString('it-IT')} token su ${state.context.max.toLocaleString('it-IT')}: oltre, ${eng.who} riassume da solo la conversazione`}>
+        <div className={`cp-context${state.context.percent >= 80 ? ' high' : ''}`} title={tr(
+            `${state.context.tokens.toLocaleString(locale())} token su ${state.context.max.toLocaleString(locale())}: oltre, ${eng.who} riassume da solo la conversazione`,
+            `${state.context.tokens.toLocaleString(locale())} of ${state.context.max.toLocaleString(locale())} tokens: beyond that, ${eng.who} summarizes the conversation on its own`
+          )}>
           <span className="cp-meter" aria-hidden>
             <span style={{ width: `${Math.min(100, state.context.percent)}%` }} />
           </span>
           <span>
-            Contesto {state.context.percent}% · {kTokens(state.context.tokens)} di {kTokens(state.context.max)}
+            {tr(
+              `Contesto ${state.context.percent}% · ${kTokens(state.context.tokens)} di ${kTokens(state.context.max)}`,
+              `Context ${state.context.percent}% · ${kTokens(state.context.tokens)} of ${kTokens(state.context.max)}`
+            )}
           </span>
           <button className="btn small ghost" disabled={state.status !== 'idle'} onClick={() => void call(window.api.copilotCompact())}>
-            Compatta
+            {tr('Compatta', 'Compact')}
           </button>
         </div>
       )}
@@ -212,7 +256,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
             <>
               <div className="row cp-reading">
                 <button className="btn small ghost" onClick={() => setReading(null)}>
-                  ← Cronologia
+                  ← {tr('Cronologia', 'History')}
                 </button>
                 <button
                   className="btn small primary"
@@ -223,7 +267,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
                     }
                   }}
                 >
-                  Riprendi questa conversazione
+                  {tr('Riprendi questa conversazione', 'Resume this conversation')}
                 </button>
               </div>
               {reading.items.map((i) => (
@@ -231,7 +275,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
               ))}
             </>
           ) : !history.length ? (
-            <div className="cp-empty muted">Nessuna conversazione archiviata.</div>
+            <div className="cp-empty muted">{tr('Nessuna conversazione archiviata.', 'No archived conversations.')}</div>
           ) : (
             history.map((h) => (
               <button
@@ -242,9 +286,10 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
                   if (c) setReading(c)
                 }}
               >
-                <b>{h.title || 'Senza titolo'}</b>
+                <b>{h.title || tr('Senza titolo', 'Untitled')}</b>
                 <span className="muted small">
-                  {h.updated ? new Date(h.updated).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' }) : ''} · {h.messages} messaggi
+                  {h.updated ? new Date(h.updated).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }) : ''} ·{' '}
+                  {tr(`${h.messages} messaggi`, h.messages === 1 ? '1 message' : `${h.messages} messages`)}
                   {` · ${ENGINE[h.engine ?? 'claude'].app}`}
                   {h.model ? ` · ${modelName(h.model)}` : ''}
                 </span>
@@ -253,14 +298,21 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
           )
         ) : (
           <>
-            {state.status === 'checking' && <div className="cp-empty muted">Cerco {eng.app} su questo computer…</div>}
+            {state.status === 'checking' && <div className="cp-empty muted">{tr(`Cerco ${eng.app} su questo computer…`, `Looking for ${eng.app} on this computer…`)}</div>}
             {state.status === 'unavailable' && <Setup state={state} call={call} />}
             {ready(state) && fresh && (
               <div className="cp-intro">
-                <p>
-                  L’assistente AI è il <b>{eng.app}</b> installato su questo computer, con il tuo accesso. Legge quello che PolyContext ha rilevato e può cercare sul web.
-                  Non modifica nulla da sé: se gli chiedi una modifica prepara un piano, che vedi qui in anteprima e applichi tu, con il backup.
-                </p>
+                {lang() === 'en' ? (
+                  <p>
+                    The AI assistant is the <b>{eng.app}</b> installed on this computer, with your sign-in. It reads what PolyContext has found and can search the web.
+                    It changes nothing on its own: if you ask for a change it prepares a plan, which you preview here and apply yourself, with a backup.
+                  </p>
+                ) : (
+                  <p>
+                    L’assistente AI è il <b>{eng.app}</b> installato su questo computer, con il tuo accesso. Legge quello che PolyContext ha rilevato e può cercare sul web.
+                    Non modifica nulla da sé: se gli chiedi una modifica prepara un piano, che vedi qui in anteprima e applichi tu, con il backup.
+                  </p>
+                )}
                 <div className="cp-starters">
                   {starters.map((s) => (
                     <button key={s} className="cp-starter" disabled={!chosen || !effort || state.status !== 'idle'} onClick={() => void send(s)}>
@@ -271,12 +323,16 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
               </div>
             )}
             {state.items.map((i) => (
-              <Item key={i.id} item={i} call={call} />
+              <Item key={i.id} item={i} call={call} checks={checksFor} locked={bulk} />
             ))}
-            {running && <div className="cp-working muted small">{eng.who} sta lavorando…</div>}
+            {running && <div className="cp-working muted small">{tr(`${eng.who} sta lavorando…`, `${eng.who} is working…`)}</div>}
           </>
         )}
       </div>
+
+      {!history && pending.length > 0 && (
+        <PlanQueue plans={pending} checksFor={checksFor} picked={picked} setPicked={setPicked} busy={bulk} onApply={(p) => void applyPlans(p)} onShow={showPlan} />
+      )}
 
       {!history && ready(state) && <SignalBar signal={signal} disabled={!canAnalyze} onAnalyze={() => void analyze()} />}
 
@@ -284,29 +340,29 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
         <footer className="cp-input">
           {fresh && (
             <div className="cp-options">
-              <select className="cp-engine" value={state.engine} disabled={state.status === 'running' || !!state.setup?.running} onChange={(e) => void setEngine(e.target.value as CopilotEngine)} aria-label="Motore" title="Il programma installato che fa da assistente: si sceglie per ogni conversazione nuova">
+              <select className="cp-engine" value={state.engine} disabled={state.status === 'running' || !!state.setup?.running} onChange={(e) => void setEngine(e.target.value as CopilotEngine)} aria-label={tr('Motore', 'Engine')} title={tr('Il programma installato che fa da assistente: si sceglie per ogni conversazione nuova', 'The installed program that acts as the assistant: chosen for each new conversation')}>
                 <option value="claude">Claude Code</option>
                 <option value="codex">Codex</option>
               </select>
               {!ready(state) ? null : modelsError ? (
                 <span className="warn-text small">{modelsError}</span>
               ) : !models ? (
-                <span className="muted small">Leggo i modelli di {eng.app}…</span>
+                <span className="muted small">{tr(`Leggo i modelli di ${eng.app}…`, `Reading the ${eng.app} models…`)}</span>
               ) : (
                 <>
-                  <select value={chosen?.value ?? ''} onChange={(e) => void setOptions(e.target.value, effort)} aria-label="Modello">
-                    {!chosen && <option value="">Scegli il modello…</option>}
+                  <select value={chosen?.value ?? ''} onChange={(e) => void setOptions(e.target.value, effort)} aria-label={tr('Modello', 'Model')}>
+                    {!chosen && <option value="">{tr('Scegli il modello…', 'Choose the model…')}</option>}
                     {models.map((m) => (
                       <option key={m.value} value={m.value}>
                         {m.displayName}
                       </option>
                     ))}
                   </select>
-                  <select value={effort ?? ''} disabled={!chosen} onChange={(e) => chosen && void setOptions(chosen.value, e.target.value as CopilotEffort)} aria-label="Ragionamento">
-                    {!effort && <option value="">Ragionamento…</option>}
+                  <select value={effort ?? ''} disabled={!chosen} onChange={(e) => chosen && void setOptions(chosen.value, e.target.value as CopilotEffort)} aria-label={tr('Ragionamento', 'Reasoning effort')}>
+                    {!effort && <option value="">{tr('Ragionamento…', 'Reasoning effort…')}</option>}
                     {chosen?.efforts.map((e) => (
                       <option key={e} value={e}>
-                        Ragionamento {EFFORT_LABEL[e].toLowerCase()}
+                        {tr(`Ragionamento ${EFFORT_LABEL[e].toLowerCase()}`, `${EFFORT_LABEL[e]} reasoning effort`)}
                       </option>
                     ))}
                   </select>
@@ -318,7 +374,11 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
             ref={input}
             rows={draft && text === draft.text ? 8 : 3}
             value={text}
-            placeholder={state.status === 'unavailable' ? 'L’assistente AI non è disponibile' : 'Chiedi all’assistente… (Invio per inviare, Maiusc+Invio per andare a capo)'}
+            placeholder={
+              state.status === 'unavailable'
+                ? tr('L’assistente AI non è disponibile', 'The AI assistant is not available')
+                : tr('Chiedi all’assistente… (Invio per inviare, Maiusc+Invio per andare a capo)', 'Ask the assistant… (Enter to send, Shift+Enter for a new line)')
+            }
             disabled={state.status === 'unavailable' || state.status === 'checking'}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -332,11 +392,11 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
             {error && <span className="warn-text small cp-error">{error}</span>}
             {running ? (
               <button className="btn" onClick={() => void call(window.api.copilotStop())}>
-                Interrompi
+                {tr('Interrompi', 'Stop')}
               </button>
             ) : (
               <button className="btn primary" disabled={!canSend} onClick={() => void send()}>
-                Invia
+                {tr('Invia', 'Send')}
               </button>
             )}
           </div>
@@ -349,15 +409,20 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
 const ready = (s: CopilotState) => s.status === 'idle' || s.status === 'running'
 
 const SIGNAL_TITLE: Record<CopilotSignal['level'], string> = {
-  worth: 'Vale la pena un’analisi',
-  low: 'Poco di nuovo dall’ultima analisi',
-  none: 'Niente di nuovo dall’ultima analisi'
+  worth: tr('Vale la pena un’analisi', 'Worth an analysis'),
+  low: tr('Poco di nuovo dall’ultima analisi', 'Little new since the last analysis'),
+  none: tr('Niente di nuovo dall’ultima analisi', 'Nothing new since the last analysis')
 }
 
 /** Segnale locale (senza agente) e pulsante Analizza: un messaggio preparato, che parte solo con il clic. */
 function SignalBar({ signal, disabled, onAnalyze }: { signal?: CopilotSignal; disabled: boolean; onAnalyze: () => void }) {
-  const title = !signal ? 'Calcolo i suggerimenti…' : signal.level === 'none' && !signal.lastAnalysis ? 'Nessun suggerimento da PolyContext' : SIGNAL_TITLE[signal.level]
-  const since = signal?.lastAnalysis ? ` · ultima analisi ${new Date(signal.lastAnalysis).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}` : ''
+  const title = !signal
+    ? tr('Calcolo i suggerimenti…', 'Computing suggestions…')
+    : signal.level === 'none' && !signal.lastAnalysis
+      ? tr('Nessun suggerimento da PolyContext', 'No suggestions from PolyContext')
+      : SIGNAL_TITLE[signal.level]
+  const when = signal?.lastAnalysis ? new Date(signal.lastAnalysis).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }) : ''
+  const since = when ? tr(` · ultima analisi ${when}`, ` · last analysis ${when}`) : ''
   return (
     <div className={`cp-signal ${signal?.level ?? ''}`}>
       <div className="row">
@@ -366,8 +431,12 @@ function SignalBar({ signal, disabled, onAnalyze }: { signal?: CopilotSignal; di
           <b>{title}</b>
           <span className="muted">{since}</span>
         </span>
-        <button className="btn small" disabled={disabled} onClick={onAnalyze} title="Chiede all’assistente AI di analizzare la configurazione, partendo da quello che PolyContext ha già trovato. Usa il tuo abbonamento.">
-          Analizza
+        <button className="btn small" disabled={disabled} onClick={onAnalyze} title={tr(
+            'Chiede all’assistente AI di analizzare la configurazione, partendo da quello che PolyContext ha già trovato. Usa il tuo abbonamento.',
+            'Asks the AI assistant to analyze the configuration, starting from what PolyContext has already found. Uses your subscription.'
+          )}
+        >
+          {tr('Analizza', 'Analyze')}
         </button>
       </div>
       {signal && signal.level !== 'none' && signal.reasons.length > 0 && (
@@ -388,18 +457,20 @@ function Setup({ state, call }: { state: CopilotState; call: Call }) {
       <p>{state.problem}</p>
       {s?.running ? (
         <>
-          <p className="muted small">{s.step === 'install' ? 'Installo Claude Code con l’installer ufficiale…' : `Aspetto che tu entri con il tuo account ${ENGINE[state.engine].account} nel browser…`}</p>
+          <p className="muted small">{s.step === 'install'
+              ? tr('Installo Claude Code con l’installer ufficiale…', 'Installing Claude Code with the official installer…')
+              : tr(`Aspetto che tu entri con il tuo account ${ENGINE[state.engine].account} nel browser…`, `Waiting for you to sign in with your ${ENGINE[state.engine].account} account in the browser…`)}</p>
           {s.url && (
             <p className="small">
-              Se il browser non si è aperto:{' '}
+              {tr('Se il browser non si è aperto:', 'If the browser didn’t open:')}{' '}
               <a href={s.url} target="_blank" rel="noreferrer noopener">
-                apri la pagina di accesso
+                {tr('apri la pagina di accesso', 'open the sign-in page')}
               </a>
             </p>
           )}
           {s.step === 'login' && (
             <button className="btn small" onClick={() => void call(window.api.copilotSetup(true))}>
-              Annulla
+              {tr('Annulla', 'Cancel')}
             </button>
           )}
         </>
@@ -408,7 +479,7 @@ function Setup({ state, call }: { state: CopilotState; call: Call }) {
           {s?.error && <pre className="cp-errtext">{s.error}</pre>}
           {state.fix && (
             <button className="btn primary" onClick={() => void call(window.api.copilotSetup())}>
-              {state.fix === 'install' ? 'Installa Claude Code' : `Accedi a ${ENGINE[state.engine].account}`}
+              {state.fix === 'install' ? tr('Installa Claude Code', 'Install Claude Code') : tr(`Accedi a ${ENGINE[state.engine].account}`, `Sign in to ${ENGINE[state.engine].account}`)}
             </button>
           )}
         </>
@@ -417,12 +488,84 @@ function Setup({ state, call }: { state: CopilotState; call: Call }) {
   )
 }
 
+/** Riepilogo in fondo alla chat dei piani ancora da decidere, anche quelli scivolati in alto: si spuntano e si applicano insieme. */
+function PlanQueue({ plans, checksFor, picked, setPicked, busy, onApply, onShow }: {
+  plans: PlanItem[]
+  checksFor: (plan: SyncPlan) => PlanChecks
+  picked: Set<string>
+  setPicked: (s: Set<string>) => void
+  busy: boolean
+  onApply: (plans: PlanItem[]) => void
+  onShow: (id: string) => void
+}) {
+  // Un piano senza operazioni spuntate non si può applicare: resta in elenco ma non si seleziona.
+  const count = (p: PlanItem) => checksFor(p.plan).checked.size
+  const usable = plans.filter((p) => count(p) > 0)
+  const chosen = usable.filter((p) => picked.has(p.id))
+  const all = usable.length > 0 && chosen.length === usable.length
+  const toggle = (id: string, on: boolean) => {
+    const n = new Set(picked)
+    if (on) n.add(id)
+    else n.delete(id)
+    setPicked(n)
+  }
+  // Niente selezionato: il pulsante applica tutti, e lo dice.
+  const target = chosen.length ? chosen : usable
+  const label = !chosen.length
+    ? target.length === 1
+      ? tr('Applica l’unico piano', 'Apply the only plan')
+      : tr(`Applica tutti (${target.length})`, `Apply all (${target.length})`)
+    : chosen.length === 1
+      ? tr('Applica 1 piano selezionato', 'Apply 1 selected plan')
+      : tr(`Applica ${chosen.length} piani selezionati`, `Apply ${chosen.length} selected plans`)
+  return (
+    <div className="cp-queue">
+      <div className="row">
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={all}
+            ref={(el) => {
+              if (el) el.indeterminate = chosen.length > 0 && !all
+            }}
+            disabled={busy || !usable.length}
+            onChange={(e) => setPicked(new Set(e.target.checked ? usable.map((p) => p.id) : []))}
+          />
+          <b>{plans.length === 1 ? tr('1 piano da decidere', '1 plan to decide') : tr(`${plans.length} piani da decidere`, `${plans.length} plans to decide`)}</b>
+        </label>
+        <button className="btn small primary" disabled={busy || !target.length} onClick={() => onApply(target)} title={tr(
+            'Come premere Applica su ogni piano, nell’ordine della chat, con le operazioni spuntate in ciascuno. Ogni piano fa il suo backup.',
+            'Like pressing Apply on each plan, in chat order, with the operations checked in each one. Each plan makes its own backup.'
+          )}
+        >
+          {busy ? tr('Applico…', 'Applying…') : label}
+        </button>
+      </div>
+      <ul>
+        {plans.map((p) => {
+          const k = count(p)
+          const m = p.plan.actions.length
+          return (
+            <li key={p.id} className="row">
+              <input type="checkbox" checked={k > 0 && picked.has(p.id)} disabled={busy || !k} onChange={(e) => toggle(p.id, e.target.checked)} aria-label={p.title} />
+              <button className="cp-queue-title" onClick={() => onShow(p.id)} title={tr('Mostra il piano nella chat', 'Show the plan in the chat')}>
+                {p.title}
+              </button>
+              <span className="muted">{k ? tr(`${k} di ${m}`, `${k} of ${m}`) : tr('nessuna operazione spuntata', 'no operations checked')}</span>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
 /** call assente: conversazione archiviata, in sola lettura. */
-function Item({ item, call }: { item: CopilotItem; call?: Call }) {
+function Item({ item, call, checks, locked }: { item: CopilotItem; call?: Call; checks?: (plan: SyncPlan) => PlanChecks; locked?: boolean }) {
   const [open, setOpen] = useState(false)
   switch (item.kind) {
     case 'plan':
-      return <PlanCard key={item.plan.id} item={item} call={call} />
+      return <PlanCard key={item.plan.id} item={item} call={call} checks={checks ? checks(item.plan) : fixedChecks(item.plan)} locked={locked} />
     case 'user':
       return <div className="cp-user">{item.text}</div>
     case 'assistant':
@@ -448,16 +591,16 @@ function Item({ item, call }: { item: CopilotItem; call?: Call }) {
 }
 
 const PLAN_STATUS: Record<Extract<CopilotItem, { kind: 'plan' }>['status'], string> = {
-  ready: 'da decidere',
-  expired: 'anteprima scaduta',
-  applied: 'applicato',
-  discarded: 'scartato'
+  ready: tr('da decidere', 'to decide'),
+  expired: tr('anteprima scaduta', 'preview expired'),
+  applied: tr('applicato', 'applied'),
+  discarded: tr('scartato', 'discarded')
 }
 
 /** Un piano proposto da Claude: le stesse operazioni da spuntare della finestra dei piani, applicate solo con un clic. */
-function PlanCard({ item, call }: { item: Extract<CopilotItem, { kind: 'plan' }>; call?: Call }) {
-  const checks = usePlanChecks(item.plan)
-  const [busy, setBusy] = useState(false)
+function PlanCard({ item, call, checks, locked }: { item: PlanItem; call?: Call; checks: PlanChecks; locked?: boolean }) {
+  const [working, setBusy] = useState(false)
+  const busy = working || !!locked
   const ready = item.status === 'ready' && !!call
   const n = checks.checked.size
   const backups = item.plan.actions.filter((a) => checks.checked.has(a.id) && a.backup).length
@@ -469,7 +612,7 @@ function PlanCard({ item, call }: { item: Extract<CopilotItem, { kind: 'plan' }>
   }
   const r = item.result
   return (
-    <div className={`cp-plan ${item.status}`}>
+    <div className={`cp-plan ${item.status}`} id={`cp-plan-${item.id}`}>
       <div className="cp-plan-head">
         <b>{item.title}</b>
         <span className="tag">{PLAN_STATUS[item.status]}</span>
@@ -478,7 +621,8 @@ function PlanCard({ item, call }: { item: Extract<CopilotItem, { kind: 'plan' }>
         <>
           {ready && (
             <p className="small muted">
-              Niente è stato ancora modificato. Spunta le operazioni da eseguire.{backups > 0 && ` ${backups} spostano qualcosa nel backup prima di scrivere.`}
+              {tr('Niente è stato ancora modificato. Spunta le operazioni da eseguire.', 'Nothing has been changed yet. Check the operations to run.')}
+              {backups > 0 && tr(` ${backups} spostano qualcosa nel backup prima di scrivere.`, backups === 1 ? ' 1 moves something to the backup before writing.' : ` ${backups} move something to the backup before writing.`)}
             </p>
           )}
           <PlanChecklist plan={item.plan} checks={checks} disabled={!ready || busy} />
@@ -491,22 +635,29 @@ function PlanCard({ item, call }: { item: Extract<CopilotItem, { kind: 'plan' }>
           )}
         </>
       )}
-      {item.status === 'discarded' && <p className="small muted">{item.plan.actions.length} operazioni proposte, nessuna eseguita.</p>}
+      {item.status === 'discarded' && (
+        <p className="small muted">
+          {tr(
+            `${item.plan.actions.length} operazioni proposte, nessuna eseguita.`,
+            item.plan.actions.length === 1 ? '1 operation proposed, none run.' : `${item.plan.actions.length} operations proposed, none run.`
+          )}
+        </p>
+      )}
       {r && (
         <div className="small">
           <b>
-            {r.applied} {r.applied === 1 ? 'operazione eseguita' : 'operazioni eseguite'}
+            {r.applied === 1 ? tr('1 operazione eseguita', '1 operation run') : tr(`${r.applied} operazioni eseguite`, `${r.applied} operations run`)}
           </b>
-          {r.committed && ' · commit registrato nell’archivio'}
+          {r.committed && tr(' · commit registrato nell’archivio', ' · commit recorded in the library')}
           {r.backupId && ` · backup ${r.backupId}`}
           {r.skipped.map((x) => (
             <div key={x.id} className="warn-text">
-              Saltata: {x.reason}
+              {tr('Saltata:', 'Skipped:')} {x.reason}
             </div>
           ))}
           {r.failed.map((x) => (
             <div key={x.id} className="divergent">
-              Errore: {x.error}
+              {tr('Errore:', 'Error:')} {x.error}
             </div>
           ))}
         </div>
@@ -517,15 +668,15 @@ function PlanCard({ item, call }: { item: Extract<CopilotItem, { kind: 'plan' }>
           {item.status === 'ready' ? (
             <>
               <button className="btn small ghost" disabled={busy} onClick={() => void act(() => window.api.copilotDiscardPlan(item.id))}>
-                Scarta
+                {tr('Scarta', 'Discard')}
               </button>
               <button className="btn small primary" disabled={busy || !n} onClick={() => void act(() => window.api.copilotApplyPlan(item.id, [...checks.checked]))}>
-                Applica {n} {n === 1 ? 'operazione' : 'operazioni'}
+                {n === 1 ? tr('Applica 1 operazione', 'Apply 1 operation') : tr(`Applica ${n} operazioni`, `Apply ${n} operations`)}
               </button>
             </>
           ) : (
             <button className="btn small" disabled={busy} onClick={() => void act(() => window.api.copilotRefreshPlan(item.id))}>
-              {item.status === 'expired' ? 'Rigenera l’anteprima' : 'Riapri'}
+              {item.status === 'expired' ? tr('Rigenera l’anteprima', 'Regenerate the preview') : tr('Riapri', 'Reopen')}
             </button>
           )}
         </div>

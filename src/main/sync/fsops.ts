@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { tr } from '@shared/i18n'
 import type { LinkMode } from '@shared/types'
 import { normalize } from '../core/fsutil'
 
@@ -65,7 +66,7 @@ export async function isHardlinkOf(p: string, ssot: string): Promise<boolean> {
  */
 export async function removeLink(p: string): Promise<void> {
   const st = await fs.lstat(p)
-  if (!st.isSymbolicLink()) throw new Error(`non è un link: ${p}`)
+  if (!st.isSymbolicLink()) throw new Error(tr(`non è un link: ${p}`, `not a link: ${p}`))
   try {
     await fs.unlink(p)
   } catch {

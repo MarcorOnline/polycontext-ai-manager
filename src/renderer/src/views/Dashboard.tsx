@@ -1,3 +1,4 @@
+import { tr } from '@shared/i18n'
 import { ALL_APPS, APP_LABELS, type AppId, type Inventory } from '@shared/types'
 import type { Ctx } from '../App'
 import { AskButton } from '../copilot/AskButton'
@@ -30,10 +31,12 @@ export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   return (
     <div className="stack">
       <section>
-        <h2>Contesto a inizio sessione (livello macchina + utente)</h2>
+        <h2>{tr('Contesto a inizio sessione (livello macchina + utente)', 'Context at session start (machine + user level)')}</h2>
         <p className="muted small">
-          Token che ogni app carica prima del tuo primo messaggio, senza contare le istruzioni di progetto. Skill: solo nome e descrizione. MCP:
-          schemi dei tool misurati dal profiler. «≈» indica una stima.
+          {tr(
+            'Token che ogni app carica prima del tuo primo messaggio, senza contare le istruzioni di progetto. Skill: solo nome e descrizione. MCP: schemi dei tool misurati dal profiler. «≈» indica una stima.',
+            'Tokens each app loads before your first message, not counting project instructions. Skills: name and description only. MCP: tool schemas measured by the profiler. “≈” marks an estimate.'
+          )}
         </p>
         <div className="cards">
           {budgets.map((b) => {
@@ -46,7 +49,7 @@ export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                 </div>
                 <div className="big">
                   {fmtFor(b.total, b.app)}
-                  <span className="unit"> token</span>
+                  <span className="unit"> {tr('token', 'tokens')}</span>
                 </div>
                 <div className="bar">
                   <span style={{ width: `${(main / maxTotal) * 100}%`, background: APP_COLOR[b.app] }} />
@@ -59,7 +62,7 @@ export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       <td>{fmtFor(b.byKind.skill, b.app)}</td>
                     </tr>
                     <tr>
-                      <td>Istruzioni</td>
+                      <td>{tr('Istruzioni', 'Instructions')}</td>
                       <td>{b.byKind.instructions.count}</td>
                       <td>{fmtFor(b.byKind.instructions, b.app)}</td>
                     </tr>
@@ -68,15 +71,15 @@ export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       <td>{b.byKind.mcp.count}</td>
                       <td>
                         {fmtFor(b.byKind.mcp, b.app)}
-                        {b.mcpUnprofiled > 0 && <span className="warn-text"> +{b.mcpUnprofiled} da misurare</span>}
+                        {b.mcpUnprofiled > 0 && <span className="warn-text"> +{b.mcpUnprofiled} {tr('da misurare', 'to measure')}</span>}
                       </td>
                     </tr>
                   </tbody>
                 </table>
                 {b.doubleLoaded.length > 0 && (
                   <div className="note warn small" title={b.doubleLoaded.join(', ')}>
-                    {b.doubleLoaded.length} skill caricate due volte con lo stesso nome
-                    <AskButton onAsk={() => ctx.ask(askDoubleLoaded(inv, b.app, b.doubleLoaded))} label="Chiedi a Poly di risolvere" />
+                    {tr(`${b.doubleLoaded.length} skill caricate due volte con lo stesso nome`, `${b.doubleLoaded.length} ${b.doubleLoaded.length === 1 ? 'skill' : 'skills'} loaded twice with the same name`)}
+                    <AskButton onAsk={() => ctx.ask(askDoubleLoaded(inv, b.app, b.doubleLoaded))} label={tr('Chiedi a Poly di risolvere', 'Ask Poly to fix')} />
                   </div>
                 )}
               </div>
@@ -86,10 +89,11 @@ export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
         {unprofiled.size > 0 && (
           <div className="callout">
             <div>
-              <b>{unprofiled.size} server MCP attivi non ancora misurati.</b> Il loro peso manca dai totali qui sopra.
+              <b>{tr(`${unprofiled.size} server MCP attivi non ancora misurati.`, `${unprofiled.size} active MCP ${unprofiled.size === 1 ? 'server' : 'servers'} not measured yet.`)}</b>{' '}
+              {tr('Il loro peso manca dai totali qui sopra.', 'Their weight is missing from the totals above.')}
             </div>
             <button className="btn" onClick={() => ctx.goto('mcp')}>
-              Vai al profiler
+              {tr('Vai al profiler', 'Go to profiler')}
             </button>
           </div>
         )}
@@ -97,38 +101,40 @@ export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
 
       <section className="grid2">
         <div>
-          <h2>Stato</h2>
+          <h2>{tr('Stato', 'Status')}</h2>
           <div className="stats">
             <button className="stat" onClick={() => ctx.goto('inventory', 'status:divergent')}>
               <b className="divergent">{divergent}</b>
-              <span>divergenti</span>
+              <span>{tr('divergenti', 'diverged')}</span>
             </button>
             <button className="stat" onClick={() => ctx.goto('inventory', 'status:duplicate')}>
               <b className="duplicate">{duplicate}</b>
-              <span>duplicati</span>
+              <span>{tr('duplicati', 'duplicates')}</span>
             </button>
             <button className="stat" onClick={() => ctx.goto('inventory', 'status:linked')}>
               <b className="linked">{count((s) => s === 'linked')}</b>
-              <span>collegati</span>
+              <span>{tr('collegati', 'linked')}</span>
             </button>
             <button className="stat" onClick={() => ctx.goto('projects')}>
               <b>{inv.projects.length}</b>
-              <span>progetti</span>
+              <span>{tr('progetti', 'projects')}</span>
             </button>
           </div>
           {(divergent > 0 || duplicate > 0) && (
             <div className="row ask-row">
-              {divergent > 0 && <AskButton onAsk={() => ctx.ask(askStatus({ inv, profiles: ctx.profiles }, 'divergent'))} label={`Chiedi a Poly di risolvere i ${divergent} divergenti`} />}
-              {duplicate > 0 && <AskButton onAsk={() => ctx.ask(askStatus({ inv, profiles: ctx.profiles }, 'duplicate'))} label={`Chiedi a Poly cosa fare dei ${duplicate} duplicati`} />}
+              {divergent > 0 && <AskButton onAsk={() => ctx.ask(askStatus({ inv, profiles: ctx.profiles }, 'divergent'))} label={tr(`Chiedi a Poly di risolvere i ${divergent} divergenti`, `Ask Poly to fix the ${divergent} diverged ${divergent === 1 ? 'item' : 'items'}`)} />}
+              {duplicate > 0 && <AskButton onAsk={() => ctx.ask(askStatus({ inv, profiles: ctx.profiles }, 'duplicate'))} label={tr(`Chiedi a Poly cosa fare dei ${duplicate} duplicati`, `Ask Poly what to do with the ${duplicate} ${duplicate === 1 ? 'duplicate' : 'duplicates'}`)} />}
             </div>
           )}
           <p className="muted small">
-            Divergente: stesso nome, contenuto diverso. Duplicato: copie identiche in più cartelle. Collegato: junction o symlink verso la stessa
-            sorgente.
+            {tr(
+              'Divergente: stesso nome, contenuto diverso. Duplicato: copie identiche in più cartelle. Collegato: junction o symlink verso la stessa sorgente.',
+              'Diverged: same name, different content. Duplicate: identical copies in several folders. Linked: junction or symlink to the same source.'
+            )}
           </p>
         </div>
         <div>
-          <h2>Più pesanti</h2>
+          <h2>{tr('Più pesanti', 'Heaviest')}</h2>
           <table className="table compact">
             <tbody>
               {heaviest.map(({ e, w }) => (
@@ -139,7 +145,7 @@ export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                   <td className="num">{fmtTokens(w!.openai)}</td>
                   <td>
                     <span className={`status ${e.status}`}>{STATUS_LABEL[e.status]}</span>
-                    {(e.status === 'divergent' || e.status === 'duplicate') && <AskButton compact onAsk={() => ctx.ask(askEntity(inv, e))} label={`Chiedi a Poly di risolvere «${e.name}»`} />}
+                    {(e.status === 'divergent' || e.status === 'duplicate') && <AskButton compact onAsk={() => ctx.ask(askEntity(inv, e))} label={tr(`Chiedi a Poly di risolvere «${e.name}»`, `Ask Poly to fix “${e.name}”`)} />}
                   </td>
                 </tr>
               ))}
@@ -150,13 +156,13 @@ export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
 
       {inv.drift.length > 0 && (
         <section>
-          <h2>Drift fra strumenti</h2>
+          <h2>{tr('Drift fra strumenti', 'Drift between tools')}</h2>
           <div className="stack-sm">
             {inv.drift.map((d) => (
               <div className="drift" key={d.title}>
                 <div className="drift-title row">
                   <span>⚠ {d.title}</span>
-                  <AskButton onAsk={() => ctx.ask(askDrift(d))} label="Chiedi a Poly di risolvere" />
+                  <AskButton onAsk={() => ctx.ask(askDrift(d))} label={tr('Chiedi a Poly di risolvere', 'Ask Poly to fix')} />
                 </div>
                 <pre className="drift-detail">{d.detail}</pre>
                 <div className="paths">
@@ -169,15 +175,15 @@ export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
               </div>
             ))}
           </div>
-          <p className="muted small">I file interni di Orca sono in sola lettura: PolyContext segnala le differenze ma non li modifica.</p>
+          <p className="muted small">{tr('I file interni di Orca sono in sola lettura: PolyContext segnala le differenze ma non li modifica.', "Orca's internal files are read-only: PolyContext reports the differences but doesn't change them.")}</p>
         </section>
       )}
 
       {inv.issues.length > 0 && (
         <section>
           <div className="row">
-            <h2>Segnalazioni ({inv.issues.length})</h2>
-            <AskButton onAsk={() => ctx.ask(askIssues(inv.issues))} label="Chiedi a Poly" />
+            <h2>{tr('Segnalazioni', 'Issues')} ({inv.issues.length})</h2>
+            <AskButton onAsk={() => ctx.ask(askIssues(inv.issues))} label={tr('Chiedi a Poly', 'Ask Poly')} />
           </div>
           <ul className="issues">
             {inv.issues.slice(0, 30).map((i, n) => (

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { tr } from '@shared/i18n'
 import type { CopilotArchived, CopilotContext, CopilotEffort, CopilotEngine, CopilotItem } from '@shared/types'
 
 /**
@@ -35,14 +36,14 @@ export const engineOf = (c: Conversation): CopilotEngine => c.engine ?? 'claude'
  */
 function parse(raw: string): Conversation {
   const c = JSON.parse(raw) as Conversation
-  if (!Array.isArray(c.items) || !ID.test(c.id)) throw new Error('Formato della conversazione non valido.')
+  if (!Array.isArray(c.items) || !ID.test(c.id)) throw new Error(tr('Formato della conversazione non valido.', 'Invalid conversation format.'))
   const fix = (i: CopilotItem): CopilotItem =>
     i.kind === 'assistant' && !i.done ? { ...i, done: true } : i.kind === 'plan' && i.status === 'ready' ? { ...i, status: 'expired' } : i
   return { ...newConversation(), ...c, items: c.items.map(fix) }
 }
 
 const archiveFile = (dir: string, id: string) => {
-  if (!ID.test(id)) throw new CopilotError('Conversazione non valida.')
+  if (!ID.test(id)) throw new CopilotError(tr('Conversazione non valida.', 'Invalid conversation.'))
   return path.join(dir, 'archive', `${id}.json`)
 }
 
@@ -60,11 +61,11 @@ export function readArchived(dir: string, id: string): Conversation {
   try {
     raw = readFileSync(archiveFile(dir, id), 'utf8')
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new CopilotError('La conversazione non è più in archivio.')
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new CopilotError(tr('La conversazione non è più in archivio.', 'The conversation is no longer in the archive.'))
     throw e
   }
   const c = parse(raw)
-  if (c.id !== id) throw new Error('Formato della conversazione non valido.')
+  if (c.id !== id) throw new Error(tr('Formato della conversazione non valido.', 'Invalid conversation format.'))
   return c
 }
 

@@ -1,4 +1,5 @@
 import { ALL_APPS, APP_LABELS, type AppId, type DriftNote, type Entity, type EntityStatus, type Inventory, type ScanIssue, type SkillUsage } from '@shared/types'
+import { locale, tr } from '@shared/i18n'
 import { appBudget, entityWeight, inProject, instMap, isClaudeApp, locMap, skillUseCounts, usageName, type ProfileMap } from '@shared/budget'
 
 /**
@@ -13,18 +14,18 @@ export interface PromptData {
   usage?: SkillUsage
 }
 
-const KIND: Record<Entity['kind'], string> = { skill: 'skill', mcp: 'server MCP', instructions: 'istruzioni', plugin: 'plugin' }
+const KIND: Record<Entity['kind'], string> = { skill: 'skill', mcp: tr('server MCP', 'MCP server'), instructions: tr('istruzioni', 'instructions'), plugin: 'plugin' }
 /** Soggetto con l'articolo e accordo del verbo: «La skill … è», «Le istruzioni … sono». */
 const SUBJECT: Record<Entity['kind'], { the: string; is: string; has: string }> = {
-  skill: { the: 'La skill', is: 'è', has: 'ha' },
-  mcp: { the: 'Il server MCP', is: 'è', has: 'ha' },
-  plugin: { the: 'Il plugin', is: 'è', has: 'ha' },
-  instructions: { the: 'Le istruzioni', is: 'sono', has: 'hanno' }
+  skill: { the: tr('La skill', 'The skill'), is: tr('è', 'is'), has: tr('ha', 'has') },
+  mcp: { the: tr('Il server MCP', 'The MCP server'), is: tr('è', 'is'), has: tr('ha', 'has') },
+  plugin: { the: tr('Il plugin', 'The plugin'), is: tr('è', 'is'), has: tr('ha', 'has') },
+  instructions: { the: tr('Le istruzioni', 'The instructions'), is: tr('sono', 'are'), has: tr('hanno', 'have') }
 }
 const MAX_LIST = 30
 
-/** "A", "A e B", "A, B e C". */
-const and = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} e ${xs.at(-1)}`)
+/** "A", "A e B", "A, B e C" (in inglese "A and B"). */
+const and = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} ${tr('e', 'and')} ${xs.at(-1)}`)
 
 /** Le app nominate per famiglia: le due di Orca diventano "Orca". */
 export function appsPhrase(apps: AppId[]): string {
@@ -36,12 +37,12 @@ export function appsPhrase(apps: AppId[]): string {
   return and(names)
 }
 
-const kTok = (n: number) => (n >= 1000 ? `${(n / 1000).toLocaleString('it-IT', { maximumFractionDigits: 1 })}k` : String(n))
+const kTok = (n: number) => (n >= 1000 ? `${(n / 1000).toLocaleString(locale(), { maximumFractionDigits: 1 })}k` : String(n))
 
 /** Elenco puntato, al massimo MAX_LIST righe. */
 function bullets(lines: string[]): string {
   const shown = lines.slice(0, MAX_LIST).map((l) => `- ${l}`)
-  if (lines.length > MAX_LIST) shown.push(`- … e altri ${lines.length - MAX_LIST}`)
+  if (lines.length > MAX_LIST) shown.push(tr(`- … e altri ${lines.length - MAX_LIST}`, `- … and ${lines.length - MAX_LIST} more`))
   return shown.join('\n')
 }
 
@@ -80,45 +81,87 @@ export function starters({ inv, profiles, usage }: PromptData): string[] {
     const n = doubled.doubleLoaded.length
     out.push(
       n === 1
-        ? `Perché in ${APP_LABELS[doubled.app]} la skill «${doubled.doubleLoaded[0]}» è caricata due volte, e quale copia tengo?`
-        : `Perché in ${APP_LABELS[doubled.app]} ${n} skill sono caricate due volte, e quali copie tengo?`
+        ? tr(
+            `Perché in ${APP_LABELS[doubled.app]} la skill «${doubled.doubleLoaded[0]}» è caricata due volte, e quale copia tengo?`,
+            `Why is the skill “${doubled.doubleLoaded[0]}” loaded twice in ${APP_LABELS[doubled.app]}, and which copy should I keep?`
+          )
+        : tr(
+            `Perché in ${APP_LABELS[doubled.app]} ${n} skill sono caricate due volte, e quali copie tengo?`,
+            `Why are ${n} skills loaded twice in ${APP_LABELS[doubled.app]}, and which copies should I keep?`
+          )
     )
   }
 
   const divergent = inv.entities.filter((e) => e.status === 'divergent')
-  if (divergent.length === 1) out.push(`«${divergent[0].name}» ha contenuti diversi fra ${appsPhrase(divergent[0].apps) || 'più cartelle'}: quale versione tengo?`)
-  else if (divergent.length > 1) {
+  if (divergent.length === 1) {
+    const where = appsPhrase(divergent[0].apps)
+    out.push(
+      tr(
+        `«${divergent[0].name}» ha contenuti diversi fra ${where || 'più cartelle'}: quale versione tengo?`,
+        `“${divergent[0].name}” has different contents across ${where || 'several folders'}: which version should I keep?`
+      )
+    )
+  } else if (divergent.length > 1) {
     const where = appsPhrase([...new Set(divergent.flatMap((e) => e.apps))])
-    out.push(`Ho ${divergent.length} elementi divergenti${where ? ` fra ${where}` : ''}: quali conviene allineare per primi?`)
+    out.push(
+      tr(
+        `Ho ${divergent.length} elementi divergenti${where ? ` fra ${where}` : ''}: quali conviene allineare per primi?`,
+        `I have ${divergent.length} divergent items${where ? ` across ${where}` : ''}: which should I align first?`
+      )
+    )
   }
 
   // Il titolo della differenza nomina già gli strumenti coinvolti (es. «MCP utente diversi fra Claude e Orca · Claude»).
-  if (inv.drift.length === 1) out.push(`${inv.drift[0].title}: cosa conviene allineare?`)
-  else if (inv.drift.length) out.push(`${inv.drift.length} impostazioni non coincidono fra gli strumenti, per esempio «${inv.drift[0].title}»: cosa conviene allineare per primo?`)
+  if (inv.drift.length === 1) out.push(tr(`${inv.drift[0].title}: cosa conviene allineare?`, `${inv.drift[0].title}: what should I align?`))
+  else if (inv.drift.length)
+    out.push(
+      tr(
+        `${inv.drift.length} impostazioni non coincidono fra gli strumenti, per esempio «${inv.drift[0].title}»: cosa conviene allineare per primo?`,
+        `${inv.drift.length} settings don’t match across the tools, for example “${inv.drift[0].title}”: what should I align first?`
+      )
+    )
 
   const heavy = budgets
     .map((b) => ({ app: b.app, n: isClaudeApp(b.app) ? b.total.claude : b.total.openai }))
     .sort((a, b) => b.n - a.n)[0]
   if (heavy && heavy.n > 0) {
+    const other = apps.length === 2 ? APP_LABELS[apps.find((a) => a !== heavy.app)!] : null
     out.push(
       apps.length > 1
-        ? `${APP_LABELS[heavy.app]} carica ${kTok(heavy.n)} token a inizio sessione, più di ${apps.length === 2 ? APP_LABELS[apps.find((a) => a !== heavy.app)!] : 'tutte le altre'}: cosa pesa di più e cosa posso togliere?`
-        : `${APP_LABELS[heavy.app]} carica ${kTok(heavy.n)} token a inizio sessione: cosa pesa di più e cosa posso togliere?`
+        ? tr(
+            `${APP_LABELS[heavy.app]} carica ${kTok(heavy.n)} token a inizio sessione, più di ${other ?? 'tutte le altre'}: cosa pesa di più e cosa posso togliere?`,
+            `${APP_LABELS[heavy.app]} loads ${kTok(heavy.n)} tokens at session start, more than ${other ?? 'all the others'}: what weighs the most and what can I remove?`
+          )
+        : tr(
+            `${APP_LABELS[heavy.app]} carica ${kTok(heavy.n)} token a inizio sessione: cosa pesa di più e cosa posso togliere?`,
+            `${APP_LABELS[heavy.app]} loads ${kTok(heavy.n)} tokens at session start: what weighs the most and what can I remove?`
+          )
     )
   }
 
   const unused = unusedSkills(inv, usage)
-  if (unused.length === 1) out.push(`Posso spegnere «${unused[0].name}», che non uso da ${usage!.days} giorni?`)
-  else if (unused.length) out.push(`Quali delle ${unused.length} skill accese che non uso da ${usage!.days} giorni posso spegnere?`)
+  if (unused.length === 1) out.push(tr(`Posso spegnere «${unused[0].name}», che non uso da ${usage!.days} giorni?`, `Can I turn off “${unused[0].name}”, which I haven’t used in ${usage!.days} days?`))
+  else if (unused.length)
+    out.push(
+      tr(
+        `Quali delle ${unused.length} skill accese che non uso da ${usage!.days} giorni posso spegnere?`,
+        `Which of the ${unused.length} skills that are on but unused for ${usage!.days} days can I turn off?`
+      )
+    )
 
   const project = topProject(inv, usage)
-  if (project) out.push(`Cosa mi suggerisci per ${project}, il progetto che uso di più?`)
+  if (project) out.push(tr(`Cosa mi suggerisci per ${project}, il progetto che uso di più?`, `What do you suggest for ${project}, the project I use the most?`))
 
   const dup = inv.entities.filter((e) => e.status === 'duplicate')
-  if (dup.length === 1) out.push(`«${dup[0].name}» è copiato identico in più cartelle: conviene unificarlo?`)
-  else if (dup.length) out.push(`Conviene unificare i ${dup.length} elementi copiati identici in più cartelle?`)
+  if (dup.length === 1) out.push(tr(`«${dup[0].name}» è copiato identico in più cartelle: conviene unificarlo?`, `“${dup[0].name}” is copied identically in several folders: should I unify it?`))
+  else if (dup.length) out.push(tr(`Conviene unificare i ${dup.length} elementi copiati identici in più cartelle?`, `Should I unify the ${dup.length} items copied identically in several folders?`))
 
-  if (!out.length) out.push(apps.length ? `Cosa c’è da sistemare nella configurazione di ${appsPhrase(apps)}?` : 'Cosa trova PolyContext su questo computer?')
+  if (!out.length)
+    out.push(
+      apps.length
+        ? tr(`Cosa c’è da sistemare nella configurazione di ${appsPhrase(apps)}?`, `What needs fixing in the ${appsPhrase(apps)} configuration?`)
+        : tr('Cosa trova PolyContext su questo computer?', 'What does PolyContext find on this computer?')
+    )
   return out.slice(0, 4)
 }
 
@@ -137,30 +180,36 @@ export function askDoubleLoaded(inv: Inventory, app: AppId, names: string[]): st
     return where.length ? `${n} (${[...new Set(where)].join('; ')})` : n
   })
   return [
-    `In ${APP_LABELS[app]} ${names.length === 1 ? '1 skill è caricata' : `${names.length} skill sono caricate`} due volte con lo stesso nome:`,
+    tr(
+      `In ${APP_LABELS[app]} ${names.length === 1 ? '1 skill è caricata' : `${names.length} skill sono caricate`} due volte con lo stesso nome:`,
+      `In ${APP_LABELS[app]} ${names.length === 1 ? '1 skill is' : `${names.length} skills are`} loaded twice with the same name:`
+    ),
     bullets(lines),
     '',
-    'Per ognuna dimmi da dove arrivano le due copie, se sono uguali o diverse e quale conviene tenere.',
-    'Poi preparami il piano per togliere i doppioni.'
+    tr('Per ognuna dimmi da dove arrivano le due copie, se sono uguali o diverse e quale conviene tenere.', 'For each one tell me where the two copies come from, whether they are the same or different, and which one to keep.'),
+    tr('Poi preparami il piano per togliere i doppioni.', 'Then prepare the plan to remove the duplicates.')
   ].join('\n')
 }
 
 const STATUS_TEXT: Partial<Record<EntityStatus, { one: string; what: string; ask: string[] }>> = {
   divergent: {
-    one: 'un elemento divergente (stesso nome, contenuto diverso in più cartelle)',
-    what: 'elementi divergenti (stesso nome, contenuto diverso in più cartelle)',
+    one: tr('un elemento divergente (stesso nome, contenuto diverso in più cartelle)', 'one divergent item (same name, different content in several folders)'),
+    what: tr('elementi divergenti (stesso nome, contenuto diverso in più cartelle)', 'divergent items (same name, different content in several folders)'),
     ask: [
-      'Per ognuno confronta le versioni, dimmi in cosa differiscono e quale conviene tenere come riferimento.',
-      'Raggruppa quelli che si risolvono allo stesso modo e comincia dai più pesanti.',
-      'Aspetta che ti dica quali sistemare prima di preparare i piani.'
+      tr('Per ognuno confronta le versioni, dimmi in cosa differiscono e quale conviene tenere come riferimento.', 'For each one compare the versions, tell me how they differ and which one to keep as the reference.'),
+      tr('Raggruppa quelli che si risolvono allo stesso modo e comincia dai più pesanti.', 'Group the ones that are fixed the same way and start with the heaviest.'),
+      tr('Aspetta che ti dica quali sistemare prima di preparare i piani.', 'Wait for me to tell you which ones to fix before preparing the plans.')
     ]
   },
   duplicate: {
-    one: 'un elemento duplicato (copie identiche in più cartelle)',
-    what: 'elementi duplicati (copie identiche in più cartelle)',
+    one: tr('un elemento duplicato (copie identiche in più cartelle)', 'one duplicate item (identical copies in several folders)'),
+    what: tr('elementi duplicati (copie identiche in più cartelle)', 'duplicate items (identical copies in several folders)'),
     ask: [
-      'Dimmi quali conviene portare nell’archivio di PolyContext e collegare, al posto delle copie, e quali lasciare come sono.',
-      'Aspetta che ti dica quali sistemare prima di preparare i piani.'
+      tr(
+        'Dimmi quali conviene portare nell’archivio di PolyContext e collegare, al posto delle copie, e quali lasciare come sono.',
+        'Tell me which ones to bring into the PolyContext library and link instead of the copies, and which to leave as they are.'
+      ),
+      tr('Aspetta che ti dica quali sistemare prima di preparare i piani.', 'Wait for me to tell you which ones to fix before preparing the plans.')
     ]
   }
 }
@@ -172,8 +221,14 @@ export function askStatus({ inv, profiles }: PromptData, status: 'divergent' | '
     .filter((e) => e.status === status)
     .map((e) => ({ e, w: entityWeight(e, inv, profiles)?.openai ?? 0 }))
     .sort((a, b) => b.w - a.w)
-  const lines = list.map(({ e }) => `${e.name} (${KIND[e.kind]}, ${e.instanceIds.length} copie${e.apps.length ? `, acceso in ${appsPhrase(e.apps)}` : ''})`)
-  return [`PolyContext segnala ${list.length === 1 ? t.one : `${list.length} ${t.what}`}:`, bullets(lines), '', ...t.ask].join('\n')
+  const lines = list.map(({ e }) =>
+    tr(
+      `${e.name} (${KIND[e.kind]}, ${e.instanceIds.length} copie${e.apps.length ? `, acceso in ${appsPhrase(e.apps)}` : ''})`,
+      `${e.name} (${KIND[e.kind]}, ${e.instanceIds.length} ${e.instanceIds.length === 1 ? 'copy' : 'copies'}${e.apps.length ? `, on in ${appsPhrase(e.apps)}` : ''})`
+    )
+  )
+  const what = list.length === 1 ? t.one : `${list.length} ${t.what}`
+  return [tr(`PolyContext segnala ${what}:`, `PolyContext reports ${what}:`), bullets(lines), '', ...t.ask].join('\n')
 }
 
 /** Un elemento dell'Inventario: le sue copie, con cartella, stato e hash. */
@@ -183,29 +238,44 @@ export function askEntity(inv: Inventory, e: Entity): string {
   const copies = e.instanceIds.map((id) => {
     const i = insts.get(id)!
     const l = locs.get(i.locationId)
-    return `${l?.label ?? i.locationId}: ${i.path} (hash ${i.contentHash.slice(0, 8)}, ${i.enabled ? 'acceso' : 'spento'}${l?.readonly ? ', sola lettura' : ''})`
+    return `${l?.label ?? i.locationId}: ${i.path} (hash ${i.contentHash.slice(0, 8)}, ${i.enabled ? tr('acceso', 'on') : tr('spento', 'off')}${l?.readonly ? tr(', sola lettura', ', read-only') : ''})`
   })
   const k = SUBJECT[e.kind]
   const head =
     e.status === 'divergent'
-      ? `${k.the} «${e.name}» ${k.is} divergente: ${copies.length} copie con lo stesso nome e contenuto diverso.`
-      : `${k.the} «${e.name}» ${k.has} ${copies.length} copie identiche in cartelle diverse.`
+      ? tr(
+          `${k.the} «${e.name}» ${k.is} divergente: ${copies.length} copie con lo stesso nome e contenuto diverso.`,
+          `${k.the} “${e.name}” ${k.is} divergent: ${copies.length} copies with the same name and different content.`
+        )
+      : tr(
+          `${k.the} «${e.name}» ${k.has} ${copies.length} copie identiche in cartelle diverse.`,
+          `${k.the} “${e.name}” ${k.has} ${copies.length} identical copies in different folders.`
+        )
   const ask =
     e.status === 'divergent'
-      ? 'Confronta le copie, dimmi in cosa differiscono e quale conviene tenere. Poi preparami il piano per allinearle.'
-      : 'Dimmi se conviene portarlo nell’archivio di PolyContext e collegare le cartelle, invece di tenere le copie. Se sì, preparami il piano.'
-  return [head, 'Copie:', bullets(copies), '', ask].join('\n')
+      ? tr(
+          'Confronta le copie, dimmi in cosa differiscono e quale conviene tenere. Poi preparami il piano per allinearle.',
+          'Compare the copies, tell me how they differ and which one to keep. Then prepare the plan to align them.'
+        )
+      : tr(
+          'Dimmi se conviene portarlo nell’archivio di PolyContext e collegare le cartelle, invece di tenere le copie. Se sì, preparami il piano.',
+          'Tell me whether to bring it into the PolyContext library and link the folders, instead of keeping the copies. If so, prepare the plan.'
+        )
+  return [head, tr('Copie:', 'Copies:'), bullets(copies), '', ask].join('\n')
 }
 
 /** Una differenza di configurazione fra strumenti (Dashboard, «Drift fra strumenti»). */
 export function askDrift(d: DriftNote): string {
   return [
-    `PolyContext segnala una differenza fra strumenti: «${d.title}».`,
+    tr(`PolyContext segnala una differenza fra strumenti: «${d.title}».`, `PolyContext reports a difference between tools: “${d.title}”.`),
     '',
     d.detail.trim(),
     '',
-    d.paths.length ? `File coinvolti:\n${bullets(d.paths)}\n` : '',
-    'Spiegami cosa comporta e come conviene allinearla. I file interni di Orca sono in sola lettura: se serve cambiarli, dimmi cosa fare a mano.'
+    d.paths.length ? `${tr('File coinvolti:', 'Files involved:')}\n${bullets(d.paths)}\n` : '',
+    tr(
+      'Spiegami cosa comporta e come conviene allinearla. I file interni di Orca sono in sola lettura: se serve cambiarli, dimmi cosa fare a mano.',
+      'Explain what it means and how best to align it. Orca’s internal files are read-only: if they need changing, tell me what to do by hand.'
+    )
   ]
     .filter((x, i, a) => x !== '' || a[i - 1] !== '')
     .join('\n')
@@ -214,9 +284,12 @@ export function askDrift(d: DriftNote): string {
 /** Le segnalazioni della scansione (file illeggibili, configurazioni non valide). */
 export function askIssues(issues: ScanIssue[]): string {
   return [
-    `La scansione di PolyContext ha ${issues.length === 1 ? 'una segnalazione' : `${issues.length} segnalazioni`}:`,
+    tr(
+      `La scansione di PolyContext ha ${issues.length === 1 ? 'una segnalazione' : `${issues.length} segnalazioni`}:`,
+      `The PolyContext scan has ${issues.length === 1 ? 'one issue' : `${issues.length} issues`}:`
+    ),
     bullets(issues.map((i) => `${i.message} — ${i.path}`)),
     '',
-    'Dimmi quali sono problemi veri, cosa li causa e come si risolvono.'
+    tr('Dimmi quali sono problemi veri, cosa li causa e come si risolvono.', 'Tell me which are real problems, what causes them and how to fix them.')
   ].join('\n')
 }

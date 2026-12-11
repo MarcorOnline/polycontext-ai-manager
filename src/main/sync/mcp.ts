@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
 import YAML from 'yaml'
+import { tr } from '@shared/i18n'
 import type { McpTargetId } from '@shared/types'
 
 /**
@@ -196,12 +197,12 @@ export function toCodex(d: McpDef): Json {
 export function unsupported(d: McpDef, t: McpTargetId): string[] {
   const out: string[] = []
   if (t === 'mcp-codex') {
-    if (d.transport === 'sse') out.push('Codex non supporta il trasporto SSE')
-    for (const [k, v] of Object.entries(d.env ?? {})) if (/\$\{/.test(v) && !(VAR_ONLY.exec(v)?.[1] === k)) out.push(`Codex non espande \${…} nella variabile ${k}`)
-    for (const [h, v] of Object.entries(d.headers ?? {})) if (/\$\{/.test(v) && !VAR_ONLY.test(v)) out.push(`Codex non espande \${…} nell'header ${h}`)
-    if ([d.command, d.url, ...(d.args ?? [])].some((x) => x && /\$\{/.test(x))) out.push('Codex non espande ${…} in comando, argomenti o URL')
+    if (d.transport === 'sse') out.push(tr('Codex non supporta il trasporto SSE', 'Codex does not support the SSE transport'))
+    for (const [k, v] of Object.entries(d.env ?? {})) if (/\$\{/.test(v) && !(VAR_ONLY.exec(v)?.[1] === k)) out.push(tr(`Codex non espande \${…} nella variabile ${k}`, `Codex does not expand \${…} in the variable ${k}`))
+    for (const [h, v] of Object.entries(d.headers ?? {})) if (/\$\{/.test(v) && !VAR_ONLY.test(v)) out.push(tr(`Codex non espande \${…} nell'header ${h}`, `Codex does not expand \${…} in the header ${h}`))
+    if ([d.command, d.url, ...(d.args ?? [])].some((x) => x && /\$\{/.test(x))) out.push(tr('Codex non espande ${…} in comando, argomenti o URL', 'Codex does not expand ${…} in the command, arguments or URL'))
   } else if (d.cwd) {
-    out.push('Claude non ha una cartella di lavoro (cwd) per i server MCP')
+    out.push(tr('Claude non ha una cartella di lavoro (cwd) per i server MCP', 'Claude has no working folder (cwd) for MCP servers'))
   }
   return out
 }
@@ -211,9 +212,9 @@ export function literalSecrets(d: McpDef): string[] {
   const out: string[] = []
   const SECRET_KEY = /(token|secret|passw|api[_-]?key|apikey|auth|credential|cookie|private[_-]?key)/i
   const literal = (v: string) => v.length >= 8 && !/\$\{/.test(v)
-  for (const [k, v] of Object.entries(d.env ?? {})) if (SECRET_KEY.test(k) && literal(v)) out.push(`variabile ${k}`)
+  for (const [k, v] of Object.entries(d.env ?? {})) if (SECRET_KEY.test(k) && literal(v)) out.push(tr(`variabile ${k}`, `variable ${k}`))
   for (const [k, v] of Object.entries(d.headers ?? {})) if (SECRET_KEY.test(k) && literal(v)) out.push(`header ${k}`)
-  if (d.url && /[?&](api[_-]?key|key|token|secret|access_token)=[^&$]{8,}/i.test(d.url)) out.push("parametro nell'URL")
+  if (d.url && /[?&](api[_-]?key|key|token|secret|access_token)=[^&$]{8,}/i.test(d.url)) out.push(tr("parametro nell'URL", 'URL parameter'))
   const walk = (o: unknown, where: string) => {
     if (!isObj(o)) return
     for (const [k, v] of Object.entries(o)) {
@@ -228,9 +229,15 @@ export function literalSecrets(d: McpDef): string[] {
 
 // ---------------- Archivio ----------------
 
-const DEF_HEADER = `# Server MCP gestito da PolyContext. Nessun segreto qui: solo nomi di variabili d'ambiente.
+const defHeader = (): string =>
+  tr(
+    `# Server MCP gestito da PolyContext. Nessun segreto qui: solo nomi di variabili d'ambiente.
 # claude: / codex: contengono i campi che solo quell'app capisce.
+`,
+    `# MCP server managed by PolyContext. No secrets here: only environment variable names.
+# claude: / codex: hold the fields that only that app understands.
 `
+  )
 
 export function mcpFile(root: string, name: string): string {
   return path.join(root, 'mcp', `${name}.yaml`)
@@ -239,17 +246,17 @@ export function mcpFile(root: string, name: string): string {
 export async function readDef(file: string): Promise<McpDef | undefined> {
   try {
     const raw = YAML.parse(await fs.readFile(file, 'utf8')) as McpDef | null
-    if (!raw || !raw.transport) throw new Error('manca "transport"')
+    if (!raw || !raw.transport) throw new Error(tr('manca "transport"', '"transport" is missing'))
     return normalizeDef(raw)
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-    throw new Error(`${path.basename(file)} non leggibile: ${(e as Error).message}`)
+    throw new Error(tr(`${path.basename(file)} non leggibile: ${(e as Error).message}`, `${path.basename(file)} is not readable: ${(e as Error).message}`))
   }
 }
 
 export async function writeDef(file: string, d: McpDef): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true })
-  await fs.writeFile(file, DEF_HEADER + YAML.stringify(normalizeDef(d)))
+  await fs.writeFile(file, defHeader() + YAML.stringify(normalizeDef(d)))
 }
 
 // ---------------- Lettura delle configurazioni delle app ----------------
@@ -331,7 +338,7 @@ export async function rewrite(file: string, edit: (raw: string) => string): Prom
       await delay(150 * (attempt + 1))
     }
   }
-  throw new Error(`${path.basename(file)} cambia di continuo: riprova fra poco`)
+  throw new Error(tr(`${path.basename(file)} cambia di continuo: riprova fra poco`, `${path.basename(file)} keeps changing: try again shortly`))
 }
 
 /** Imposta (o toglie, con entry undefined) mcpServers.<name> lasciando intatto il resto di ~/.claude.json. */
@@ -436,7 +443,13 @@ export function replaceTomlTable(raw: string, tableKeys: [string, string], entry
 }
 
 function verifyTomlEdit(before: string, after: string, k0: string, name: string, entry: Json | undefined): void {
-  const fail = () => new Error(`il file TOML ha una forma che PolyContext non modifica in sicurezza ([${k0}.${name}]): aggiornalo a mano`)
+  const fail = () =>
+    new Error(
+      tr(
+        `il file TOML ha una forma che PolyContext non modifica in sicurezza ([${k0}.${name}]): aggiornalo a mano`,
+        `the TOML file has a shape PolyContext cannot edit safely ([${k0}.${name}]): update it by hand`
+      )
+    )
   let a: Json
   let b: Json
   try {

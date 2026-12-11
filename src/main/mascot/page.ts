@@ -1,3 +1,5 @@
+import { lang, tr } from '@shared/i18n'
+
 /**
  * La pagina di Poly: i tre cerchi dell'icona (Claude, Codex, Orca) con gli occhi, e un fumetto discreto.
  * Nessun preload e nessun accesso a Node: parla col main solo cambiando il titolo (hover, leave, open, close),
@@ -39,8 +41,9 @@ const SVG = `
   </g>
 </svg>`
 
-export const MASCOT_PAGE = `<!doctype html>
-<html lang="it"><head><meta charset="utf-8">
+/** Nella lingua corrente: si costruisce a ogni finestra, non all'import (la lingua si sceglie dopo). */
+export const mascotPage = (): string => `<!doctype html>
+<html lang="${lang()}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>Poly</title>
 <style>
@@ -89,8 +92,8 @@ export const MASCOT_PAGE = `<!doctype html>
 </style></head>
 <body>
   <div class="wrap" id="wrap">
-    <div class="bubble" id="bubble" title="Apri PolyContext">
-      <div class="x" id="x" title="Nascondi. Per non vederlo più: Impostazioni › Background e avvio">×</div>
+    <div class="bubble" id="bubble" title="${tr('Apri PolyContext', 'Open PolyContext')}">
+      <div class="x" id="x" title="${tr('Nascondi. Per non vederlo più: Impostazioni › Background e avvio', 'Hide. To stop seeing it: Settings › Background and startup')}">×</div>
       <b>Poly</b> <span id="text"></span><span class="dots" id="dots"><span>.</span><span>.</span><span>.</span></span>
     </div>
     ${SVG}

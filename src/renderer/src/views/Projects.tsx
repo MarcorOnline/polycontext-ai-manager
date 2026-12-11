@@ -20,8 +20,9 @@ import {
   type SyncApplyResult,
   type SyncPlan
 } from '@shared/types'
+import { tr } from '@shared/i18n'
 import type { Ctx } from '../App'
-import { appBudget, type AppBudget, fmtFor, fmtTokens, instanceWeight, KIND_LABEL, locMap, relTime, sessionCounts, skillUseCounts, tokensFor, usageName, type ProfileMap } from '../lib/model'
+import { appBudget, type AppBudget, fmtFor, fmtTokens, instanceWeight, KIND_LABEL, locMap, reasonText, relTime, sessionCounts, skillUseCounts, tokensFor, usageName, type ProfileMap } from '../lib/model'
 import { shortPath } from './InventoryView'
 import { PlanModal, ResultNote } from './SyncView'
 
@@ -35,7 +36,7 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   // Suggerimenti: ricalcolati dopo ogni scansione, ogni lettura delle cronologie e ogni cambio dell'archivio (rules.yaml compreso).
   const loadSugg = useCallback(() => window.api.getSuggestions().then(setSugg, () => undefined), [])
   const { setFocus } = ctx
-  useEffect(() => setFocus(open ? `progetto aperto: ${open}` : undefined), [open, setFocus])
+  useEffect(() => setFocus(open ? tr(`progetto aperto: ${open}`, `open project: ${open}`) : undefined), [open, setFocus])
   useEffect(() => {
     void loadSugg()
   }, [loadSugg, inv, ctx.usage])
@@ -57,23 +58,26 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
     <div className="stack">
       <UserDefaults ctx={ctx} inv={inv} sugg={sugg} reload={loadSugg} />
       <div className="filters">
-        <input placeholder="Filtra per percorso…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input placeholder={tr('Filtra per percorso…', 'Filter by path…')} value={q} onChange={(e) => setQ(e.target.value)} />
         <label className="row">
           <input type="checkbox" checked={onlyAgent} onChange={(e) => setOnlyAgent(e.target.checked)} />
-          Solo progetti con configurazione agenti
+          {tr('Solo progetti con configurazione agenti', 'Only projects with agent configuration')}
         </label>
         <span className="muted small">
-          {rows.length} di {inv.projects.length} progetti in {ctx.settings.projectRoots.length} root
+          {tr(
+            `${rows.length} di ${inv.projects.length} progetti in ${ctx.settings.projectRoots.length} root`,
+            `${rows.length} of ${inv.projects.length} projects in ${ctx.settings.projectRoots.length} project folders`
+          )}
         </span>
       </div>
       <table className="table">
         <thead>
           <tr>
-            <th>Progetto</th>
-            <th>Marker</th>
-            <th className="num">Elementi</th>
+            <th>{tr('Progetto', 'Project')}</th>
+            <th>{tr('Marker', 'Markers')}</th>
+            <th className="num">{tr('Elementi', 'Items')}</th>
             {ALL_APPS.map((a) => (
-              <th key={a} className="num" title="Contesto totale a inizio sessione in questa repo (utente + progetto)">
+              <th key={a} className="num" title={tr('Contesto totale a inizio sessione in questa repo (utente + progetto)', 'Total context at session start in this repo (user + project)')}>
                 {APP_LABELS[a].replace(' Desktop', '')}
               </th>
             ))}
@@ -91,15 +95,15 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                   <td className="name">
                     <span className="caret">{isOpen ? '▾' : '▸'}</span> <b>{p.name}</b>
                     {save && (
-                      <span className="tag sugg" title="Suggerimenti delle regole: apri il progetto per vederli e applicarli">
-                        {todo.length} {todo.length === 1 ? 'suggerimento' : 'suggerimenti'}
+                      <span className="tag sugg" title={tr('Suggerimenti delle regole: apri il progetto per vederli e applicarli', 'Rule suggestions: open the project to see and apply them')}>
+                        {todo.length} {todo.length === 1 ? tr('suggerimento', 'suggestion') : tr('suggerimenti', 'suggestions')}
                         {save.claude > 0 && ` · Claude −${fmtTokens(save.claude)}`}
                         {save.codex > 0 && ` · Codex −${fmtTokens(save.codex)}`}
                       </span>
                     )}
                     {todo.some((s) => s.duplicate) && (
-                      <span className="tag dup" title="Skill del repo con lo stesso nome di skill di un plugin acceso qui: apri il progetto per vederle">
-                        skill doppie
+                      <span className="tag dup" title={tr('Skill del repo con lo stesso nome di skill di un plugin acceso qui: apri il progetto per vederle', 'Repo skills with the same name as skills of a plugin that is on here: open the project to see them')}>
+                        {tr('skill doppie', 'duplicate skills')}
                       </span>
                     )}
                     <div className="muted small">{shortPath(p.path)}</div>
@@ -126,9 +130,9 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       <SuggestionsPanel ctx={ctx} inv={inv} repo={p.path} all={sugg?.byRepo[p.path] ?? []} sugg={sugg} reload={loadSugg} />
                       <RepoSwitches repo={p.path} />
                       <SkillUsePanel ctx={ctx} inv={inv} p={p} />
-                      <h3 className="h3 spaced">Elementi trovati nel progetto</h3>
+                      <h3 className="h3 spaced">{tr('Elementi trovati nel progetto', 'Items found in the project')}</h3>
                       {items.length === 0 ? (
-                        <div className="muted">Nessuna skill, MCP o istruzione di progetto.</div>
+                        <div className="muted">{tr('Nessuna skill, MCP o istruzione di progetto.', 'No project skills, MCP servers or instructions.')}</div>
                       ) : (
                         <table className="table inner">
                           <tbody>
@@ -142,8 +146,8 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                                   </td>
                                   <td className="small">{l.label}</td>
                                   <td className="small">{l.consumers.map((c) => APP_LABELS[c]).join(', ')}</td>
-                                  <td>{i.enabled ? '' : <span className="muted small">off — {i.disabledReason}</span>}</td>
-                                  <td className="num">{w ? fmtTokens(w.openai) : i.kind === 'mcp' ? <span className="muted">da misurare</span> : '—'}</td>
+                                  <td>{i.enabled ? '' : <span className="muted small">off — {reasonText(i.disabledReason)}</span>}</td>
+                                  <td className="num">{w ? fmtTokens(w.openai) : i.kind === 'mcp' ? <span className="muted">{tr('da misurare', 'not measured')}</span> : '—'}</td>
                                 </tr>
                               )
                             })}
@@ -171,15 +175,15 @@ function saving(inv: Inventory, profiles: ProfileMap, repo: string | undefined, 
 const ACTION_LABEL = (s: RepoSuggestion) =>
   s.repo
     ? s.action === 'on'
-      ? 'accendi qui'
+      ? tr('accendi qui', 'turn on here')
       : s.kind === 'plugin'
-        ? 'spegni il plugin qui'
-        : 'spegni qui'
+        ? tr('spegni il plugin qui', 'turn off the plugin here')
+        : tr('spegni qui', 'turn off here')
     : s.kind === 'plugin'
-      ? "spegni il plugin per l'utente"
+      ? tr("spegni il plugin per l'utente", 'turn off the plugin for the user')
       : s.changes.some((c) => !c.app)
-        ? "spegni di default nell'archivio"
-        : "spegni per l'utente"
+        ? tr("spegni di default nell'archivio", 'turn off by default in the library')
+        : tr("spegni per l'utente", 'turn off for the user')
 
 /** Sessioni nella finestra dell'uso, in tutte le cartelle. */
 function allSessions(ctx: Ctx): { claude: number; codex: number } {
@@ -223,16 +227,22 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
     }
   }
 
-  if (!sugg) return <div className="muted small">Calcolo dei suggerimenti…</div>
+  if (!sugg) return <div className="muted small">{tr('Calcolo dei suggerimenti…', 'Computing suggestions…')}</div>
   const rules = sugg.rules
   const ses = repo ? sessionCounts(ctx.usage, repo) : allSessions(ctx)
   const rulesLine = rules.error ? (
-    <div className="note warn small">{rules.error}: vale la regola predefinita sull'uso delle skill.</div>
+    <div className="note warn small">
+      {rules.error}
+      {tr(": vale la regola predefinita sull'uso delle skill.", ': the default skill usage rule applies.')}
+    </div>
   ) : (
     <span className="muted small" title={rules.file}>
       {rules.builtin
-        ? `Regola predefinita: skill mai usate negli ultimi 30 giorni, con almeno 5 sessioni${repo ? ' nel repo' : ''} (rules.yaml non c'è)`
-        : `rules.yaml: ${rules.rules.filter((r) => repo || (r.unused !== undefined && !r.when && !r.unless)).map((r) => r.name).join(', ') || 'nessuna regola sull’uso senza condizioni sul repo'}`}
+        ? tr(
+            `Regola predefinita: skill mai usate negli ultimi 30 giorni, con almeno 5 sessioni${repo ? ' nel repo' : ''} (rules.yaml non c'è)`,
+            `Default rule: skills never used in the last 30 days, with at least 5 sessions${repo ? ' in the repo' : ''} (no rules.yaml)`
+          )
+        : `rules.yaml: ${rules.rules.filter((r) => repo || (r.unused !== undefined && !r.when && !r.unless)).map((r) => r.name).join(', ') || tr('nessuna regola sull’uso senza condizioni sul repo', 'no usage rule without repo conditions')}`}
     </span>
   )
   const fmtSave = (x?: { claude: number; codex: number }) =>
@@ -241,24 +251,39 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
   return (
     <div className="stack-sm spaced">
       <div className="row between">
-        <h3 className="h3">{repo ? 'Suggerimenti' : 'Mai usati in nessun repo'}</h3>
+        <h3 className="h3">{repo ? tr('Suggerimenti', 'Suggestions') : tr('Mai usati in nessun repo', 'Never used in any repo')}</h3>
         {rulesLine}
       </div>
       {!all.length ? (
         <div className="muted small">
-          {repo ? 'Nessun suggerimento per questo repo. Sessioni qui' : 'Nessun elemento caricato per l’utente è rimasto inutilizzato. Sessioni'} negli ultimi 30 giorni: Claude {ses.claude}, Codex {ses.codex}.
+          {repo
+            ? tr(
+                `Nessun suggerimento per questo repo. Sessioni qui negli ultimi 30 giorni: Claude ${ses.claude}, Codex ${ses.codex}.`,
+                `No suggestions for this repo. Sessions here in the last 30 days: Claude ${ses.claude}, Codex ${ses.codex}.`
+              )
+            : tr(
+                `Nessun elemento caricato per l’utente è rimasto inutilizzato. Sessioni negli ultimi 30 giorni: Claude ${ses.claude}, Codex ${ses.codex}.`,
+                `Every item loaded for the user has been used. Sessions in the last 30 days: Claude ${ses.claude}, Codex ${ses.codex}.`
+              )}
         </div>
       ) : (
         <table className="table inner">
           <thead>
             <tr>
               <th />
-              <th>Elemento</th>
-              <th>Azione</th>
-              <th>Perché</th>
-              <th>Per app</th>
-              <th className="num" title={repo ? 'Token risparmiati a ogni sessione in questo repo (Claude e Codex Desktop)' : 'Token risparmiati a ogni sessione, in ogni repo (Claude e Codex Desktop)'}>
-                Risparmio
+              <th>{tr('Elemento', 'Item')}</th>
+              <th>{tr('Azione', 'Action')}</th>
+              <th>{tr('Perché', 'Why')}</th>
+              <th>{tr('Per app', 'By app')}</th>
+              <th
+                className="num"
+                title={
+                  repo
+                    ? tr('Token risparmiati a ogni sessione in questo repo (Claude e Codex Desktop)', 'Tokens saved per session in this repo (Claude and Codex Desktop)')
+                    : tr('Token risparmiati a ogni sessione, in ogni repo (Claude e Codex Desktop)', 'Tokens saved per session, in every repo (Claude and Codex Desktop)')
+                }
+              >
+                {tr('Risparmio', 'Savings')}
               </th>
               <th />
             </tr>
@@ -277,25 +302,40 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
                 <td>
                   <span className={`tag ${s.kind}`}>{KIND_LABEL[s.kind]}</span> {s.name}
                   {s.duplicate && (
-                    <div className="small warn-text" title="Claude carica sia le skill del repo sia quelle del plugin con lo stesso nome: quando sceglie da solo può prendere quella del plugin">
-                      skill doppie nel repo
+                    <div
+                      className="small warn-text"
+                      title={tr(
+                        'Claude carica sia le skill del repo sia quelle del plugin con lo stesso nome: quando sceglie da solo può prendere quella del plugin',
+                        'Claude loads both the repo skills and the plugin skills with the same name: when it picks on its own it may take the plugin one'
+                      )}
+                    >
+                      {tr('skill doppie nel repo', 'duplicate skills in the repo')}
                     </div>
                   )}
                   {s.repo && s.unusedEverywhere && (
-                    <div className="small warn-text" title="Nessuna sessione l'ha usata, in nessuna cartella: conviene spegnerla per l'utente (Default per l'utente, in cima a Progetti) invece che repo per repo">
-                      mai usata in nessun repo
+                    <div
+                      className="small warn-text"
+                      title={tr(
+                        "Nessuna sessione l'ha usata, in nessuna cartella: conviene spegnerla per l'utente (Default per l'utente, in cima a Progetti) invece che repo per repo",
+                        'No session used it, in any folder: better to turn it off for the user (User defaults, at the top of Projects) than repo by repo'
+                      )}
+                    >
+                      {tr('mai usata in nessun repo', 'never used in any repo')}
                     </div>
                   )}
                 </td>
                 <td className="small">{ACTION_LABEL(s)}</td>
                 <td className="small">
                   {s.reason}
-                  <div className="muted">regola: {s.rule}</div>
+                  <div className="muted">
+                    {tr('regola', 'rule')}: {s.rule}
+                  </div>
                 </td>
                 <td className="small">
                   {s.effects.map((e) => (
                     <span key={e.app} className={`status ${e.ok ? 'ok' : 'warn'}`} title={e.detail}>
-                      {e.app === 'claude' ? 'Claude' : 'Codex'}: {e.ok ? (s.action === 'on' ? 'si accende' : 'si spegne') : 'resta com’è'}
+                      {e.app === 'claude' ? 'Claude' : 'Codex'}:{' '}
+                      {e.ok ? (s.action === 'on' ? tr('si accende', 'turns on') : tr('si spegne', 'turns off')) : tr('resta com’è', 'unchanged')}
                     </span>
                   ))}
                   {s.effects
@@ -314,7 +354,7 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
                         await reload()
                       })
                     }>
-                    {s.ignored ? 'ripristina' : 'ignora'}
+                    {s.ignored ? tr('ripristina', 'restore') : tr('ignora', 'ignore')}
                   </button>
                 </td>
               </tr>
@@ -324,8 +364,13 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
       )}
       {stuck.length > 0 && (
         <div className="small muted">
-          Codex: {stuck.length} skill mai usate qui restano accese, perché sono fuori dall'archivio e Codex non ha un interruttore per repo per le skill: {stuck.slice(0, 12).join(', ')}
-          {stuck.length > 12 && ` e altre ${stuck.length - 12}`}. Quelle che non usi da nessuna parte si spengono per l'utente, in cima a Progetti.
+          {tr(
+            `Codex: ${stuck.length} skill mai usate qui restano accese, perché sono fuori dall'archivio e Codex non ha un interruttore per repo per le skill: `,
+            `Codex: ${stuck.length} skills never used here stay on, because they are outside the library and Codex has no per-repo switch for skills: `
+          )}
+          {stuck.slice(0, 12).join(', ')}
+          {stuck.length > 12 && tr(` e altre ${stuck.length - 12}`, ` and ${stuck.length - 12} more`)}
+          {tr(". Quelle che non usi da nessuna parte si spengono per l'utente, in cima a Progetti.", '. Those you use nowhere can be turned off for the user, at the top of Projects.')}
         </div>
       )}
       {error && <div className="note err">{error}</div>}
@@ -335,7 +380,13 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
           <span className="small">
             {selected.length > 0 && (
               <>
-                A ogni sessione {repo ? 'qui' : 'fuori dai repo (in ogni repo si somma a ciò che il repo aggiunge)'}: Claude {fmtFor(before.claude, 'claude')} → {fmtFor(after.claude, 'claude')} · Codex{' '}
+                {repo
+                  ? tr('A ogni sessione qui', 'Per session here')
+                  : tr(
+                      'A ogni sessione fuori dai repo (in ogni repo si somma a ciò che il repo aggiunge)',
+                      'Per session outside repos (in each repo it adds to what the repo loads)'
+                    )}
+                : Claude {fmtFor(before.claude, 'claude')} → {fmtFor(after.claude, 'claude')} · Codex{' '}
                 {fmtFor(before.codex, 'codex')} → {fmtFor(after.codex, 'codex')}
               </>
             )}
@@ -343,7 +394,7 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
           <div className="row">
             {ignoredCount > 0 && (
               <button className="btn ghost small" onClick={() => setShowIgnored(!showIgnored)}>
-                {showIgnored ? 'Nascondi ignorati' : `Mostra ignorati (${ignoredCount})`}
+                {showIgnored ? tr('Nascondi ignorati', 'Hide ignored') : tr(`Mostra ignorati (${ignoredCount})`, `Show ignored (${ignoredCount})`)}
               </button>
             )}
             <button
@@ -356,7 +407,8 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
                 })
               }
             >
-              Anteprima{selected.length ? ` (${selected.length})` : ''}…
+              {tr('Anteprima', 'Preview')}
+              {selected.length ? ` (${selected.length})` : ''}…
             </button>
           </div>
         </div>
@@ -444,22 +496,23 @@ function UserDefaults({ ctx, inv, sugg, reload }: { ctx: Ctx; inv: Inventory; su
     <div className="card userdefaults">
       <div className="row between">
         <div className="card-head">
-          Default per l'utente
+          {tr("Default per l'utente", 'User defaults')}
           {save && (
-            <span className="tag sugg" title="Elementi mai usati in nessun repo negli ultimi 30 giorni">
-              {todo.length} mai {todo.length === 1 ? 'usato' : 'usati'}
+            <span className="tag sugg" title={tr('Elementi mai usati in nessun repo negli ultimi 30 giorni', 'Items never used in any repo in the last 30 days')}>
+              {todo.length} {todo.length === 1 ? tr('mai usato', 'never used') : tr('mai usati', 'never used')}
               {save.claude > 0 && ` · Claude −${fmtTokens(save.claude)}`}
               {save.codex > 0 && ` · Codex −${fmtTokens(save.codex)}`}
             </span>
           )}
         </div>
         <button className="btn ghost small" onClick={() => setOpen(!open)}>
-          {open ? 'Chiudi' : 'Apri'}
+          {open ? tr('Chiudi', 'Close') : tr('Apri', 'Open')}
         </button>
       </div>
       <div className="muted small">
-        Plugin e skill fuori dall'archivio, accesi o spenti in ogni sessione e in ogni repo: <code>~/.claude/settings.json</code> per Claude, <code>~/.codex/config.toml</code> per
-        Codex. Le eccezioni di un repo restano nei suoi interruttori.
+        {tr("Plugin e skill fuori dall'archivio, accesi o spenti in ogni sessione e in ogni repo: ", 'Plugins and skills outside the library, on or off in every session and every repo: ')}
+        <code>~/.claude/settings.json</code> {tr('per Claude', 'for Claude')}, <code>~/.codex/config.toml</code> {tr('per Codex', 'for Codex')}.{' '}
+        {tr('Le eccezioni di un repo restano nei suoi interruttori.', "A repo's exceptions stay in its switches.")}
       </div>
       {open && (
         <>
@@ -467,8 +520,10 @@ function UserDefaults({ ctx, inv, sugg, reload }: { ctx: Ctx; inv: Inventory; su
           <PluginDefaults ctx={ctx} inv={inv} busy={busy} preview={preview} />
           <UserOffSkills inv={inv} busy={busy} preview={preview} />
           <div className="muted small">
-            Orca · Claude e Orca · Codex hanno copie proprie di questi file, che PolyContext non scrive: Orca le aggiorna da sé (le voci nuove arrivano in pochi minuti); quello che resta
-            diverso compare in Dashboard.
+            {tr(
+              'Orca · Claude e Orca · Codex hanno copie proprie di questi file, che PolyContext non scrive: Orca le aggiorna da sé (le voci nuove arrivano in pochi minuti); quello che resta diverso compare in Dashboard.',
+              'Orca · Claude and Orca · Codex have their own copies of these files, which PolyContext does not write: Orca updates them itself (new entries arrive within a few minutes); anything still different shows up in Dashboard.'
+            )}
           </div>
           {ui}
         </>
@@ -517,15 +572,15 @@ function PluginDefaults({ ctx, inv, busy, preview }: { ctx: Ctx; inv: Inventory;
   if (!rows.length) return null
   const cell = (r: PluginRow, app: 'claude' | 'codex') => {
     const v = r.on[app]
-    if (v === undefined) return <span className="muted">non installato</span>
+    if (v === undefined) return <span className="muted">{tr('non installato', 'not installed')}</span>
     const orca = r.orca[app].filter((x) => x !== v)
     return (
       <>
         <select value={v ? 'on' : 'off'} disabled={busy} onChange={(e) => preview([{ key: `plugin:${r.id}`, value: e.target.value as 'on' | 'off', app }])}>
-          <option value="on">acceso</option>
-          <option value="off">spento</option>
+          <option value="on">{tr('acceso', 'on')}</option>
+          <option value="off">{tr('spento', 'off')}</option>
         </select>
-        {orca.length > 0 && <div className="small warn-text">Orca: {v ? 'spento' : 'acceso'}</div>}
+        {orca.length > 0 && <div className="small warn-text">Orca: {v ? tr('spento', 'off') : tr('acceso', 'on')}</div>}
       </>
     )
   }
@@ -538,9 +593,26 @@ function PluginDefaults({ ctx, inv, busy, preview }: { ctx: Ctx; inv: Inventory;
             <th>Plugin</th>
             <th>Claude</th>
             <th>Codex</th>
-            <th title={ctx.usage ? `Sessioni che hanno usato le sue skill negli ultimi ${ctx.usage.days} giorni, in qualunque cartella` : undefined}>Contenuto · usi</th>
-            <th className="num" title="Token a ogni sessione quando è acceso (nome e descrizione delle skill, schema dei tool MCP misurati)">
-              Peso
+            <th
+              title={
+                ctx.usage
+                  ? tr(
+                      `Sessioni che hanno usato le sue skill negli ultimi ${ctx.usage.days} giorni, in qualunque cartella`,
+                      `Sessions that used its skills in the last ${ctx.usage.days} days, in any folder`
+                    )
+                  : undefined
+              }
+            >
+              {tr('Contenuto · usi', 'Contents · uses')}
+            </th>
+            <th
+              className="num"
+              title={tr(
+                'Token a ogni sessione quando è acceso (nome e descrizione delle skill, schema dei tool MCP misurati)',
+                'Tokens per session when on (skill names and descriptions, measured MCP tool schemas)'
+              )}
+            >
+              {tr('Peso', 'Weight')}
             </th>
           </tr>
         </thead>
@@ -555,8 +627,10 @@ function PluginDefaults({ ctx, inv, busy, preview }: { ctx: Ctx; inv: Inventory;
                 <td className="small">{cell(r, 'claude')}</td>
                 <td className="small">{cell(r, 'codex')}</td>
                 <td className="small">
-                  {[r.skills.size && `${r.skills.size} skill`, r.mcp.size && `${r.mcp.size} MCP`].filter(Boolean).join(' · ') || '—'}
-                  {r.skills.size > 0 && ctx.usage && <span className={n ? '' : 'warn-text'}> · {n ? `${n} usi` : 'mai usate'}</span>}
+                  {[r.skills.size && tr(`${r.skills.size} skill`, `${r.skills.size} ${r.skills.size === 1 ? 'skill' : 'skills'}`), r.mcp.size && `${r.mcp.size} MCP`].filter(Boolean).join(' · ') || '—'}
+                  {r.skills.size > 0 && ctx.usage && (
+                    <span className={n ? '' : 'warn-text'}> · {n ? tr(`${n} usi`, `${n} ${n === 1 ? 'use' : 'uses'}`) : tr('mai usate', 'never used')}</span>
+                  )}
                 </td>
                 <td className="num small">
                   {[r.on.claude !== undefined && `Claude ${fmtTokens(r.w.claude)}`, r.on.codex !== undefined && `Codex ${fmtTokens(r.w.codex)}`].filter(Boolean).join(' · ')}
@@ -566,7 +640,12 @@ function PluginDefaults({ ctx, inv, busy, preview }: { ctx: Ctx; inv: Inventory;
           })}
         </tbody>
       </table>
-      <div className="muted small">Cambiare un valore apre l'anteprima. Spento per l'utente, un plugin resta acceso nei repo che lo accendono (interruttori del progetto).</div>
+      <div className="muted small">
+        {tr(
+          "Cambiare un valore apre l'anteprima. Spento per l'utente, un plugin resta acceso nei repo che lo accendono (interruttori del progetto).",
+          'Changing a value opens the preview. A plugin turned off for the user stays on in repos that turn it on (per-project switches).'
+        )}
+      </div>
     </div>
   )
 }
@@ -593,19 +672,19 @@ function UserOffSkills({ inv, busy, preview }: { inv: Inventory; busy: boolean; 
   if (!rows.length && !bundled.length) return null
   return (
     <div className="stack-sm">
-      <h3 className="h3">Skill spente per l'utente</h3>
+      <h3 className="h3">{tr("Skill spente per l'utente", 'Skills off for the user')}</h3>
       <table className="table inner">
         <tbody>
           {bundled.length > 0 && (
             <tr>
               <td>
-                <span className="tag skill">skill</span> skill incluse con Codex ({bundled.length})
+                <span className="tag skill">skill</span> {tr(`skill incluse con Codex (${bundled.length})`, `skills bundled with Codex (${bundled.length})`)}
                 <div className="small muted">{bundled.join(', ')}</div>
               </td>
-              <td className="small">spente per Codex ([skills.bundled])</td>
+              <td className="small">{tr('spente per Codex ([skills.bundled])', 'off for Codex ([skills.bundled])')}</td>
               <td className="num">
                 <button className="btn ghost small" disabled={busy} onClick={() => preview([{ key: CODEX_BUNDLED_KEY, value: 'on' }])}>
-                  Riaccendi…
+                  {tr('Riaccendi…', 'Turn on again…')}
                 </button>
               </td>
             </tr>
@@ -615,17 +694,24 @@ function UserOffSkills({ inv, busy, preview }: { inv: Inventory; busy: boolean; 
               <td>
                 <span className="tag skill">skill</span> {name}
               </td>
-              <td className="small">spenta per {[...apps].join(' e ')}</td>
+              <td className="small">
+                {tr(`spenta per ${[...apps].join(' e ')}`, `off for ${[...apps].join(' and ')}`)}
+              </td>
               <td className="num">
                 <button className="btn ghost small" disabled={busy} onClick={() => preview([{ key: `skill:${name}`, value: 'on' }])}>
-                  Riaccendi…
+                  {tr('Riaccendi…', 'Turn on again…')}
                 </button>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      <div className="muted small">Per Claude un repo può riaccenderla da sé, dagli interruttori del progetto; per Codex lo spegnimento vale in tutti i repo.</div>
+      <div className="muted small">
+        {tr(
+          'Per Claude un repo può riaccenderla da sé, dagli interruttori del progetto; per Codex lo spegnimento vale in tutti i repo.',
+          'For Claude a repo can turn it back on itself, from the per-project switches; for Codex, off applies in every repo.'
+        )}
+      </div>
     </div>
   )
 }
@@ -666,44 +752,65 @@ function SkillUsePanel({ ctx, inv, p }: { ctx: Ctx; inv: Inventory; p: ProjectIn
     return { list, sums, used: list.filter((r) => uses(r) > 0).length }
   }, [ctx.usage, ctx.profiles, inv, p.path])
 
-  if (!ctx.usage) return <div className="muted small spaced">Lettura delle cronologie delle chat per l'uso delle skill…</div>
+  if (!ctx.usage) return <div className="muted small spaced">{tr("Lettura delle cronologie delle chat per l'uso delle skill…", 'Reading chat histories for skill usage…')}</div>
   if (!data || !data.list.length) return null
   const shown = all ? data.list : data.list.slice(0, Math.max(data.used, 0) + 8)
-  const cell = (x: { n: number } | undefined) => (x === undefined ? <span className="muted">non caricata</span> : x.n ? x.n : <span className="warn-text">mai</span>)
+  const cell = (x: { n: number } | undefined) =>
+    x === undefined ? <span className="muted">{tr('non caricata', 'not loaded')}</span> : x.n ? x.n : <span className="warn-text">{tr('mai', 'never')}</span>
   const line = (fam: 'claude' | 'codex', label: string) => {
     const s = data.sums[fam]
     if (!s.loaded) return null
+    const idle = `${s.exact ? '' : '≈'}${fmtTokens(s.idle)}`
     return (
       <div className="small">
-        <b>{label}</b>: {s.loaded} skill caricate, {s.used} usate qui.
-        {s.loaded > s.used && ` Le altre ${s.loaded - s.used} pesano ${s.exact ? '' : '≈'}${fmtTokens(s.idle)} token a ogni sessione.`}
+        <b>{label}</b>: {tr(`${s.loaded} skill caricate, ${s.used} usate qui.`, `${s.loaded} skills loaded, ${s.used} used here.`)}
+        {s.loaded > s.used &&
+          tr(` Le altre ${s.loaded - s.used} pesano ${idle} token a ogni sessione.`, ` The other ${s.loaded - s.used} weigh ${idle} tokens per session.`)}
       </div>
     )
   }
   return (
     <div className="stack spaced">
       <div className="row between">
-        <h3 className="h3">Uso delle skill negli ultimi {ctx.usage.days} giorni</h3>
-        <span className="muted small" title="Cronologie lette in sola lettura: si salvano solo nomi di skill, cartelle e orari.">
-          aggiornato {relTime(ctx.usage.computedAt)} · {ctx.usage.files} cronologie
+        <h3 className="h3">{tr(`Uso delle skill negli ultimi ${ctx.usage.days} giorni`, `Skill usage in the last ${ctx.usage.days} days`)}</h3>
+        <span
+          className="muted small"
+          title={tr(
+            'Cronologie lette in sola lettura: si salvano solo nomi di skill, cartelle e orari.',
+            'Histories are read-only: only skill names, folders and times are saved.'
+          )}
+        >
+          {tr(
+            `aggiornato ${relTime(ctx.usage.computedAt)} · ${ctx.usage.files} cronologie`,
+            `updated ${relTime(ctx.usage.computedAt)} · ${ctx.usage.files} histories`
+          )}
         </span>
       </div>
-      {line('claude', 'Claude e Orca · Claude')}
-      {line('codex', 'Codex e Orca · Codex')}
+      {line('claude', tr('Claude e Orca · Claude', 'Claude and Orca · Claude'))}
+      {line('codex', tr('Codex e Orca · Codex', 'Codex and Orca · Codex'))}
       <table className="table inner">
         <thead>
           <tr>
             <th>Skill</th>
-            <th>Da dove</th>
-            <th className="num" title="Sessioni di Claude Code o della chat di Orca in questo repo che l'hanno usata (strumento Skill o /nome)">
+            <th>{tr('Da dove', 'From')}</th>
+            <th
+              className="num"
+              title={tr(
+                "Sessioni di Claude Code o della chat di Orca in questo repo che l'hanno usata (strumento Skill o /nome)",
+                'Claude Code or Orca chat sessions in this repo that used it (Skill tool or /name)'
+              )}
+            >
               Claude
             </th>
-            <th className="num" title="Sessioni di Codex in questo repo che l'hanno usata ($nome o lettura del suo SKILL.md)">
+            <th
+              className="num"
+              title={tr("Sessioni di Codex in questo repo che l'hanno usata ($nome o lettura del suo SKILL.md)", 'Codex sessions in this repo that used it ($name or reading its SKILL.md)')}
+            >
               Codex
             </th>
-            <th>Ultimo uso</th>
-            <th className="num" title="Token a ogni sessione (nome e descrizione)">
-              Peso
+            <th>{tr('Ultimo uso', 'Last used')}</th>
+            <th className="num" title={tr('Token a ogni sessione (nome e descrizione)', 'Tokens per session (name and description)')}>
+              {tr('Peso', 'Weight')}
             </th>
           </tr>
         </thead>
@@ -722,12 +829,14 @@ function SkillUsePanel({ ctx, inv, p }: { ctx: Ctx; inv: Inventory; p: ProjectIn
       </table>
       <div className="row between">
         <span className="muted small">
-          Contano le sessioni aperte in questa cartella o sotto; quelle dei worktree in altre cartelle non sono incluse. Le skill che qui non usi
-          compaiono fra i suggerimenti qui sopra, da spegnere in un clic.
+          {tr(
+            'Contano le sessioni aperte in questa cartella o sotto; quelle dei worktree in altre cartelle non sono incluse. Le skill che qui non usi compaiono fra i suggerimenti qui sopra, da spegnere in un clic.',
+            'Counts sessions opened in this folder or below; worktrees in other folders are not included. Skills you do not use here show up in the suggestions above, to turn off in one click.'
+          )}
         </span>
         {data.list.length > shown.length || all ? (
           <button className="btn ghost small" onClick={() => setAll(!all)}>
-            {all ? 'Mostra meno' : `Mostra tutte (${data.list.length})`}
+            {all ? tr('Mostra meno', 'Show less') : tr(`Mostra tutte (${data.list.length})`, `Show all (${data.list.length})`)}
           </button>
         ) : null}
       </div>
@@ -746,21 +855,35 @@ function toggle(s: Set<string>, k: string, on: boolean): Set<string> {
 function budgetTitle(b: AppBudget): string {
   const k = b.byKind
   return [
-    `${APP_LABELS[b.app]}, a inizio sessione in questo repo:`,
-    `istruzioni (testo intero, con gli @import): ${k.instructions.count} file, ${fmtFor(k.instructions, b.app)}`,
-    `skill (solo nome e descrizione; il corpo si carica quando servono): ${k.skill.count}, ${fmtFor(k.skill, b.app)}`,
-    `MCP (schema dei tool): ${k.mcp.count}, ${fmtFor(k.mcp, b.app)}${b.mcpUnprofiled ? ` — ${b.mcpUnprofiled} da misurare, esclusi` : ''}`,
-    b.overridesApplied ? `eccezioni del repo (plugin, skill, MCP accesi o spenti qui): ${b.overridesApplied} elementi` : ''
+    tr(`${APP_LABELS[b.app]}, a inizio sessione in questo repo:`, `${APP_LABELS[b.app]}, at session start in this repo:`),
+    tr(
+      `istruzioni (testo intero, con gli @import): ${k.instructions.count} file, ${fmtFor(k.instructions, b.app)}`,
+      `instructions (full text, with @imports): ${k.instructions.count} files, ${fmtFor(k.instructions, b.app)}`
+    ),
+    tr(
+      `skill (solo nome e descrizione; il corpo si carica quando servono): ${k.skill.count}, ${fmtFor(k.skill, b.app)}`,
+      `skills (name and description only; the body loads when needed): ${k.skill.count}, ${fmtFor(k.skill, b.app)}`
+    ),
+    tr(
+      `MCP (schema dei tool): ${k.mcp.count}, ${fmtFor(k.mcp, b.app)}${b.mcpUnprofiled ? ` — ${b.mcpUnprofiled} da misurare, esclusi` : ''}`,
+      `MCP (tool schemas): ${k.mcp.count}, ${fmtFor(k.mcp, b.app)}${b.mcpUnprofiled ? ` — ${b.mcpUnprofiled} not measured, excluded` : ''}`
+    ),
+    b.overridesApplied
+      ? tr(
+          `eccezioni del repo (plugin, skill, MCP accesi o spenti qui): ${b.overridesApplied} elementi`,
+          `repo exceptions (plugins, skills, MCP servers turned on or off here): ${b.overridesApplied} items`
+        )
+      : ''
   ]
     .filter(Boolean)
     .join('\n')
 }
 
 const APP_STATE: Record<RepoScopeApp['state'], { label: string; cls: string }> = {
-  ok: { label: 'allineato', cls: 'ok' },
-  align: { label: 'da allineare', cls: 'warn' },
-  unsupported: { label: 'non disponibile', cls: 'warn' },
-  conflict: { label: 'da verificare', cls: 'divergent' }
+  ok: { label: tr('allineato', 'aligned'), cls: 'ok' },
+  align: { label: tr('da allineare', 'to align'), cls: 'warn' },
+  unsupported: { label: tr('non disponibile', 'not available'), cls: 'warn' },
+  conflict: { label: tr('da verificare', 'to check'), cls: 'divergent' }
 }
 
 /** Interruttori del progetto: per ogni skill e MCP dell'archivio, default o eccezione di questo repo. */
@@ -792,7 +915,7 @@ function RepoSwitches({ repo }: { repo: string }) {
   }
 
   if (error && !st) return <div className="note err">{error}</div>
-  if (!st) return <div className="muted small">Lettura degli interruttori…</div>
+  if (!st) return <div className="muted small">{tr('Lettura degli interruttori…', 'Reading switches…')}</div>
 
   // Un plugin può essere da allineare senza che cambi la scelta (es. spento per Claude, acceso per Codex): lo si chiede con "allinea".
   const changes = st.items
@@ -815,17 +938,19 @@ function RepoSwitches({ repo }: { repo: string }) {
               </td>
               <td className="small">
                 <select value={value} disabled={busy} onChange={(e) => setDraft((d) => ({ ...d, [i.key]: e.target.value as ScopeValue }))}>
-                  <option value="inherit">come il default ({i.defaultLabel ?? (i.default === 'on' ? 'acceso' : 'spento')})</option>
-                  <option value="on">acceso qui</option>
-                  <option value="off">spento qui</option>
+                  <option value="inherit">
+                    {tr('come il default', 'as default')} ({i.defaultLabel ?? (i.default === 'on' ? tr('acceso', 'on') : tr('spento', 'off'))})
+                  </option>
+                  <option value="on">{tr('acceso qui', 'on here')}</option>
+                  <option value="off">{tr('spento qui', 'off here')}</option>
                 </select>
               </td>
               <td className="small">
-                {i.active ? <span className="status ok">attivo</span> : <span className="muted">spento</span>}
+                {i.active ? <span className="status ok">{tr('attivo', 'active')}</span> : <span className="muted">{tr('spento', 'off')}</span>}
                 {i.kind === 'plugin' && i.apps.some((a) => a.state === 'align') && (
-                  <label className="row small" title="Porta tutte le app e i worktree alla scelta di questa riga">
+                  <label className="row small" title={tr('Porta tutte le app e i worktree alla scelta di questa riga', 'Bring all apps and worktrees to the choice in this row')}>
                     <input type="checkbox" disabled={busy} checked={force.has(i.key)} onChange={(e) => setForce((s) => toggle(s, i.key, e.target.checked))} />
-                    allinea
+                    {tr('allinea', 'align')}
                   </label>
                 )}
               </td>
@@ -853,22 +978,39 @@ function RepoSwitches({ repo }: { repo: string }) {
   return (
     <div className="stack">
       <div className="row between">
-        <h3 className="h3">Interruttori</h3>
+        <h3 className="h3">{tr('Interruttori', 'Switches')}</h3>
         <span className="muted small">
-          {st.worktrees.length > 0 && `vale anche per ${st.worktrees.length} worktree · `}
-          {st.codexTrusted === false ? <span className="warn-text">Codex: repo non fidato</span> : st.codexTrusted ? 'Codex: repo fidato' : ''}
+          {st.worktrees.length > 0 &&
+            tr(`vale anche per ${st.worktrees.length} worktree · `, `also applies to ${st.worktrees.length} ${st.worktrees.length === 1 ? 'worktree' : 'worktrees'} · `)}
+          {st.codexTrusted === false ? (
+            <span className="warn-text">{tr('Codex: repo non fidato', 'Codex: repo not trusted')}</span>
+          ) : st.codexTrusted ? (
+            tr('Codex: repo fidato', 'Codex: repo trusted')
+          ) : (
+            ''
+          )}
         </span>
       </div>
       {archived.length ? (
         rows(archived)
       ) : (
-        <p className="muted small">Nessuna skill o server MCP nell'archivio: adottali da Sincronizzazione per accenderli o spegnerli repo per repo.</p>
+        <p className="muted small">
+          {tr(
+            "Nessuna skill o server MCP nell'archivio: adottali da Sincronizzazione per accenderli o spegnerli repo per repo.",
+            'No skills or MCP servers in the library: adopt them from Sync to turn them on or off repo by repo.'
+          )}
+        </p>
       )}
       {plugins.length > 0 && (
         <>
           <div className="muted small">
-            Plugin: il default è quello di ogni app; l'eccezione si scrive nei file del repo (<code>.claude/settings.local.json</code> o, se è già dichiarata
-            lì, <code>.claude/settings.json</code>; <code>.codex/config.toml</code>).
+            {tr(
+              "Plugin: il default è quello di ogni app; l'eccezione si scrive nei file del repo (",
+              "Plugins: the default is each app's own; the exception is written in the repo files ("
+            )}
+            <code>.claude/settings.local.json</code>
+            {tr(' o, se è già dichiarata lì, ', ' or, if already declared there, ')}
+            <code>.claude/settings.json</code>; <code>.codex/config.toml</code>).
           </div>
           {rows(plugins)}
         </>
@@ -876,7 +1018,9 @@ function RepoSwitches({ repo }: { repo: string }) {
       {outside.length > 0 && (
         <>
           <div className="muted small">
-            Skill fuori dall'archivio accese o spente in questo repo (<code>skillOverrides</code> nei settings del repo; per Codex non c'è un interruttore per repo).
+            {tr("Skill fuori dall'archivio accese o spente in questo repo (", 'Skills outside the library turned on or off in this repo (')}
+            <code>skillOverrides</code>
+            {tr(" nei settings del repo; per Codex non c'è un interruttore per repo).", ' in the repo settings; Codex has no per-repo switch).')}
           </div>
           {rows(outside)}
         </>
@@ -898,7 +1042,7 @@ function RepoSwitches({ repo }: { repo: string }) {
               setForce(new Set())
             }}
           >
-            Annulla modifiche
+            {tr('Annulla modifiche', 'Undo changes')}
           </button>
         )}
         <button
@@ -911,7 +1055,8 @@ function RepoSwitches({ repo }: { repo: string }) {
             })
           }
         >
-          Anteprima{changes.length ? ` (${changes.length})` : ''}…
+          {tr('Anteprima', 'Preview')}
+          {changes.length ? ` (${changes.length})` : ''}…
         </button>
       </div>
       {plan && (

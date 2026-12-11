@@ -41,4 +41,4 @@ Solo in sviluppo (ignorate nell'app installata):
 - Valori di `env`, header e token non finiscono mai in log, cache o UI in chiaro: passano da `maskSecrets`. L'archivio di sincronizzazione contiene solo nomi di variabili d'ambiente, mai valori (`literalSecrets` in `src/main/sync/mcp.ts` blocca il resto).
 - Niente chiavi API: il copilota usa il login e l'abbonamento del Claude Code installato; i token Claude sono stime.
 - I tipi condivisi main↔renderer stanno in `src/shared/types.ts`; l'API IPC è dichiarata una sola volta in `src/preload/api.d.ts`.
-- Testo della UI in italiano.
+- Testo della UI in italiano e in inglese, scritto nello stesso punto con `tr('italiano', 'English')` di `src/shared/i18n.ts`. Nel main `tr` va solo dentro funzioni, mai in costanti di modulo. I testi per il modello (prompt di sistema, descrizioni degli strumenti) restano in italiano, tranne le istruzioni sulla lingua della risposta. I test girano in italiano. Il README c'è in inglese (`README.md`) e in italiano (`README.it.md`): si aggiornano insieme.

@@ -7,6 +7,7 @@ import type { McpProfileResult, McpServerDef, McpToolCost, ProfileErrorKind, Tok
 import { maskSecrets, secretValues } from '../core/secrets'
 import { countOpenAI, estimateWeight } from '../core/tokens'
 import { killTree } from './killTree'
+import { tr } from '@shared/i18n'
 
 export interface ProfileOptions {
   timeoutMs: number
@@ -45,10 +46,10 @@ function classify(err: unknown, stderr: string): { kind: ProfileErrorKind; messa
   if (err instanceof ProfileError) return { kind: err.kind, message: err.message }
   const e = err as { code?: unknown; message?: string; name?: string }
   const msg = String(e?.message ?? err)
-  if (e?.code === 'ENOENT' || /ENOENT|not recognized|spawn .* (ENOENT|EACCES)/i.test(msg)) return { kind: 'spawn', message: `comando non trovato: ${msg}` }
+  if (e?.code === 'ENOENT' || /ENOENT|not recognized|spawn .* (ENOENT|EACCES)/i.test(msg)) return { kind: 'spawn', message: tr(`comando non trovato: ${msg}`, `command not found: ${msg}`) }
   if (e?.code === 401 || e?.code === 403 || e?.name === 'UnauthorizedError' || AUTH_HINT.test(msg) || AUTH_HINT.test(stderr))
-    return { kind: 'auth', message: `credenziali mancanti o non valide (API key / OAuth): ${msg}` }
-  if (/Connection closed|exited|EPIPE/i.test(msg)) return { kind: 'spawn', message: `il server si è chiuso prima dell'handshake: ${msg}` }
+    return { kind: 'auth', message: tr(`credenziali mancanti o non valide (API key / OAuth): ${msg}`, `missing or invalid credentials (API key / OAuth): ${msg}`) }
+  if (/Connection closed|exited|EPIPE/i.test(msg)) return { kind: 'spawn', message: tr(`il server si è chiuso prima dell'handshake: ${msg}`, `the server closed before the handshake: ${msg}`) }
   return { kind: 'protocol', message: msg }
 }
 
@@ -75,7 +76,7 @@ export async function profileServer(rawDef: McpServerDef, opts: ProfileOptions):
 
   const work = async (): Promise<McpProfileResult> => {
     if (def.transport === 'stdio') {
-      if (!def.command) throw new ProfileError('unsupported', 'server stdio senza command')
+      if (!def.command) throw new ProfileError('unsupported', tr('server stdio senza command', 'stdio server without command'))
       stdio = new StdioClientTransport({ command: def.command, args: def.args ?? [], env, cwd: def.cwd, stderr: 'pipe' })
       stdio.stderr?.on('data', (d: Buffer) => {
         stderr = (stderr + d.toString()).slice(-4000)
@@ -83,11 +84,11 @@ export async function profileServer(rawDef: McpServerDef, opts: ProfileOptions):
       transport = stdio
       await client.connect(transport)
     } else {
-      if (!def.url) throw new ProfileError('unsupported', 'server remoto senza url')
+      if (!def.url) throw new ProfileError('unsupported', tr('server remoto senza url', 'remote server without url'))
       const headers: Record<string, string> = { ...(def.headers ?? {}) }
       if (def.bearerTokenEnvVar) {
         const tok = process.env[def.bearerTokenEnvVar]
-        if (!tok) throw new ProfileError('auth', `variabile ${def.bearerTokenEnvVar} non impostata nell'ambiente di PolyContext`)
+        if (!tok) throw new ProfileError('auth', tr(`variabile ${def.bearerTokenEnvVar} non impostata nell'ambiente di PolyContext`, `variable ${def.bearerTokenEnvVar} is not set in PolyContext's environment`))
         headers.Authorization = `Bearer ${tok}`
       }
       const url = new URL(def.url)
@@ -155,7 +156,7 @@ export async function profileServer(rawDef: McpServerDef, opts: ProfileOptions):
 
   let timer: NodeJS.Timeout | undefined
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new ProfileError('timeout', `nessuna risposta entro ${Math.round(opts.timeoutMs / 1000)} s`)), opts.timeoutMs)
+    timer = setTimeout(() => reject(new ProfileError('timeout', tr(`nessuna risposta entro ${Math.round(opts.timeoutMs / 1000)} s`, `no response within ${Math.round(opts.timeoutMs / 1000)} s`))), opts.timeoutMs)
   })
 
   try {

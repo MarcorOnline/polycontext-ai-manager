@@ -1,7 +1,12 @@
 // Conto del contesto e uso delle skill: funzioni pure, usate dal renderer (Progetti, Inventario) e dal motore delle regole nel main.
 import { USER_SKILL_OFF, type AppId, type Entity, type Instance, type Inventory, type Location, type McpProfileResult, type ProjectOverride, type SkillUsage, type SkillUse, type TokenWeight } from './types'
+import { tr } from './i18n'
 
 export type ProfileMap = Map<string, McpProfileResult>
+
+/** Motivo di un elemento spento col suo plugin: lo scrive lo scanner, il conto dei token lo riconosce in entrambe le lingue. */
+export const pluginOffReason = (): string => tr('plugin disattivato', 'plugin off')
+const isPluginOff = (r: string | undefined) => r === 'plugin disattivato' || r === 'plugin off'
 
 export const isClaudeApp = (a: AppId) => a === 'claude' || a === 'orca-claude'
 
@@ -101,7 +106,7 @@ function sessionBudget(inv: Inventory, profiles: ProfileMap, app: AppId, project
       // skillOverrides non vale per le skill dei plugin (verificato il 10/12/2026).
       const own = inst.kind === 'skill' && inst.source?.startsWith('plugin:') ? undefined : (ov.get(`${inst.kind}|${inst.name.toLowerCase()}`) ?? (pluginMcp ? ov.get(pluginMcp) : undefined))
       if (plugin === 'off' && enabled) enabled = false
-      else if (plugin === 'on' && !enabled && inst.disabledReason === 'plugin disattivato') enabled = true
+      else if (plugin === 'on' && !enabled && isPluginOff(inst.disabledReason)) enabled = true
       if (own === 'off') enabled = false
       // "on" nel repo riaccende un MCP spento per l'utente, o una skill spenta con skillOverrides nei settings utente.
       else if (own === 'on' && (inst.kind === 'mcp' || inst.disabledReason === USER_SKILL_OFF)) enabled = true

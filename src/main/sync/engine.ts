@@ -31,6 +31,7 @@ import type {
   UninstallRequest
 } from '@shared/types'
 import { CODEX_BUNDLED_KEY } from '@shared/types'
+import { tr } from '@shared/i18n'
 import { exists, expandHome, isDir, readText } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
 import { originText, rewroteThroughLink, skillOrigin } from '../scanner/origin'
@@ -179,7 +180,8 @@ export interface SyncEngineOptions {
   runClaude?: (args: string[], cwd: string) => Promise<{ ok: boolean; out: string }>
 }
 
-const SCOPE_LABEL: Record<ClaudeInstallation['scope'], string> = { user: 'utente', project: 'progetto, condiviso', local: 'progetto, personale' }
+const scopeLabel = (s: ClaudeInstallation['scope']): string =>
+  s === 'user' ? tr('utente', 'user') : s === 'project' ? tr('progetto, condiviso', 'project, shared') : tr('progetto, personale', 'project, personal')
 
 const sameInstall = (a: ClaudeInstallation, b: ClaudeInstallation) =>
   a.id === b.id && a.scope === b.scope && (a.scope === 'user' || (!!a.projectPath && !!b.projectPath && samePath(a.projectPath, b.projectPath)))
@@ -188,7 +190,7 @@ function parseKey(key: string): { kind: SyncItemKind; name: string } {
   const i = key.indexOf(':')
   const kind = key.slice(0, i)
   const name = key.slice(i + 1)
-  if ((kind !== 'skill' && kind !== 'instructions' && kind !== 'mcp') || !name || /[\\/]|^\.\.?$/.test(name)) throw new Error(`chiave non valida: ${key}`)
+  if ((kind !== 'skill' && kind !== 'instructions' && kind !== 'mcp') || !name || /[\\/]|^\.\.?$/.test(name)) throw new Error(tr(`chiave non valida: ${key}`, `invalid key: ${key}`))
   return { kind, name }
 }
 
@@ -356,12 +358,17 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           const origin = originText(await skillOrigin(full, (await readText(md)) ?? '', proj))
           const dflt = c.manifest.skills[name].default ?? 'on'
           const effect = !isActive(c.manifest, key, proj)
-            ? 'qui resta accesa, anche se nell’archivio è spenta per questo progetto'
+            ? tr('qui resta accesa, anche se nell’archivio è spenta per questo progetto', 'it stays on here, even though the library has it off for this project')
             : dflt === 'on'
-              ? 'qui viene caricata due volte, con la copia generale dell’archivio'
-              : 'occupa il posto del collegamento all’archivio'
+              ? tr('qui viene caricata due volte, con la copia generale dell’archivio', 'it gets loaded twice here, along with the library’s general copy')
+              : tr('occupa il posto del collegamento all’archivio', 'it takes the place of the link to the library')
+          const where = this.tilde(full, home)
+          const tracked = await isTracked(full)
           reinstalled.push(
-            `${name}: copia in ${this.tilde(full, home)}${origin ? `, installata da ${origin}` : ''}${(await isTracked(full)) ? ', versionata in git' : ''}: ${effect}. Spostala nel backup, o smetti di gestire la skill se deve restare dell'installatore`
+            tr(
+              `${name}: copia in ${where}${origin ? `, installata da ${origin}` : ''}${tracked ? ', versionata in git' : ''}: ${effect}. Spostala nel backup, o smetti di gestire la skill se deve restare dell'installatore`,
+              `${name}: copy in ${where}${origin ? `, installed by ${origin}` : ''}${tracked ? ', tracked in git' : ''}: ${effect}. Move it to the backup, or stop managing the skill if it should stay with the installer`
+            )
           )
         }
       }
@@ -394,8 +401,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       if (dflt === 'off') {
         // Spenta di default: nessun collegamento globale, solo quelli nei repo che la accendono.
         const o = await inspect(p)
-        if (o.kind === 'link' && (await pointsTo(p, ssot))) out.push({ target: t, path: p, state: 'off-default', detail: 'collegamento globale da togliere: la skill è spenta di default' })
-        else if (o.kind !== 'missing' && !ssotMissing && (await itemHash(p)) === ssotHash) out.push({ target: t, path: p, state: 'off-default', detail: 'copia globale da togliere: la skill è spenta di default' })
+        if (o.kind === 'link' && (await pointsTo(p, ssot))) out.push({ target: t, path: p, state: 'off-default', detail: tr('collegamento globale da togliere: la skill è spenta di default', 'global link to remove: the skill is off by default') })
+        else if (o.kind !== 'missing' && !ssotMissing && (await itemHash(p)) === ssotHash) out.push({ target: t, path: p, state: 'off-default', detail: tr('copia globale da togliere: la skill è spenta di default', 'global copy to remove: the skill is off by default') })
         continue
       }
       out.push({ target: t, path: p, ...(await this.classify(p, ssot, ssotHash, ssotMissing, rec, t, 'dir')) })
@@ -427,7 +434,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         out.push({ target: t, path: p, ...r })
       }
     }
-    return { key, kind: 'instructions', name: name === 'global' ? 'AGENTS.md globale' : name, ssotPath: ssot, ssotMissing, targets: out, duplicates: [] }
+    return { key, kind: 'instructions', name: name === 'global' ? tr('AGENTS.md globale', 'Global AGENTS.md') : name, ssotPath: ssot, ssotMissing, targets: out, duplicates: [] }
   }
 
   private async checkMcp(c: Ctx, name: string, targets: McpTargetId[], dflt?: ItemDefault): Promise<ManagedItemStatus> {
@@ -448,15 +455,22 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       if (dflt === 'off' && t === 'mcp-claude') {
         // Spento di default: Claude lo riceve solo nelle voci dei progetti che lo accendono.
         const cur = await readEntry(t, p, name).catch(() => undefined)
-        if (cur) out.push({ target: t, path: p, state: 'off-default', detail: 'voce utente da togliere: il server è spento di default' })
+        if (cur) out.push({ target: t, path: p, state: 'off-default', detail: tr('voce utente da togliere: il server è spento di default', 'user entry to remove: the server is off by default') })
       } else out.push({ target: t, path: p, ...(await this.classifyMcp(t, p, name, def && withDefault(def, t, dflt), ssotHash, rec)) })
       if (def) for (const r of unsupported(def, t)) notes.push(r)
     }
     if (def && dflt === 'off' && targets.includes('mcp-codex')) {
       for (const h of c.paths.orca.codexHomes) {
         const e = await readEntry('mcp-codex', path.join(h, 'config.toml'), name).catch(() => undefined)
-        if (e && e.enabled !== false)
-          notes.push(`Orca·Codex (account ${path.basename(path.dirname(h)).slice(0, 8)}) ha ancora ${name} acceso a livello utente: Orca copia le voci nuove, non è verificato che aggiorni quelle esistenti`)
+        if (e && e.enabled !== false) {
+          const acc = path.basename(path.dirname(h)).slice(0, 8)
+          notes.push(
+            tr(
+              `Orca·Codex (account ${acc}) ha ancora ${name} acceso a livello utente: Orca copia le voci nuove, non è verificato che aggiorni quelle esistenti`,
+              `Orca·Codex (account ${acc}) still has ${name} on at the user level: Orca copies new entries, but it's not verified that it updates existing ones`
+            )
+          )
+        }
       }
     }
     if (def && dflt !== 'off' && targets.includes('mcp-claude')) {
@@ -464,12 +478,17 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       for (const h of c.paths.orca.claudeHomes) {
         const e = (await readClaudeServers(path.join(h, '.claude.json')).catch(() => undefined))?.user[name]
         if (!e || viewHash(fromTarget('mcp-claude', e), 'mcp-claude') !== want)
-          notes.push('Orca·Claude ha ancora la versione precedente: la riceve al prossimo avvio di una sessione Orca')
+          notes.push(tr('Orca·Claude ha ancora la versione precedente: la riceve al prossimo avvio di una sessione Orca', 'Orca·Claude still has the previous version: it gets the new one the next time an Orca session starts'))
       }
       const projects = (await readClaudeServers(c.paths.claude.stateJson).catch(() => undefined))?.projects ?? {}
       for (const [proj, servers] of Object.entries(projects))
         if (servers[name] && viewHash(fromTarget('mcp-claude', servers[name]), 'mcp-claude') !== want)
-          notes.push(`Nel progetto ${this.tilde(proj, c.paths.home)} c'è una definizione locale diversa, che lì ha la precedenza`)
+          notes.push(
+            tr(
+              `Nel progetto ${this.tilde(proj, c.paths.home)} c'è una definizione locale diversa, che lì ha la precedenza`,
+              `The project ${this.tilde(proj, c.paths.home)} has a different local definition, which takes precedence there`
+            )
+          )
     }
     return { key, kind: 'mcp', name, ssotPath: ssot, ssotMissing: !def, targets: out, duplicates: [], notes: [...new Set(notes)], default: dflt }
   }
@@ -482,25 +501,32 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     ssotHash: string,
     rec: ItemRecord | undefined
   ): Promise<Omit<TargetStatus, 'target' | 'path'>> {
-    if (!def) return { state: 'conflict', detail: "l'elemento non è più nell'archivio" }
+    if (!def) return { state: 'conflict', detail: tr("l'elemento non è più nell'archivio", 'the item is no longer in the library') }
     let entry: Record<string, unknown> | undefined
     try {
       entry = await readEntry(t, p, name)
     } catch (e) {
-      return { state: 'conflict', detail: `file non leggibile: ${(e as Error).message}` }
+      return { state: 'conflict', detail: tr(`file non leggibile: ${(e as Error).message}`, `unreadable file: ${(e as Error).message}`) }
     }
     if (!entry) return { state: 'missing' }
     const actual = fromTarget(t, entry)
     const h = viewHash(actual, t)
     if (h === viewHash(def, t)) return { state: 'ok' }
-    const tr = rec?.targets[t]
-    if (tr && tr.hash === h) return { state: 'outdated', detail: "l'archivio è più recente" }
+    const trec = rec?.targets[t]
+    if (trec && trec.hash === h) return { state: 'outdated', detail: tr("l'archivio è più recente", 'the library is newer') }
     const secrets = literalSecrets(actual)
-    if (secrets.length) return { state: 'conflict', detail: `contiene un segreto in chiaro (${secrets.join(', ')}): spostalo in una variabile d'ambiente` }
-    if (!tr) return { state: 'conflict', detail: "diverso dalla versione dell'archivio" }
-    const archiveMoved = tr.base ? tr.base !== ssotHash : this.ssotChanged(rec, ssotHash)
-    if (!archiveMoved) return { state: 'external-edit', detail: 'modificato fuori da PolyContext' }
-    return { state: 'conflict', detail: "modificati sia l'archivio sia questa configurazione" }
+    if (secrets.length)
+      return {
+        state: 'conflict',
+        detail: tr(
+          `contiene un segreto in chiaro (${secrets.join(', ')}): spostalo in una variabile d'ambiente`,
+          `contains a plain-text secret (${secrets.join(', ')}): move it to an environment variable`
+        )
+      }
+    if (!trec) return { state: 'conflict', detail: tr("diverso dalla versione dell'archivio", 'differs from the library version') }
+    const archiveMoved = trec.base ? trec.base !== ssotHash : this.ssotChanged(rec, ssotHash)
+    if (!archiveMoved) return { state: 'external-edit', detail: tr('modificato fuori da PolyContext', 'changed outside PolyContext') }
+    return { state: 'conflict', detail: tr("modificati sia l'archivio sia questa configurazione", 'both the library and this configuration were changed') }
   }
 
   private async classify(
@@ -513,21 +539,21 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     expect: 'dir' | 'file'
   ): Promise<Omit<TargetStatus, 'target' | 'path'>> {
     const o = await inspect(p)
-    if (ssotMissing) return { state: 'conflict', detail: "l'elemento non è più nell'archivio" }
+    if (ssotMissing) return { state: 'conflict', detail: tr("l'elemento non è più nell'archivio", 'the item is no longer in the library') }
     if (o.kind === 'missing') return { state: 'missing' }
     if (o.kind === 'link') {
       if (!o.broken && (await pointsTo(p, ssot))) return { state: 'ok', mode: expect === 'dir' && process.platform === 'win32' ? 'junction' : 'symlink' }
-      return { state: 'wrong-link', detail: o.broken ? `link rotto verso ${o.target}` : `punta a ${o.target}` }
+      return { state: 'wrong-link', detail: o.broken ? tr(`link rotto verso ${o.target}`, `broken link to ${o.target}`) : tr(`punta a ${o.target}`, `points to ${o.target}`) }
     }
-    if (o.kind !== expect) return { state: 'conflict', detail: expect === 'dir' ? 'al posto della cartella c’è un file' : 'al posto del file c’è una cartella' }
+    if (o.kind !== expect) return { state: 'conflict', detail: expect === 'dir' ? tr('al posto della cartella c’è un file', 'there is a file where the folder should be') : tr('al posto del file c’è una cartella', 'there is a folder where the file should be') }
     if (expect === 'file' && (await isHardlinkOf(p, ssot))) return { state: 'ok', mode: 'hardlink' }
     const h = await itemHash(p)
-    const tr = rec?.targets[t]
-    if (h === ssotHash) return tr?.mode === 'copy' ? { state: 'ok', mode: 'copy' } : { state: 'copy-same', detail: 'copia identica, non collegata' }
-    const targetChanged = !tr || tr.hash !== h
-    if (!targetChanged) return { state: 'outdated', mode: tr?.mode, detail: "l'archivio è più recente" }
-    if (!this.ssotChanged(rec, ssotHash)) return { state: 'external-edit', detail: 'modificata fuori da PolyContext' }
-    return { state: 'conflict', detail: "modificati sia l'archivio sia questa copia" }
+    const trec = rec?.targets[t]
+    if (h === ssotHash) return trec?.mode === 'copy' ? { state: 'ok', mode: 'copy' } : { state: 'copy-same', detail: tr('copia identica, non collegata', 'identical copy, not linked') }
+    const targetChanged = !trec || trec.hash !== h
+    if (!targetChanged) return { state: 'outdated', mode: trec?.mode, detail: tr("l'archivio è più recente", 'the library is newer') }
+    if (!this.ssotChanged(rec, ssotHash)) return { state: 'external-edit', detail: tr('modificata fuori da PolyContext', 'changed outside PolyContext') }
+    return { state: 'conflict', detail: tr("modificati sia l'archivio sia questa copia", 'both the library and this copy were changed') }
   }
 
   private importRef(home: string, ssotFile: string): string {
@@ -543,10 +569,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     const codexPath = targetPath(c.paths, 'codex-agents', 'global')
     for (const imp of findImports(text)) {
       const abs = path.resolve(path.dirname(p), expandHome(imp, c.paths.home))
-      if (await pointsTo(abs, ssot)) return { state: 'ok', mode: 'import', detail: `importa ${imp}` }
-      if (codexOk && targets.includes('codex-agents') && samePath(abs, codexPath)) return { state: 'ok', mode: 'import', detail: `importa ${imp}` }
+      if (await pointsTo(abs, ssot)) return { state: 'ok', mode: 'import', detail: tr(`importa ${imp}`, `imports ${imp}`) }
+      if (codexOk && targets.includes('codex-agents') && samePath(abs, codexPath)) return { state: 'ok', mode: 'import', detail: tr(`importa ${imp}`, `imports ${imp}`) }
     }
-    return { state: 'no-import', mode: 'import', detail: "non importa le istruzioni dell'archivio" }
+    return { state: 'no-import', mode: 'import', detail: tr("non importa le istruzioni dell'archivio", "doesn't import the library's instructions") }
   }
 
   /** Aggiorna il riferimento "ultima versione concordata" solo per gli elementi senza divergenze di contenuto. */
@@ -631,17 +657,34 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         for (const x of installed) if (!inst.some((p) => samePath(p, x.project!))) inst.push(x.project!)
         const variants = new Set(installed.map((x) => x.hash)).size
         if (inst.length)
-          notes.push(`copiata in ${inst.length} ${inst.length > 1 ? 'progetti' : 'progetto'}${variants > 1 ? `, ${variants} versioni diverse` : ''}${user.length ? ' e anche per l’utente' : ''}`)
+          notes.push(
+            tr(
+              `copiata in ${inst.length} ${inst.length > 1 ? 'progetti' : 'progetto'}${variants > 1 ? `, ${variants} versioni diverse` : ''}${user.length ? ' e anche per l’utente' : ''}`,
+              `copied into ${inst.length} ${inst.length > 1 ? 'projects' : 'project'}${variants > 1 ? `, ${variants} different versions` : ''}${user.length ? ' and also for the user' : ''}`
+            )
+          )
         const origins = [...new Set(installed.map((x) => x.origin).filter(Boolean))]
-        if (origins.length) notes.push(`installata da ${origins.join(', ')}`)
+        if (origins.length) notes.push(tr(`installata da ${origins.join(', ')}`, `installed by ${origins.join(', ')}`))
         const authored = here.filter((x) => x.authored)
-        if (authored.length) notes.push(`sorgente scritta nel repo ${authored.map((x) => path.basename(x.project!)).join(', ')}: resta dov'è`)
+        if (authored.length) {
+          const repos = authored.map((x) => path.basename(x.project!)).join(', ')
+          notes.push(tr(`sorgente scritta nel repo ${repos}: resta dov'è`, `source written in the repo ${repos}: it stays where it is`))
+        }
         const tracked = inst.filter((p) => installed.some((x) => x.tracked && samePath(x.project!, p)))
         if (tracked.length)
           notes.push(
-            `versionata in git in ${tracked.length > 1 ? `${tracked.length} progetti` : path.basename(tracked[0])}: toglierla è una modifica da committare, e i colleghi avranno bisogno dell'installazione generale`
+            tr(
+              `versionata in git in ${tracked.length > 1 ? `${tracked.length} progetti` : path.basename(tracked[0])}: toglierla è una modifica da committare, e i colleghi avranno bisogno dell'installazione generale`,
+              `tracked in git in ${tracked.length > 1 ? `${tracked.length} projects` : path.basename(tracked[0])}: removing it is a change to commit, and teammates will need the general installation`
+            )
           )
-        if (!user.length) notes.push('si propone spenta di default, accesa solo nei progetti dove c’è già (con un collegamento, per le app scelte)')
+        if (!user.length)
+          notes.push(
+            tr(
+              'si propone spenta di default, accesa solo nei progetti dove c’è già (con un collegamento, per le app scelte)',
+              'proposed off by default, on only in the projects where it already is (with a link, for the chosen apps)'
+            )
+          )
         if (!user.length) projects.splice(0, projects.length, ...inst)
       }
       out.push({
@@ -672,7 +715,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         out.unshift({
           key: 'instructions:global',
           kind: 'instructions',
-          name: 'AGENTS.md globale',
+          name: tr('AGENTS.md globale', 'Global AGENTS.md'),
           copies,
           identical: new Set(copies.map((x) => x.hash)).size === 1,
           defaultTargets: (await isDir(c.paths.claude.home)) ? ['codex-agents', 'claude-md'] : ['codex-agents']
@@ -725,7 +768,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           list.push({
             path: full,
             realPath: real,
-            label: `progetto ${path.basename(proj)}`,
+            label: tr(`progetto ${path.basename(proj)}`, `project ${path.basename(proj)}`),
             hash: await dirHash(real),
             mtime: mtime.toISOString(),
             linked: e.isSymbolicLink(),
@@ -771,7 +814,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       for (const [proj, servers] of Object.entries(claude.projects))
         for (const [n, e] of Object.entries(servers)) {
           const def = fromTarget('mcp-claude', e)
-          add(n, { copy: copy(claudeFile, `projects.${proj}.${n}`, m, def, undefined, `progetto ${this.tilde(proj, c.paths.home)}`), def, kind: 'project', project: path.resolve(proj) })
+          add(n, { copy: copy(claudeFile, `projects.${proj}.${n}`, m, def, undefined, tr(`progetto ${this.tilde(proj, c.paths.home)}`, `project ${this.tilde(proj, c.paths.home)}`)), def, kind: 'project', project: path.resolve(proj) })
         }
     }
     const codexFile = targetPath(c.paths, 'mcp-codex', '')
@@ -798,7 +841,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       for (const [n, e] of Object.entries(servers)) {
         if (JSON.stringify(e).includes('CLAUDE_PROJECT_DIR')) continue
         const def = fromTarget('mcp-claude', e)
-        const cp = { ...copy(f, `mcpServers.${n}`, m, def, undefined, `.mcp.json di ${path.basename(proj)}`), project: proj, ...(tracked ? { tracked } : {}) }
+        const cp = { ...copy(f, `mcpServers.${n}`, m, def, undefined, tr(`.mcp.json di ${path.basename(proj)}`, `.mcp.json of ${path.basename(proj)}`)), project: proj, ...(tracked ? { tracked } : {}) }
         add(n, { copy: cp, def, kind: 'mcpjson', project: proj })
       }
     }
@@ -831,16 +874,32 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       const projects: string[] = []
       if (!srcs.some((s) => s.kind === 'claude' || s.kind === 'codex'))
         for (const s of srcs) if (s.project && (await isDir(s.project)) && !projects.some((x) => samePath(x, s.project!))) projects.push(s.project)
-      const where = (x: string) => (samePath(x, c.paths.home) ? '~ (la home)' : this.tilde(x, c.paths.home))
-      if (projects.length) notes.push(`definito solo per ${projects.length > 1 ? 'i progetti' : 'il progetto'} ${projects.map(where).join(', ')}: si propone spento di default, acceso solo lì`)
-      else if (srcs.every((s) => s.kind === 'project')) notes.push('definito solo per un progetto: adottandolo diventa globale')
-      if (srcs.every((s) => s.kind === 'orca')) notes.push('oggi esiste solo in Orca')
+      const where = (x: string) => (samePath(x, c.paths.home) ? tr('~ (la home)', '~ (home)') : this.tilde(x, c.paths.home))
+      if (projects.length) {
+        const list = projects.map(where).join(', ')
+        notes.push(
+          tr(
+            `definito solo per ${projects.length > 1 ? 'i progetti' : 'il progetto'} ${list}: si propone spento di default, acceso solo lì`,
+            `defined only for the ${projects.length > 1 ? 'projects' : 'project'} ${list}: proposed off by default, on only there`
+          )
+        )
+      } else if (srcs.every((s) => s.kind === 'project')) notes.push(tr('definito solo per un progetto: adottandolo diventa globale', 'defined only for one project: adopting it makes it global'))
+      if (srcs.every((s) => s.kind === 'orca')) notes.push(tr('oggi esiste solo in Orca', 'it currently exists only in Orca'))
       if (jsons.length) {
-        notes.push(`nel .mcp.json di ${jsons.length} ${jsons.length > 1 ? 'progetti' : 'progetto'}${new Set(jsons.map((s) => s.copy.hash)).size > 1 ? ', con definizioni diverse' : ''}: adottandolo la voce si toglie da lì`)
+        const differ = new Set(jsons.map((s) => s.copy.hash)).size > 1
+        notes.push(
+          tr(
+            `nel .mcp.json di ${jsons.length} ${jsons.length > 1 ? 'progetti' : 'progetto'}${differ ? ', con definizioni diverse' : ''}: adottandolo la voce si toglie da lì`,
+            `in the .mcp.json of ${jsons.length} ${jsons.length > 1 ? 'projects' : 'project'}${differ ? ', with different definitions' : ''}: adopting it removes the entry from there`
+          )
+        )
         const tracked = jsons.filter((s) => s.copy.tracked)
         if (tracked.length)
           notes.push(
-            `.mcp.json versionato in git in ${tracked.length > 1 ? `${tracked.length} progetti` : path.basename(tracked[0].project!)}: toglierlo è una modifica da committare, e i colleghi avranno bisogno dell'installazione generale`
+            tr(
+              `.mcp.json versionato in git in ${tracked.length > 1 ? `${tracked.length} progetti` : path.basename(tracked[0].project!)}: toglierlo è una modifica da committare, e i colleghi avranno bisogno dell'installazione generale`,
+              `.mcp.json tracked in git in ${tracked.length > 1 ? `${tracked.length} projects` : path.basename(tracked[0].project!)}: removing it is a change to commit, and teammates will need the general installation`
+            )
           )
       }
       out.push({
@@ -850,7 +909,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         copies: srcs.map((s) => s.copy),
         identical: new Set(srcs.map((s) => s.copy.hash)).size === 1,
         defaultTargets: MCP_TARGETS.filter((t) => !(t === 'mcp-codex' && first.def.transport === 'sse')),
-        blocked: clean.length ? undefined : `contiene un segreto in chiaro (${literalSecrets(first.def).join(', ')}): spostalo in una variabile d'ambiente, poi riprova`,
+        blocked: clean.length ? undefined : tr(`contiene un segreto in chiaro (${literalSecrets(first.def).join(', ')}): spostalo in una variabile d'ambiente, poi riprova`, `contains a plain-text secret (${literalSecrets(first.def).join(', ')}): move it to an environment variable, then try again`),
         notes,
         ...(projects.length ? { projects } : {})
       })
@@ -888,7 +947,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       for (const req of reqs) {
         const cand = cands.get(req.key)
         if (!cand) {
-          rec.plan.warnings.push(`${req.key}: non è più tra gli elementi adottabili`)
+          rec.plan.warnings.push(tr(`${req.key}: non è più tra gli elementi adottabili`, `${req.key}: no longer among the items that can be adopted`))
           continue
         }
         const { kind, name } = parseKey(req.key)
@@ -901,17 +960,17 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         const matches = cand.copies.filter((x) => samePath(x.realPath, req.sourcePath))
         const source = matches.find((x) => !x.linked) ?? matches[0]
         if (!source) {
-          rec.plan.warnings.push(`${cand.name}: la copia sorgente scelta non esiste più`)
+          rec.plan.warnings.push(tr(`${cand.name}: la copia sorgente scelta non esiste più`, `${cand.name}: the chosen source copy no longer exists`))
           continue
         }
         const allowed: SyncTargetId[] = kind === 'skill' ? SKILL_TARGETS : INSTR_TARGETS
         let targets = [...new Set(req.targets)].filter((t) => allowed.includes(t))
         if (targets.includes('agents') && targets.includes('codex')) {
           targets = targets.filter((t) => t !== 'codex')
-          rec.plan.warnings.push(`${cand.name}: scelto ~/.agents/skills, quindi non anche ~/.codex/skills`)
+          rec.plan.warnings.push(tr(`${cand.name}: scelto ~/.agents/skills, quindi non anche ~/.codex/skills`, `${cand.name}: ~/.agents/skills chosen, so not ~/.codex/skills too`))
         }
         if (!targets.length) {
-          rec.plan.warnings.push(`${cand.name}: nessuna destinazione scelta`)
+          rec.plan.warnings.push(tr(`${cand.name}: nessuna destinazione scelta`, `${cand.name}: no destination chosen`))
           continue
         }
         const ssot = kind === 'skill' ? path.join(c.root, 'skills', name) : path.join(c.root, INSTR_FILE)
@@ -919,11 +978,11 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         // Skill che oggi c'è solo in alcuni progetti: spenta di default (nessun collegamento utente), accesa con un collegamento nei progetti scelti.
         const local = cand.copies.filter((x) => x.project && !x.authored)
         const offSkill = kind === 'skill' && !!req.offExcept?.length && !!cand.projects?.length
-        if (kind === 'skill' && req.offExcept?.length && !cand.projects?.length) rec.plan.warnings.push(`${cand.name}: esiste anche per l'utente, quindi resta accesa ovunque`)
+        if (kind === 'skill' && req.offExcept?.length && !cand.projects?.length) rec.plan.warnings.push(tr(`${cand.name}: esiste anche per l'utente, quindi resta accesa ovunque`, `${cand.name}: it also exists for the user, so it stays on everywhere`))
         const repos: string[] = []
         if (offSkill)
           for (const r of req.offExcept!) {
-            if (!(await isDir(r))) rec.plan.warnings.push(`${cand.name}: ${this.tilde(r, home)} non trovato, niente eccezione lì`)
+            if (!(await isDir(r))) rec.plan.warnings.push(tr(`${cand.name}: ${this.tilde(r, home)} non trovato, niente eccezione lì`, `${cand.name}: ${this.tilde(r, home)} not found, no exception there`))
             else {
               const p = (await gitLayout(r)).project
               if (!repos.some((x) => samePath(x, p))) repos.push(p)
@@ -937,7 +996,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             op: 'adopt',
             itemKey: req.key,
             path: ssot,
-            detail: `Copia ${this.tilde(source.path, home)} nell'archivio${ssotExists ? " (la versione già presente nell'archivio va nel backup)" : ''}`,
+            detail: tr(`Copia ${this.tilde(source.path, home)} nell'archivio${ssotExists ? " (la versione già presente nell'archivio va nel backup)" : ''}`, `Copy ${this.tilde(source.path, home)} into the library${ssotExists ? ' (the version already in the library goes to the backup)' : ''}`),
             auto: false,
             backup: ssotExists
           },
@@ -959,7 +1018,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
               findImports(text).some((imp) => samePath(path.resolve(path.dirname(p), expandHome(imp, home)), codexPath))
             if (!sourceIsClaudeMd && importsCodex) {
               satisfied.push(t)
-              rec.plan.warnings.push(`CLAUDE.md importa già ~/.codex/AGENTS.md, che sarà collegato all'archivio: resta com'è`)
+              rec.plan.warnings.push(tr(`CLAUDE.md importa già ~/.codex/AGENTS.md, che sarà collegato all'archivio: resta com'è`, `CLAUDE.md already imports ~/.codex/AGENTS.md, which will be linked to the library: it stays as it is`))
               continue
             }
             this.push(
@@ -970,8 +1029,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
                 target: t,
                 path: p,
                 detail: sourceIsClaudeMd
-                  ? `Sostituisci il contenuto di ${this.tilde(p, home)} con l'import dell'archivio (il testo passa nell'archivio)`
-                  : `Aggiungi in cima a ${this.tilde(p, home)} la riga ${this.importRef(home, ssot)}`,
+                  ? tr(`Sostituisci il contenuto di ${this.tilde(p, home)} con l'import dell'archivio (il testo passa nell'archivio)`, `Replace the content of ${this.tilde(p, home)} with the library import (the text moves into the library)`)
+                  : tr(`Aggiungi in cima a ${this.tilde(p, home)} la riga ${this.importRef(home, ssot)}`, `Add the line ${this.importRef(home, ssot)} at the top of ${this.tilde(p, home)}`),
                 auto: false,
                 backup: text !== undefined
               },
@@ -981,12 +1040,12 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           }
           const o = await inspect(p)
           if (o.kind === 'missing') {
-            this.push(rec, { op: 'link', itemKey: req.key, target: t, path: p, detail: `Crea ${this.tilde(p, home)} collegato all'archivio`, auto: false, backup: false }, { fp: 'missing' })
+            this.push(rec, { op: 'link', itemKey: req.key, target: t, path: p, detail: tr(`Crea ${this.tilde(p, home)} collegato all'archivio`, `Create ${this.tilde(p, home)} linked to the library`), auto: false, backup: false }, { fp: 'missing' })
           } else {
-            const what = o.kind === 'link' ? `il link (verso ${this.tilde(o.target, home)})` : samePath(p, source.realPath) ? 'la copia originale' : 'questa copia'
+            const what = o.kind === 'link' ? tr(`il link (verso ${this.tilde(o.target, home)})`, `the link (to ${this.tilde(o.target, home)})`) : samePath(p, source.realPath) ? tr('la copia originale', 'the original copy') : tr('questa copia', 'this copy')
             this.push(
               rec,
-              { op: 'replace', itemKey: req.key, target: t, path: p, detail: `In ${this.tilde(p, home)}: ${what} va nel backup e al suo posto il collegamento all'archivio`, auto: false, backup: o.kind !== 'link' },
+              { op: 'replace', itemKey: req.key, target: t, path: p, detail: tr(`In ${this.tilde(p, home)}: ${what} va nel backup e al suo posto il collegamento all'archivio`, `In ${this.tilde(p, home)}: ${what} goes to the backup and the link to the library takes its place`), auto: false, backup: o.kind !== 'link' },
               { fp: await fingerprint(p) }
             )
           }
@@ -997,13 +1056,13 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           if ((await inspect(p)).kind !== 'missing') {
             this.push(
               rec,
-              { op: 'retire', itemKey: req.key, target: alt, path: p, detail: `Sposta nel backup la copia in ${this.tilde(p, home)}: Codex la caricherebbe due volte`, auto: false, backup: true },
+              { op: 'retire', itemKey: req.key, target: alt, path: p, detail: tr(`Sposta nel backup la copia in ${this.tilde(p, home)}: Codex la caricherebbe due volte`, `Move the copy in ${this.tilde(p, home)} to the backup: Codex would load it twice`), auto: false, backup: true },
               { fp: await fingerprint(p) }
             )
           }
         }
         for (const x of cand.copies) {
-          if (x.target && !targets.includes(x.target) && x.target !== alt) rec.plan.warnings.push(`${this.tilde(x.path, home)} resta fuori dalla gestione`)
+          if (x.target && !targets.includes(x.target) && x.target !== alt) rec.plan.warnings.push(tr(`${this.tilde(x.path, home)} resta fuori dalla gestione`, `${this.tilde(x.path, home)} stays unmanaged`))
         }
         // Copie nei progetti: vanno nel backup. Quelle versionate restano come modifica da committare.
         const retiring: string[] = []
@@ -1017,7 +1076,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
               op: 'retire',
               itemKey: req.key,
               path: p,
-              detail: `Sposta nel backup la copia di ${cand.name} in ${this.tilde(p, home)}${x.tracked ? ': è versionata in git, la rimozione va committata' : ''}`,
+              detail: tr(`Sposta nel backup la copia di ${cand.name} in ${this.tilde(p, home)}${x.tracked ? ': è versionata in git, la rimozione va committata' : ''}`, `Move the copy of ${cand.name} in ${this.tilde(p, home)} to the backup${x.tracked ? ': it is tracked in git, the removal needs to be committed' : ''}`),
               auto: false,
               backup: true
             },
@@ -1027,7 +1086,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         const tracked = local.filter((x) => x.tracked)
         if (tracked.length)
           rec.plan.warnings.push(
-            `${cand.name}: ${tracked.length > 1 ? `${tracked.length} copie sono versionate` : `la copia in ${this.tilde(tracked[0].project!, home)} è versionata`} in git. Dopo l'applicazione git le vede come eliminate: committa la rimozione. I colleghi che usano quel repo avranno bisogno dell'installazione generale${offSkill ? ". Il collegamento che la accende in quel repo si crea dopo il commit, dal riallineamento" : ''}`
+            tr(`${cand.name}: ${tracked.length > 1 ? `${tracked.length} copie sono versionate` : `la copia in ${this.tilde(tracked[0].project!, home)} è versionata`} in git. Dopo l'applicazione git le vede come eliminate: committa la rimozione. I colleghi che usano quel repo avranno bisogno dell'installazione generale${offSkill ? ". Il collegamento che la accende in quel repo si crea dopo il commit, dal riallineamento" : ''}`, `${cand.name}: ${tracked.length > 1 ? `${tracked.length} copies are tracked` : `the copy in ${this.tilde(tracked[0].project!, home)} is tracked`} in git. After applying, git sees them as deleted: commit the removal. Teammates who use that repo will need the general installation${offSkill ? '. The link that turns it on in that repo is created after the commit, by the realignment' : ''}`)
           )
         if (offSkill) offs.push({ kind: 'skill', name, targets: targets as SkillTargetId[], repos, retiring })
       }
@@ -1077,13 +1136,13 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     const srcs = (await this.mcpSources(c)).get(name) ?? []
     const source = srcs.find((s) => s.copy.realPath === req.sourcePath)
     if (!source) {
-      rec.plan.warnings.push(`${name}: la definizione scelta non esiste più`)
+      rec.plan.warnings.push(tr(`${name}: la definizione scelta non esiste più`, `${name}: the chosen definition no longer exists`))
       return
     }
     // Spento di default, acceso solo nei progetti scelti: niente voce utente in Claude, enabled = false in Codex.
     const repos: string[] = []
     for (const r of req.offExcept ?? []) {
-      if (!(await isDir(r))) rec.plan.warnings.push(`${name}: ${this.tilde(r, home)} non trovato, niente eccezione lì`)
+      if (!(await isDir(r))) rec.plan.warnings.push(tr(`${name}: ${this.tilde(r, home)} non trovato, niente eccezione lì`, `${name}: ${this.tilde(r, home)} not found, no exception there`))
       else {
         const p = (await gitLayout(r)).project
         if (!repos.some((x) => samePath(x, p))) repos.push(p)
@@ -1097,16 +1156,16 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     const def = normalizeDef({ ...viewFor(source.def, 'core'), claude: claudeCopy?.def.claude, codex: codexCopy?.def.codex })
     const secrets = literalSecrets(def)
     if (secrets.length) {
-      rec.plan.warnings.push(`${name}: contiene un segreto in chiaro (${secrets.join(', ')}). Spostalo in una variabile d'ambiente e riprova`)
+      rec.plan.warnings.push(tr(`${name}: contiene un segreto in chiaro (${secrets.join(', ')}). Spostalo in una variabile d'ambiente e riprova`, `${name}: contains a plain-text secret (${secrets.join(', ')}). Move it to an environment variable and try again`))
       return
     }
     let targets = [...new Set(req.targets)].filter((t): t is McpTargetId => MCP_TARGETS.includes(t as McpTargetId))
     if (def.transport === 'sse' && targets.includes('mcp-codex')) {
       targets = targets.filter((t) => t !== 'mcp-codex')
-      rec.plan.warnings.push(`${name}: Codex non supporta SSE, resta solo in Claude`)
+      rec.plan.warnings.push(tr(`${name}: Codex non supporta SSE, resta solo in Claude`, `${name}: Codex doesn't support SSE, it stays only in Claude`))
     }
     if (!targets.length) {
-      rec.plan.warnings.push(`${name}: nessuna destinazione scelta`)
+      rec.plan.warnings.push(tr(`${name}: nessuna destinazione scelta`, `${name}: no destination chosen`))
       return
     }
     const ssot = mcpFile(c.root, name)
@@ -1118,7 +1177,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         op: 'adopt',
         itemKey: req.key,
         path: ssot,
-        detail: `Scrivi il server MCP ${name} nell'archivio, partendo da ${fromLabel}${ssotExists ? " (la versione già nell'archivio va nel backup)" : ''}`,
+        detail: tr(`Scrivi il server MCP ${name} nell'archivio, partendo da ${fromLabel}${ssotExists ? " (la versione già nell'archivio va nel backup)" : ''}`, `Write the MCP server ${name} into the library, starting from ${fromLabel}${ssotExists ? ' (the version already in the library goes to the backup)' : ''}`),
         auto: false,
         backup: ssotExists
       },
@@ -1132,12 +1191,12 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       try {
         cur = await readEntry(t, file, name)
       } catch (e) {
-        rec.plan.warnings.push(`${short} non leggibile: ${(e as Error).message}`)
+        rec.plan.warnings.push(tr(`${short} non leggibile: ${(e as Error).message}`, `${short} unreadable: ${(e as Error).message}`))
         continue
       }
       if (off && t === 'mcp-claude') {
         if (!cur) satisfied.push(t)
-        else this.push(rec, { op: 'unlink', itemKey: req.key, target: t, path: file, detail: `Togli ${name} dai server utente di Claude (${short}): spento di default, resta solo nei progetti scelti`, auto: false, backup: true }, { fp: entryFp(cur), mcp: { t, name } })
+        else this.push(rec, { op: 'unlink', itemKey: req.key, target: t, path: file, detail: tr(`Togli ${name} dai server utente di Claude (${short}): spento di default, resta solo nei progetti scelti`, `Remove ${name} from Claude's user servers (${short}): off by default, it stays only in the chosen projects`), auto: false, backup: true }, { fp: entryFp(cur), mcp: { t, name } })
         continue
       }
       const want = withDefault(def, t, off ? 'off' : undefined)
@@ -1145,37 +1204,37 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         satisfied.push(t)
         continue
       }
-      const state = off && t === 'mcp-codex' ? ', spento (enabled = false)' : ''
+      const state = off && t === 'mcp-codex' ? tr(', spento (enabled = false)', ', off (enabled = false)') : ''
       this.push(
         rec,
         cur
-          ? { op: 'replace', itemKey: req.key, target: t, path: file, detail: `In ${short}: sostituisci la voce ${name} con quella dell'archivio${state} (la precedente va nel backup)`, auto: false, backup: true }
-          : { op: 'link', itemKey: req.key, target: t, path: file, detail: `Aggiungi ${name} a ${short}${state}`, auto: false, backup: false },
+          ? { op: 'replace', itemKey: req.key, target: t, path: file, detail: tr(`In ${short}: sostituisci la voce ${name} con quella dell'archivio${state} (la precedente va nel backup)`, `In ${short}: replace the ${name} entry with the library's${state} (the previous one goes to the backup)`), auto: false, backup: true }
+          : { op: 'link', itemKey: req.key, target: t, path: file, detail: tr(`Aggiungi ${name} a ${short}${state}`, `Add ${name} to ${short}${state}`), auto: false, backup: false },
         { fp: entryFp(cur), mcp: { t, name } }
       )
     }
-    if (!off) for (const s of srcs) if (s.kind === 'project') rec.plan.warnings.push(`${name}: resta anche la definizione nel ${s.copy.label} di ~/.claude.json, che lì ha la precedenza`)
+    if (!off) for (const s of srcs) if (s.kind === 'project') rec.plan.warnings.push(tr(`${name}: resta anche la definizione nel ${s.copy.label} di ~/.claude.json, che lì ha la precedenza`, `${name}: the definition for the ${s.copy.label} in ~/.claude.json also stays, and takes precedence there`))
     // Voci nei .mcp.json dei progetti: si tolgono dove l'archivio lo accende (o ovunque, se acceso per tutti).
     for (const s of srcs.filter((x) => x.kind === 'mcpjson')) {
       const file = s.copy.path
       const short = this.tilde(file, home)
       if (off && !repos.some((r) => samePath(r, s.project!))) {
-        rec.plan.warnings.push(`${name}: resta nel ${short}, perché lì non si accende dall'archivio`)
+        rec.plan.warnings.push(tr(`${name}: resta nel ${short}, perché lì non si accende dall'archivio`, `${name}: stays in ${short}, because the library doesn't turn it on there`))
         continue
       }
       await this.pushEdit(rec, {
         op: 'repo',
         itemKey: req.key,
         edit: { kind: 'json', file, keyPath: ['mcpServers', name], value: undefined },
-        detail: `Togli ${name} da ${short}: lo fornisce l'archivio${s.copy.tracked ? ' (file versionato: modifica da committare)' : ''}`,
+        detail: tr(`Togli ${name} da ${short}: lo fornisce l'archivio${s.copy.tracked ? ' (file versionato: modifica da committare)' : ''}`, `Remove ${name} from ${short}: the library provides it${s.copy.tracked ? ' (file tracked in git: change to commit)' : ''}`),
         auto: false
       })
-      if (s.copy.tracked) rec.plan.warnings.push(`${short} è versionato in git: dopo l'applicazione committa la modifica, e chi usa il repo senza PolyContext avrà bisogno del server installato a parte`)
+      if (s.copy.tracked) rec.plan.warnings.push(tr(`${short} è versionato in git: dopo l'applicazione committa la modifica, e chi usa il repo senza PolyContext avrà bisogno del server installato a parte`, `${short} is tracked in git: after applying, commit the change; anyone using the repo without PolyContext will need the server installed separately`))
     }
     if (targets.includes('mcp-claude') && c.paths.orca.claudeHomes.length) {
-      if (!off) rec.plan.warnings.push(`${name}: Orca·Claude lo riceve da ~/.claude.json al prossimo avvio di una sessione Orca`)
+      if (!off) rec.plan.warnings.push(tr(`${name}: Orca·Claude lo riceve da ~/.claude.json al prossimo avvio di una sessione Orca`, `${name}: Orca·Claude gets it from ~/.claude.json the next time an Orca session starts`))
       else if (srcs.some((s) => s.kind === 'orca'))
-        rec.plan.warnings.push(`${name}: Orca·Claude lo ha anche fra i server utente del suo profilo, e Orca non toglie le voci: nelle sessioni Orca resta acceso ovunque finché non lo togli lì`)
+        rec.plan.warnings.push(tr(`${name}: Orca·Claude lo ha anche fra i server utente del suo profilo, e Orca non toglie le voci: nelle sessioni Orca resta acceso ovunque finché non lo togli lì`, `${name}: Orca·Claude also has it among its profile's user servers, and Orca doesn't remove entries: in Orca sessions it stays on everywhere until you remove it there`))
     }
     return off ? { kind: 'mcp', name, def, targets, repos } : undefined
   }
@@ -1192,7 +1251,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     const home = paths.home
     for (const item of st.items) {
       if (item.ssotMissing) {
-        rec.plan.warnings.push(`${item.name}: manca nell'archivio. Recuperalo dalla cronologia git o smetti di gestirlo.`)
+        rec.plan.warnings.push(tr(`${item.name}: manca nell'archivio. Recuperalo dalla cronologia git o smetti di gestirlo.`, `${item.name}: missing from the library. Recover it from the git history or stop managing it.`))
         continue
       }
       if (item.kind === 'mcp') {
@@ -1209,41 +1268,41 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             break
           case 'off-default': {
             const o = await inspect(p)
-            if (o.kind === 'link') this.push(rec, { ...base, op: 'unlink', detail: `Togli il collegamento globale ${short}: ${item.name} è spenta di default`, auto: true, backup: false }, { fp })
-            else this.push(rec, { ...base, op: 'retire', detail: `Sposta nel backup la copia globale ${short}: ${item.name} è spenta di default`, auto: false, backup: true }, { fp })
+            if (o.kind === 'link') this.push(rec, { ...base, op: 'unlink', detail: tr(`Togli il collegamento globale ${short}: ${item.name} è spenta di default`, `Remove the global link ${short}: ${item.name} is off by default`), auto: true, backup: false }, { fp })
+            else this.push(rec, { ...base, op: 'retire', detail: tr(`Sposta nel backup la copia globale ${short}: ${item.name} è spenta di default`, `Move the global copy ${short} to the backup: ${item.name} is off by default`), auto: false, backup: true }, { fp })
             break
           }
           case 'missing':
-            if (t.target === 'claude-md') this.push(rec, { ...base, op: 'stub', detail: `Crea ${short} con l'import dell'archivio`, auto: true, backup: false }, { fp })
-            else this.push(rec, { ...base, op: 'link', detail: `Ricrea ${short} collegato all'archivio`, auto: true, backup: false }, { fp })
+            if (t.target === 'claude-md') this.push(rec, { ...base, op: 'stub', detail: tr(`Crea ${short} con l'import dell'archivio`, `Create ${short} with the library import`), auto: true, backup: false }, { fp })
+            else this.push(rec, { ...base, op: 'link', detail: tr(`Ricrea ${short} collegato all'archivio`, `Recreate ${short} linked to the library`), auto: true, backup: false }, { fp })
             break
           case 'no-import':
-            this.push(rec, { ...base, op: 'stub', detail: `Aggiungi in cima a ${short} l'import dell'archivio`, auto: true, backup: true }, { fp })
+            this.push(rec, { ...base, op: 'stub', detail: tr(`Aggiungi in cima a ${short} l'import dell'archivio`, `Add the library import at the top of ${short}`), auto: true, backup: true }, { fp })
             break
           case 'wrong-link':
-            this.push(rec, { ...base, op: 'replace', detail: `${short}: ${t.detail}. Ricollega all'archivio`, auto: true, backup: false }, { fp })
+            this.push(rec, { ...base, op: 'replace', detail: tr(`${short}: ${t.detail}. Ricollega all'archivio`, `${short}: ${t.detail}. Relink to the library`), auto: true, backup: false }, { fp })
             break
           case 'copy-same':
-            this.push(rec, { ...base, op: 'replace', detail: `${short}: copia identica, sostituiscila con il collegamento`, auto: true, backup: true }, { fp })
+            this.push(rec, { ...base, op: 'replace', detail: tr(`${short}: copia identica, sostituiscila con il collegamento`, `${short}: identical copy, replace it with the link`), auto: true, backup: true }, { fp })
             break
           case 'outdated':
-            this.push(rec, { ...base, op: 'push', detail: `${short}: aggiorna dalla versione dell'archivio`, auto: true, backup: true }, { fp })
+            this.push(rec, { ...base, op: 'push', detail: tr(`${short}: aggiorna dalla versione dell'archivio`, `${short}: update from the library version`), auto: true, backup: true }, { fp })
             break
           case 'external-edit':
-            this.push(rec, { ...base, op: 'pull', detail: `${short} è stato modificato: porta la modifica nell'archivio e ricollega`, auto: true, backup: true }, { fp })
+            this.push(rec, { ...base, op: 'pull', detail: tr(`${short} è stato modificato: porta la modifica nell'archivio e ricollega`, `${short} was changed: bring the change into the library and relink`), auto: true, backup: true }, { fp })
             break
           case 'conflict': {
             const group = `conflict:${item.key}:${t.target}`
-            this.push(rec, { ...base, id: `${group}:push`, op: 'push', detail: `${short}: tieni la versione dell'archivio (la copia va nel backup)`, auto: false, backup: true }, { fp, group })
-            const sameKind = !/al posto/.test(t.detail ?? '')
+            this.push(rec, { ...base, id: `${group}:push`, op: 'push', detail: tr(`${short}: tieni la versione dell'archivio (la copia va nel backup)`, `${short}: keep the library version (the copy goes to the backup)`), auto: false, backup: true }, { fp, group })
+            const sameKind = !/al posto|should be/.test(t.detail ?? '')
             if (sameKind)
-              this.push(rec, { ...base, id: `${group}:pull`, op: 'pull', detail: `${short}: tieni questa versione (quella dell'archivio resta nella cronologia git)`, auto: false, backup: true }, { fp, group })
+              this.push(rec, { ...base, id: `${group}:pull`, op: 'pull', detail: tr(`${short}: tieni questa versione (quella dell'archivio resta nella cronologia git)`, `${short}: keep this version (the library's stays in the git history)`), auto: false, backup: true }, { fp, group })
             break
           }
         }
       }
       for (const d of item.duplicates) {
-        this.push(rec, { op: 'retire', itemKey: item.key, path: d, detail: `Sposta nel backup il doppione ${this.tilde(d, home)}: Codex caricherebbe la skill due volte`, auto: false, backup: true }, { fp: await fingerprint(d) })
+        this.push(rec, { op: 'retire', itemKey: item.key, path: d, detail: tr(`Sposta nel backup il doppione ${this.tilde(d, home)}: Codex caricherebbe la skill due volte`, `Move the duplicate ${this.tilde(d, home)} to the backup: Codex would load the skill twice`), auto: false, backup: true }, { fp: await fingerprint(d) })
       }
     }
     // Interruttori per repo: collegamenti mancanti (es. worktree nuovi), residui, valori cambiati a mano.
@@ -1278,7 +1337,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     // Rete di sicurezza: un'eccezione "per repo" non finisce mai in un file utente (il repo è la home o sta dentro ~/.claude, ~/.codex).
     const paths = await this.opts.getPaths()
     if (e.op === 'repo' && isUserFile(paths, where)) {
-      const w = `${this.tilde(where, paths.home)}: è un file utente (la cartella è la home), qui non si scrivono eccezioni per repo`
+      const w = tr(`${this.tilde(where, paths.home)}: è un file utente (la cartella è la home), qui non si scrivono eccezioni per repo`, `${this.tilde(where, paths.home)}: it's a user file (the folder is the home), per-repo exceptions aren't written here`)
       if (!rec.plan.warnings.includes(w)) rec.plan.warnings.push(w)
       return
     }
@@ -1294,26 +1353,26 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       const int: Internal = { fp: entryFp(await readEntry(target, t.path, name).catch(() => undefined)), mcp: { t: target, name } }
       switch (t.state) {
         case 'off-default':
-          this.push(rec, { ...base, op: 'unlink', detail: `Togli ${name} da ${short}: è spento di default, Claude lo riceve solo nei progetti che lo accendono`, auto: true, backup: true }, int)
+          this.push(rec, { ...base, op: 'unlink', detail: tr(`Togli ${name} da ${short}: è spento di default, Claude lo riceve solo nei progetti che lo accendono`, `Remove ${name} from ${short}: it's off by default, Claude gets it only in the projects that turn it on`), auto: true, backup: true }, int)
           break
         case 'missing':
-          this.push(rec, { ...base, op: 'link', detail: `Aggiungi ${name} a ${short}`, auto: true, backup: false }, int)
+          this.push(rec, { ...base, op: 'link', detail: tr(`Aggiungi ${name} a ${short}`, `Add ${name} to ${short}`), auto: true, backup: false }, int)
           break
         case 'outdated':
-          this.push(rec, { ...base, op: 'push', detail: `${short}: aggiorna ${name} dalla versione dell'archivio`, auto: true, backup: true }, int)
+          this.push(rec, { ...base, op: 'push', detail: tr(`${short}: aggiorna ${name} dalla versione dell'archivio`, `${short}: update ${name} from the library version`), auto: true, backup: true }, int)
           break
         case 'external-edit':
-          this.push(rec, { ...base, op: 'pull', detail: `${name} è stato modificato in ${short}: porta la modifica nell'archivio e nelle altre app`, auto: true, backup: true }, int)
+          this.push(rec, { ...base, op: 'pull', detail: tr(`${name} è stato modificato in ${short}: porta la modifica nell'archivio e nelle altre app`, `${name} was changed in ${short}: bring the change into the library and the other apps`), auto: true, backup: true }, int)
           break
         case 'conflict': {
-          if (/non leggibile/.test(t.detail ?? '')) {
+          if (/non leggibile|unreadable/.test(t.detail ?? '')) {
             rec.plan.warnings.push(`${name}: ${short} ${t.detail}`)
             break
           }
           const group = `conflict:${item.key}:${target}`
-          this.push(rec, { ...base, id: `${group}:push`, op: 'push', detail: `${short}: tieni la versione di ${name} dell'archivio (quella attuale va nel backup)`, auto: false, backup: true }, { ...int, group })
-          if (!/in chiaro/.test(t.detail ?? ''))
-            this.push(rec, { ...base, id: `${group}:pull`, op: 'pull', detail: `${short}: tieni questa versione di ${name} e portala nelle altre app`, auto: false, backup: true }, { ...int, group })
+          this.push(rec, { ...base, id: `${group}:push`, op: 'push', detail: tr(`${short}: tieni la versione di ${name} dell'archivio (quella attuale va nel backup)`, `${short}: keep the library version of ${name} (the current one goes to the backup)`), auto: false, backup: true }, { ...int, group })
+          if (!/in chiaro|plain-text/.test(t.detail ?? ''))
+            this.push(rec, { ...base, id: `${group}:pull`, op: 'pull', detail: tr(`${short}: tieni questa versione di ${name} e portala nelle altre app`, `${short}: keep this version of ${name} and bring it to the other apps`), auto: false, backup: true }, { ...int, group })
           break
         }
         default:
@@ -1355,7 +1414,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           const id = ch.key.slice('plugin:'.length)
           const p = installed.find((x) => x.id === id)
           if (!p) {
-            rec.plan.warnings.push(`${id}: plugin non installato`)
+            rec.plan.warnings.push(tr(`${id}: plugin non installato`, `${id}: plugin not installed`))
             continue
           }
           if (!ch.repo) {
@@ -1367,7 +1426,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             continue
           }
           if (!(await isDir(ch.repo))) {
-            rec.plan.warnings.push(`${ch.repo}: cartella non trovata`)
+            rec.plan.warnings.push(tr(`${ch.repo}: cartella non trovata`, `${ch.repo}: folder not found`))
             continue
           }
           const layout = await gitLayout(ch.repo)
@@ -1386,7 +1445,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         if (ch.key === CODEX_BUNDLED_KEY) {
           // Skill incluse con Codex: tutte insieme e solo per l'utente ([skills.bundled] in ~/.codex/config.toml).
           if (ch.repo) {
-            rec.plan.warnings.push('Skill incluse con Codex: si accendono e spengono solo per l’utente, non per un repo')
+            rec.plan.warnings.push(tr('Skill incluse con Codex: si accendono e spengono solo per l’utente, non per un repo', 'Skills included with Codex: they turn on and off only for the user, not per repo'))
             continue
           }
           const r = await bundledSkillsEdits(this.scopeCtx(c), ch.value)
@@ -1400,11 +1459,11 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         try {
           ;({ kind, name } = splitKey(ch.key))
         } catch {
-          rec.plan.warnings.push(`${ch.key}: chiave non valida`)
+          rec.plan.warnings.push(tr(`${ch.key}: chiave non valida`, `${ch.key}: invalid key`))
           continue
         }
         const entry = kind === 'skill' ? next.skills[name] : next.mcp[name]
-        const what = kind === 'skill' ? `la skill ${name}` : `il server MCP ${name}`
+        const what = kind === 'skill' ? tr(`la skill ${name}`, `the skill ${name}`) : tr(`il server MCP ${name}`, `the MCP server ${name}`)
         if (!entry && kind === 'skill' && ch.repo) {
           await this.planOutsideSkill(c, rec, name, ch.repo, ch.value)
           continue
@@ -1418,39 +1477,39 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           continue
         }
         if (!entry) {
-          rec.plan.warnings.push(`${name}: non è gestito dall'archivio, adottalo prima`)
+          rec.plan.warnings.push(tr(`${name}: non è gestito dall'archivio, adottalo prima`, `${name}: not managed by the library, adopt it first`))
           continue
         }
         if (!ch.repo) {
           if (ch.value === 'inherit' || (entry.default ?? 'on') === ch.value) continue
           entry.default = ch.value
-          lines.push(ch.value === 'on' ? `${what} acceso ovunque` : `${what} spento di default, acceso solo nei repo scelti`)
+          lines.push(ch.value === 'on' ? tr(`${what} acceso ovunque`, `${what} on everywhere`) : tr(`${what} spento di default, acceso solo nei repo scelti`, `${what} off by default, on only in the chosen repos`))
           if (kind === 'mcp' && ch.value === 'off' && (entry.targets as McpTargetId[]).includes('mcp-claude')) {
             for (const p of await claudeProjectsWith(this.scopeCtx(c), name)) {
               if (overrideOf(next, ch.key, p)) continue
               setOverride(p, ch.key, 'on')
-              rec.plan.warnings.push(`${name} è già definito per ${this.tilde(p, home)} in ~/.claude.json: lì resta acceso (eccezione registrata)`)
+              rec.plan.warnings.push(tr(`${name} è già definito per ${this.tilde(p, home)} in ~/.claude.json: lì resta acceso (eccezione registrata)`, `${name} is already defined for ${this.tilde(p, home)} in ~/.claude.json: it stays on there (exception recorded)`))
             }
           }
           continue
         }
         if (!(await isDir(ch.repo))) {
-          rec.plan.warnings.push(`${ch.repo}: cartella non trovata`)
+          rec.plan.warnings.push(tr(`${ch.repo}: cartella non trovata`, `${ch.repo}: folder not found`))
           continue
         }
         const repo = (await gitLayout(ch.repo)).project
         if ((overrideOf(next, ch.key, repo) ?? 'inherit') === ch.value) continue
         setOverride(repo, ch.key, ch.value)
-        lines.push(`${this.tilde(repo, home)}: ${name} ${ch.value === 'inherit' ? 'segue il default' : ch.value === 'on' ? 'acceso' : 'spento'}`)
+        lines.push(`${this.tilde(repo, home)}: ${name} ${ch.value === 'inherit' ? tr('segue il default', 'follows the default') : ch.value === 'on' ? tr('acceso', 'on') : tr('spento', 'off')}`)
       }
       // Copie di Orca (sola lettura) che non hanno ancora i nuovi default: un avviso per copia.
       if (rec.plan.actions.some((a) => a.op === 'user')) rec.plan.warnings.push(...orcaWarnings(orca))
       if (!lines.length) {
-        if (!rec.plan.actions.length) rec.plan.warnings.push('Nessuna modifica da applicare')
+        if (!rec.plan.actions.length) rec.plan.warnings.push(tr('Nessuna modifica da applicare', 'No changes to apply'))
         return rec.plan
       }
       const manifestPath = path.join(c.root, MANIFEST_FILE)
-      this.push(rec, { op: 'scope', itemKey: 'scope', path: manifestPath, detail: `Registra nell'archivio: ${lines.join('; ')}`, auto: false, backup: false }, { manifest: next, manifestFp: await fingerprint(manifestPath) })
+      this.push(rec, { op: 'scope', itemKey: 'scope', path: manifestPath, detail: tr(`Registra nell'archivio: ${lines.join('; ')}`, `Record in the library: ${lines.join('; ')}`), auto: false, backup: false }, { manifest: next, manifestFp: await fingerprint(manifestPath) })
 
       // Default cambiati: collegamenti e voci globali.
       for (const [name, e] of Object.entries(next.skills)) {
@@ -1463,10 +1522,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           const o = await inspect(p)
           const short = this.tilde(p, home)
           if (now === 'off' && o.kind === 'link' && (await pointsTo(p, ssot)))
-            this.push(rec, { op: 'unlink', itemKey: `skill:${name}`, target: t, path: p, detail: `Togli il collegamento globale ${short}: ${name} si accende solo nei repo scelti`, auto: false, backup: false }, { fp: await fingerprint(p) })
-          else if (now === 'off' && o.kind !== 'missing') rec.plan.warnings.push(`${short} non è un collegamento all'archivio: resta com'è`)
+            this.push(rec, { op: 'unlink', itemKey: `skill:${name}`, target: t, path: p, detail: tr(`Togli il collegamento globale ${short}: ${name} si accende solo nei repo scelti`, `Remove the global link ${short}: ${name} turns on only in the chosen repos`), auto: false, backup: false }, { fp: await fingerprint(p) })
+          else if (now === 'off' && o.kind !== 'missing') rec.plan.warnings.push(tr(`${short} non è un collegamento all'archivio: resta com'è`, `${short} is not a link to the library: it stays as it is`))
           else if (now === 'on' && o.kind === 'missing')
-            this.push(rec, { op: 'link', itemKey: `skill:${name}`, target: t, path: p, detail: `Ricrea ${short} collegato all'archivio: ${name} torna accesa ovunque`, auto: false, backup: false }, { fp: 'missing' })
+            this.push(rec, { op: 'link', itemKey: `skill:${name}`, target: t, path: p, detail: tr(`Ricrea ${short} collegato all'archivio: ${name} torna accesa ovunque`, `Recreate ${short} linked to the library: ${name} is on everywhere again`), auto: false, backup: false }, { fp: 'missing' })
         }
       }
       for (const [name, e] of Object.entries(next.mcp)) {
@@ -1479,10 +1538,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           const int: Internal = { fp: entryFp(cur), mcp: { t, name } }
           const short = this.tilde(p, home)
           if (t === 'mcp-claude') {
-            if (now === 'off' && cur) this.push(rec, { op: 'unlink', itemKey: `mcp:${name}`, target: t, path: p, detail: `Togli ${name} dai server utente di Claude (${short}): resta solo nei progetti che lo accendono`, auto: false, backup: true }, int)
-            if (now === 'on' && !cur) this.push(rec, { op: 'link', itemKey: `mcp:${name}`, target: t, path: p, detail: `Aggiungi ${name} ai server utente di Claude (${short})`, auto: false, backup: false }, int)
+            if (now === 'off' && cur) this.push(rec, { op: 'unlink', itemKey: `mcp:${name}`, target: t, path: p, detail: tr(`Togli ${name} dai server utente di Claude (${short}): resta solo nei progetti che lo accendono`, `Remove ${name} from Claude's user servers (${short}): it stays only in the projects that turn it on`), auto: false, backup: true }, int)
+            if (now === 'on' && !cur) this.push(rec, { op: 'link', itemKey: `mcp:${name}`, target: t, path: p, detail: tr(`Aggiungi ${name} ai server utente di Claude (${short})`, `Add ${name} to Claude's user servers (${short})`), auto: false, backup: false }, int)
           } else {
-            this.push(rec, { op: 'push', itemKey: `mcp:${name}`, target: t, path: p, detail: now === 'off' ? `Spegni ${name} per Codex a livello utente (enabled = false in ${short})` : `Accendi ${name} per Codex a livello utente (${short})`, auto: false, backup: true }, int)
+            this.push(rec, { op: 'push', itemKey: `mcp:${name}`, target: t, path: p, detail: now === 'off' ? tr(`Spegni ${name} per Codex a livello utente (enabled = false in ${short})`, `Turn off ${name} for Codex at the user level (enabled = false in ${short})`) : tr(`Accendi ${name} per Codex a livello utente (${short})`, `Turn on ${name} for Codex at the user level (${short})`), auto: false, backup: true }, int)
           }
         }
       }
@@ -1513,7 +1572,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
    */
   private async planOutsideSkill(c: Ctx, rec: PlanRecord, name: string, repo: string, value: ScopeValue): Promise<void> {
     if (!(await isDir(repo))) {
-      rec.plan.warnings.push(`${repo}: cartella non trovata`)
+      rec.plan.warnings.push(tr(`${repo}: cartella non trovata`, `${repo}: folder not found`))
       return
     }
     const sc = this.scopeCtx(c)
@@ -1525,12 +1584,12 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       const codexDirs = [path.join(c.paths.codex.home, 'skills'), path.join(c.paths.codex.home, 'skills', '.system'), c.paths.codex.agentsSkills]
       for (const d of codexDirs)
         if ((await inspect(path.join(d, name))).kind !== 'missing') {
-          rec.plan.warnings.push(`${name}: per Codex resta accesa, perché Codex non ha un interruttore per repo per le skill (serve una skill dell'archivio spenta di default)`)
+          rec.plan.warnings.push(tr(`${name}: per Codex resta accesa, perché Codex non ha un interruttore per repo per le skill (serve una skill dell'archivio spenta di default)`, `${name}: it stays on for Codex, because Codex has no per-repo switch for skills (it needs a library skill that is off by default)`))
           break
         }
     }
     if (want === 'on' && (await readSkillToggle(path.join(c.paths.codex.home, 'config.toml'), name).catch(() => undefined)) === false)
-      rec.plan.warnings.push(`${name}: per Codex resta spenta, perché [[skills.config]] in ~/.codex/config.toml la spegne per l'utente in tutti i repo`)
+      rec.plan.warnings.push(tr(`${name}: per Codex resta spenta, perché [[skills.config]] in ~/.codex/config.toml la spegne per l'utente in tutti i repo`, `${name}: it stays off for Codex, because [[skills.config]] in ~/.codex/config.toml turns it off for the user in all repos`))
   }
 
   planUnmanage(keys: string[]): Promise<SyncPlan> {
@@ -1547,7 +1606,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             op: 'unmanage',
             itemKey: key,
             path: mcpFile(c.root, name),
-            detail: `Smetti di gestire il server MCP ${name}: le voci in ${where} restano come sono, l'archivio pure`,
+            detail: tr(`Smetti di gestire il server MCP ${name}: le voci in ${where} restano come sono, l'archivio pure`, `Stop managing the MCP server ${name}: the entries in ${where} stay as they are, and so does the library`),
             auto: false,
             backup: false
           })
@@ -1560,12 +1619,12 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           op: 'unmanage',
           itemKey: key,
           path: kind === 'skill' ? path.join(c.root, 'skills', name) : path.join(c.root, entry && 'file' in entry ? entry.file : INSTR_FILE),
-          detail: `Smetti di gestire ${kind === 'skill' ? `la skill ${name}` : 'le istruzioni globali'}: i collegamenti (${where}) diventano copie normali, l'archivio resta com'è`,
+          detail: tr(`Smetti di gestire ${kind === 'skill' ? `la skill ${name}` : 'le istruzioni globali'}: i collegamenti (${where}) diventano copie normali, l'archivio resta com'è`, `Stop managing ${kind === 'skill' ? `the skill ${name}` : 'the global instructions'}: the links (${where}) become regular copies, the library stays as it is`),
           auto: false,
           backup: false
         })
         if (kind === 'instructions' && entry.targets.includes('claude-md' as never))
-          rec.plan.warnings.push("CLAUDE.md continua a importare il file dell'archivio: toglilo a mano se non serve più")
+          rec.plan.warnings.push(tr("CLAUDE.md continua a importare il file dell'archivio: toglilo a mano se non serve più", "CLAUDE.md keeps importing the library file: remove it by hand if it's no longer needed"))
       }
       return rec.plan
     })
@@ -1586,7 +1645,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       try {
         all = await claudeInstallations(c.paths)
       } catch (e) {
-        rec.plan.warnings.push(`installed_plugins.json non leggibile: ${(e as Error).message}`)
+        rec.plan.warnings.push(tr(`installed_plugins.json non leggibile: ${(e as Error).message}`, `installed_plugins.json unreadable: ${(e as Error).message}`))
         return rec.plan
       }
       const codex = new Set((await installedPlugins(c.paths).catch(() => [])).filter((p) => p.codex !== undefined).map((p) => p.id))
@@ -1597,10 +1656,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           const where = r.scope ? ` (scope ${r.scope}${r.project ? `, ${this.tilde(r.project, home)}` : ''})` : ''
           rec.plan.warnings.push(
             all.some((i) => i.id === r.id)
-              ? `${r.id} non è installato per Claude${where}`
+              ? tr(`${r.id} non è installato per Claude${where}`, `${r.id} is not installed for Claude${where}`)
               : codex.has(r.id)
-                ? `${r.id} è un plugin di Codex: PolyContext disinstalla solo i plugin di Claude`
-                : `${r.id} non è installato per Claude`
+                ? tr(`${r.id} è un plugin di Codex: PolyContext disinstalla solo i plugin di Claude`, `${r.id} is a Codex plugin: PolyContext uninstalls only Claude plugins`)
+                : tr(`${r.id} non è installato per Claude`, `${r.id} is not installed for Claude`)
           )
           continue
         }
@@ -1610,17 +1669,17 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       for (const i of chosen) {
         const settings = scopeSettingsFile(c.paths, i)
         if (!settings) {
-          rec.plan.warnings.push(`${i.id}: installazione di progetto senza cartella del progetto in installed_plugins.json`)
+          rec.plan.warnings.push(tr(`${i.id}: installazione di progetto senza cartella del progetto in installed_plugins.json`, `${i.id}: project installation without a project folder in installed_plugins.json`))
           continue
         }
         const cwd = i.scope === 'user' ? home : i.projectPath!
         if (!(await isDir(cwd))) {
-          rec.plan.warnings.push(`${i.id}: la cartella del progetto ${this.tilde(cwd, home)} non c'è più`)
+          rec.plan.warnings.push(tr(`${i.id}: la cartella del progetto ${this.tilde(cwd, home)} non c'è più`, `${i.id}: the project folder ${this.tilde(cwd, home)} no longer exists`))
           continue
         }
         const files = [settings, pluginsFile]
         const kept = (await Promise.all(files.map(async (f) => ((await exists(f)) ? this.tilde(f, home) : undefined)))).filter(Boolean)
-        const where = i.scope === 'user' ? SCOPE_LABEL.user : `${SCOPE_LABEL[i.scope]}: ${this.tilde(i.projectPath!, home)}`
+        const where = i.scope === 'user' ? scopeLabel('user') : `${scopeLabel(i.scope)}: ${this.tilde(i.projectPath!, home)}`
         this.push(
           rec,
           {
@@ -1628,23 +1687,23 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             op: 'uninstall',
             itemKey: `plugin:${i.id}`,
             path: settings,
-            detail: `Disinstalla il plugin ${i.id}${i.version ? ` ${i.version}` : ''} da Claude (${where}) con claude plugin uninstall --scope ${i.scope} --keep-data. Prima copia nel backup ${kept.join(' e ')}`,
+            detail: tr(`Disinstalla il plugin ${i.id}${i.version ? ` ${i.version}` : ''} da Claude (${where}) con claude plugin uninstall --scope ${i.scope} --keep-data. Prima copia nel backup ${kept.join(' e ')}`, `Uninstall the plugin ${i.id}${i.version ? ` ${i.version}` : ''} from Claude (${where}) with claude plugin uninstall --scope ${i.scope} --keep-data. First copy ${kept.join(' and ')} to the backup`),
             auto: false,
             backup: true
           },
           { uninstall: { inst: i, files, cwd } }
         )
-        if (i.scope === 'project') rec.plan.warnings.push(`${this.tilde(settings, home)} è il file condiviso del progetto: la modifica arriva ai colleghi quando la committi`)
+        if (i.scope === 'project') rec.plan.warnings.push(tr(`${this.tilde(settings, home)} è il file condiviso del progetto: la modifica arriva ai colleghi quando la committi`, `${this.tilde(settings, home)} is the project's shared file: the change reaches your teammates when you commit it`))
       }
       if (!rec.plan.actions.length) return rec.plan
       const ids = [...new Set(chosen.map((i) => i.id))]
       for (const id of ids)
         if (all.filter((i) => i.id === id).every((i) => chosen.some((x) => sameInstall(x, i))))
           rec.plan.warnings.push(
-            `${id}: è l'ultima installazione. Claude Code cancella anche le opzioni e i segreti salvati del plugin, che il ripristino non rimette; i dati in ~/.claude/plugins/data restano (--keep-data). La cartella della versione resta in cache per 14 giorni, poi Claude Code la cancella: dopo, per tornare indietro serve reinstallarlo`
+            tr(`${id}: è l'ultima installazione. Claude Code cancella anche le opzioni e i segreti salvati del plugin, che il ripristino non rimette; i dati in ~/.claude/plugins/data restano (--keep-data). La cartella della versione resta in cache per 14 giorni, poi Claude Code la cancella: dopo, per tornare indietro serve reinstallarlo`, `${id}: it's the last installation. Claude Code also deletes the plugin's saved options and secrets, which a restore doesn't bring back; the data in ~/.claude/plugins/data stays (--keep-data). The version folder stays in the cache for 14 days, then Claude Code deletes it: after that, going back requires reinstalling it`)
           )
       rec.plan.warnings.push(
-        "Applicare avvia Claude Code, una volta per operazione (claude plugin uninstall). Vale anche per Orca·Claude, che usa la stessa cartella dei plugin. Se Claude Code è aperto, il plugin resta caricato fino alla prossima sessione"
+        tr("Applicare avvia Claude Code, una volta per operazione (claude plugin uninstall). Vale anche per Orca·Claude, che usa la stessa cartella dei plugin. Se Claude Code è aperto, il plugin resta caricato fino alla prossima sessione", 'Applying starts Claude Code, once per operation (claude plugin uninstall). This also applies to Orca·Claude, which uses the same plugin folder. If Claude Code is open, the plugin stays loaded until the next session')
       )
       return rec.plan
     })
@@ -1663,28 +1722,28 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       const info = await loadRules(c.root)
       const file = path.join(c.root, RULES_FILE)
       const shown = this.tilde(file, home)
-      if (info.error) rec.plan.warnings.push(`${shown} attuale non è valido (${info.error}): si riparte dalla regola predefinita e il file di adesso va nel backup`)
+      if (info.error) rec.plan.warnings.push(tr(`${shown} attuale non è valido (${info.error}): si riparte dalla regola predefinita e il file di adesso va nel backup`, `The current ${shown} is not valid (${info.error}): starting over from the default rule, and the current file goes to the backup`))
       const ed = editRules(info.rules, change)
-      if (ed.missing.length) rec.plan.warnings.push(`Regole non trovate: ${[...new Set(ed.missing)].join(', ')}`)
+      if (ed.missing.length) rec.plan.warnings.push(tr(`Regole non trovate: ${[...new Set(ed.missing)].join(', ')}`, `Rules not found: ${[...new Set(ed.missing)].join(', ')}`))
       if (!ed.added.length && !ed.changed.length && !ed.removed.length && !ed.reordered && !info.error) return rec.plan
       let rules: Rule[]
       try {
         rules = parseRules(rulesYaml(ed.rules))
       } catch (e) {
-        rec.plan.warnings.push(`Le regole proposte non sono valide: ${(e as Error).message}`)
+        rec.plan.warnings.push(tr(`Le regole proposte non sono valide: ${(e as Error).message}`, `The proposed rules are not valid: ${(e as Error).message}`))
         return rec.plan
       }
       if (!rules.length) {
-        rec.plan.warnings.push('Senza regole il file non sarebbe valido e varrebbe la regola predefinita: tienine almeno una')
+        rec.plan.warnings.push(tr('Senza regole il file non sarebbe valido e varrebbe la regola predefinita: tienine almeno una', 'Without rules the file would not be valid and the default rule would apply: keep at least one'))
         return rec.plan
       }
       const text = rulesYaml(rules)
       const q = (l: string[]) => l.map((n) => `«${n}»`).join(', ')
       const what = [
-        ed.added.length && `aggiunge ${q(ed.added)}`,
-        ed.changed.length && `cambia ${q(ed.changed)}`,
-        ed.removed.length && `toglie ${q(ed.removed)}`,
-        ed.reordered && `ordine: ${q(rules.map((r) => r.name))}`
+        ed.added.length && tr(`aggiunge ${q(ed.added)}`, `adds ${q(ed.added)}`),
+        ed.changed.length && tr(`cambia ${q(ed.changed)}`, `changes ${q(ed.changed)}`),
+        ed.removed.length && tr(`toglie ${q(ed.removed)}`, `removes ${q(ed.removed)}`),
+        ed.reordered && tr(`ordine: ${q(rules.map((r) => r.name))}`, `order: ${q(rules.map((r) => r.name))}`)
       ].filter(Boolean)
       this.push(
         rec,
@@ -1693,15 +1752,18 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           op: 'rules',
           itemKey: 'rules',
           path: file,
-          detail: `${info.exists ? 'Riscrivi' : 'Crea'} ${shown}: ${what.join('; ') || 'riscrive il file non valido'}${info.exists ? '. La versione attuale va nel backup' : ''}`,
+          detail: tr(
+            `${info.exists ? 'Riscrivi' : 'Crea'} ${shown}: ${what.join('; ') || 'riscrive il file non valido'}${info.exists ? '. La versione attuale va nel backup' : ''}`,
+            `${info.exists ? 'Rewrite' : 'Create'} ${shown}: ${what.join('; ') || 'rewrites the invalid file'}${info.exists ? '. The current version goes to the backup' : ''}`
+          ),
           auto: false,
           backup: info.exists,
           preview: text
         },
         { fp: await fingerprint(file), rulesText: text }
       )
-      if (!info.exists) rec.plan.warnings.push(`${shown} non c'è: finora valeva la regola predefinita «${info.rules.map((r) => r.name).join('», «')}», che resta solo se è fra quelle proposte`)
-      if (effect) rec.plan.notes = await effect(info.rules, rules, [...ed.added, ...ed.changed]).catch((e) => [`Effetto sui suggerimenti non calcolato: ${(e as Error).message}`])
+      if (!info.exists) rec.plan.warnings.push(tr(`${shown} non c'è: finora valeva la regola predefinita «${info.rules.map((r) => r.name).join('», «')}», che resta solo se è fra quelle proposte`, `${shown} doesn't exist: until now the default rule «${info.rules.map((r) => r.name).join('», «')}» applied, and it stays only if it's among the proposed ones`))
+      if (effect) rec.plan.notes = await effect(info.rules, rules, [...ed.added, ...ed.changed]).catch((e) => [tr(`Effetto sui suggerimenti non calcolato: ${(e as Error).message}`, `Effect on suggestions not calculated: ${(e as Error).message}`)])
       return rec.plan
     })
   }
@@ -1711,7 +1773,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       const b = await readBackup(this.backupsRoot, backupId)
       const rec = this.newPlan('restore')
       if (!b) {
-        rec.plan.warnings.push('Backup non trovato')
+        rec.plan.warnings.push(tr('Backup non trovato', 'Backup not found'))
         return rec.plan
       }
       const home = (await this.opts.getPaths()).home
@@ -1731,7 +1793,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
               op: 'restore',
               itemKey: '',
               path: e.originalPath,
-              detail: `Rimetti ${(e.keyPath ?? []).join(' › ')} in ${this.tilde(e.originalPath, home)} com'era${prevValue === undefined ? ' (prima non c’era)' : ''}`,
+              detail: tr(`Rimetti ${(e.keyPath ?? []).join(' › ')} in ${this.tilde(e.originalPath, home)} com'era${prevValue === undefined ? ' (prima non c’era)' : ''}`, `Put ${(e.keyPath ?? []).join(' › ')} in ${this.tilde(e.originalPath, home)} back as it was${prevValue === undefined ? ' (it wasn’t there before)' : ''}`),
               auto: false,
               backup: true
             },
@@ -1743,7 +1805,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           // Un file che prima non c'era: si toglie. .orphaned_at è il segno scritto da una disinstallazione di plugin.
           const dir = path.dirname(e.originalPath)
           const orphan = path.basename(e.originalPath) === '.orphaned_at'
-          if (orphan && !(await isDir(dir))) rec.plan.warnings.push(`${this.tilde(dir, home)} non c'è più: Claude Code l'ha già cancellata, per riavere il plugin va reinstallato`)
+          if (orphan && !(await isDir(dir))) rec.plan.warnings.push(tr(`${this.tilde(dir, home)} non c'è più: Claude Code l'ha già cancellata, per riavere il plugin va reinstallato`, `${this.tilde(dir, home)} no longer exists: Claude Code has already deleted it, to get the plugin back you need to reinstall it`))
           else if (await exists(e.originalPath))
             this.push(
               rec,
@@ -1753,8 +1815,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
                 itemKey: '',
                 path: e.originalPath,
                 detail: orphan
-                  ? `Togli .orphaned_at da ${this.tilde(dir, home)}: Claude Code non cancella più la cartella del plugin`
-                  : `Togli ${this.tilde(e.originalPath, home)}: prima non c'era (ciò che c'è ora va in un nuovo backup)`,
+                  ? tr(`Togli .orphaned_at da ${this.tilde(dir, home)}: Claude Code non cancella più la cartella del plugin`, `Remove .orphaned_at from ${this.tilde(dir, home)}: Claude Code no longer deletes the plugin folder`)
+                  : tr(`Togli ${this.tilde(e.originalPath, home)}: prima non c'era (ciò che c'è ora va in un nuovo backup)`, `Remove ${this.tilde(e.originalPath, home)}: it wasn't there before (what's there now goes to a new backup)`),
                 auto: false,
                 backup: !orphan
               },
@@ -1774,8 +1836,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
               path: e.originalPath,
               detail:
                 prev === undefined
-                  ? `Togli ${e.mcpName} da ${this.tilde(e.originalPath, home)} (prima non c'era) e smetti di sincronizzarlo lì`
-                  : `Rimetti in ${this.tilde(e.originalPath, home)} la voce ${e.mcpName} com'era e smetti di sincronizzarla lì`,
+                  ? tr(`Togli ${e.mcpName} da ${this.tilde(e.originalPath, home)} (prima non c'era) e smetti di sincronizzarlo lì`, `Remove ${e.mcpName} from ${this.tilde(e.originalPath, home)} (it wasn't there before) and stop syncing it there`)
+                  : tr(`Rimetti in ${this.tilde(e.originalPath, home)} la voce ${e.mcpName} com'era e smetti di sincronizzarla lì`, `Put the ${e.mcpName} entry in ${this.tilde(e.originalPath, home)} back as it was and stop syncing it there`),
               auto: false,
               backup: true
             },
@@ -1784,7 +1846,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           continue
         }
         const occ = await inspect(e.originalPath)
-        const what = e.kind === 'link' ? `il link verso ${this.tilde(e.linkTarget ?? '?', home)}` : e.kind === 'dir' ? 'la cartella' : 'il file'
+        const what = e.kind === 'link' ? tr(`il link verso ${this.tilde(e.linkTarget ?? '?', home)}`, `the link to ${this.tilde(e.linkTarget ?? '?', home)}`) : e.kind === 'dir' ? tr('la cartella', 'the folder') : tr('il file', 'the file')
         this.push(
           rec,
           {
@@ -1792,7 +1854,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             op: 'restore',
             itemKey: '',
             path: e.originalPath,
-            detail: `Rimetti in ${this.tilde(e.originalPath, home)} ${what}${occ.kind !== 'missing' ? ' (ciò che c’è ora va in un nuovo backup)' : ''}`,
+            detail: tr(`Rimetti in ${this.tilde(e.originalPath, home)} ${what}${occ.kind !== 'missing' ? ' (ciò che c’è ora va in un nuovo backup)' : ''}`, `Put ${what} back in ${this.tilde(e.originalPath, home)}${occ.kind !== 'missing' ? ' (what’s there now goes to a new backup)' : ''}`),
             auto: false,
             backup: occ.kind !== 'missing' && occ.kind !== 'link'
           },
@@ -1808,7 +1870,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   apply(planId: string, actionIds: string[]): Promise<SyncApplyResult> {
     return this.exclusive(async () => {
       const rec = this.plans.get(planId)
-      if (!rec) throw new Error("Anteprima scaduta: rigenerala prima di applicare")
+      if (!rec) throw new Error(tr("Anteprima scaduta: rigenerala prima di applicare", 'Preview expired: regenerate it before applying'))
       this.plans.delete(planId)
       const res = await this.applyRecord(rec, new Set(actionIds), 'utente')
       await this.restartWatcher()
@@ -1819,19 +1881,27 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   private async applyRecord(rec: PlanRecord, ids: Set<string>, source: Source): Promise<SyncApplyResult> {
     const result: SyncApplyResult = { applied: 0, skipped: [], failed: [], committed: false }
     const c = await this.ctx()
-    const label = { adopt: 'adozione', realign: 'riallineamento', unmanage: 'fine gestione', restore: 'ripristino backup', scope: 'interruttori per repo', uninstall: 'disinstallazione plugin', rules: 'regole dei suggerimenti' }[rec.plan.kind]
+    const label = {
+      adopt: tr('adozione', 'adoption'),
+      realign: tr('riallineamento', 'realignment'),
+      unmanage: tr('fine gestione', 'stop managing'),
+      restore: tr('ripristino backup', 'backup restore'),
+      scope: tr('interruttori per repo', 'per-repo switches'),
+      uninstall: tr('disinstallazione plugin', 'plugin uninstall'),
+      rules: tr('regole dei suggerimenti', 'suggestion rules')
+    }[rec.plan.kind]
     if (rec.plan.kind === 'scope' && rec.plan.actions.some((a) => a.op === 'scope') && !rec.plan.actions.some((a) => a.op === 'scope' && ids.has(a.id)))
-      throw new Error("Serve anche la modifica dell'archivio: senza, il riallineamento annullerebbe le altre")
+      throw new Error(tr("Serve anche la modifica dell'archivio: senza, il riallineamento annullerebbe le altre", "The library change is needed too: without it, the realignment would undo the others"))
     if (rec.plan.kind === 'adopt') await ensureArchive(c.root)
     this.applying = true
     this.emit('status', { ...(this.last ?? (await this.computeStatus())), busy: true })
-    const session = new BackupSession(this.backupsRoot, `${label}${source === 'utente' ? '' : ` (${source})`}`)
+    const session = new BackupSession(this.backupsRoot, `${label}${source === 'utente' ? '' : ` (${source === 'scansione' ? tr('scansione', 'scan') : source})`}`)
     const logs: SyncLogEntry[] = []
     const appliedTargets = new Map<string, Set<SyncTargetId>>()
     const groupsDone = new Set<string>()
     try {
       // Fotografia dell'archivio prima di toccarlo.
-      await commitAll(c.root, 'PolyContext: modifiche nell’archivio prima di applicare un piano').catch(() => false)
+      await commitAll(c.root, tr('PolyContext: modifiche nell’archivio prima di applicare un piano', 'PolyContext: library changes before applying a plan')).catch(() => false)
       const actions = rec.plan.actions.filter((a) => ids.has(a.id)).sort((a, b) => OP_ORDER[a.op] - OP_ORDER[b.op])
       for (const a of actions) {
         const int = rec.internals.get(a.id) ?? {}
@@ -1839,7 +1909,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         try {
           if (int.group) {
             if (groupsDone.has(int.group)) {
-              result.skipped.push({ id: a.id, reason: 'scelta alternativa già applicata' })
+              result.skipped.push({ id: a.id, reason: tr('scelta alternativa già applicata', 'alternative choice already applied') })
               continue
             }
             groupsDone.add(int.group)
@@ -1848,7 +1918,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           if (rec.plan.kind === 'adopt' && (a.op === 'repo' || a.op === 'trust' || a.op === 'retire')) {
             const ok = (x: SyncAction) => x.op === 'adopt' && !result.failed.some((f) => f.id === x.id) && !result.skipped.some((k) => k.id === x.id)
             if (!actions.some((x) => ok(x) && (x.itemKey === a.itemKey || (a.op === 'trust' && !!rec.internals.get(x.id)?.repos?.length)))) {
-              result.skipped.push({ id: a.id, reason: "serve anche l'adozione nell'archivio" })
+              result.skipped.push({ id: a.id, reason: tr("serve anche l'adozione nell'archivio", 'adoption into the library is needed too') })
               continue
             }
           }
@@ -1866,7 +1936,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           result.applied++
         } catch (e) {
           entry.ok = false
-          entry.detail = `${a.detail} — errore: ${(e as Error).message}`
+          entry.detail = tr(`${a.detail} — errore: ${(e as Error).message}`, `${a.detail} — error: ${(e as Error).message}`)
           result.failed.push({ id: a.id, error: (e as Error).message })
         }
         if (session.used) entry.backupId = session.id
@@ -1906,10 +1976,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       // Un piano di soli plugin scrive nei repo e può girare senza archivio: niente commit in quel caso.
       if (summary.length && (await isDir(c.root))) {
         try {
-          result.committed = await commitAll(c.root, `PolyContext: ${label}${source === 'utente' ? '' : ` automatico (${source})`}\n\n${summary.join('\n')}`)
-          if (result.committed) logs.push({ at: new Date().toISOString(), source, op: 'commit', itemKey: '', path: c.root, ok: true, detail: `Commit nell'archivio: ${label}` })
+          result.committed = await commitAll(c.root, tr(`PolyContext: ${label}${source === 'utente' ? '' : ` automatico (${source})`}\n\n${summary.join('\n')}`, `PolyContext: ${label}${source === 'utente' ? '' : ` automatic (${source === 'scansione' ? 'scan' : source})`}\n\n${summary.join('\n')}`))
+          if (result.committed) logs.push({ at: new Date().toISOString(), source, op: 'commit', itemKey: '', path: c.root, ok: true, detail: tr(`Commit nell'archivio: ${label}`, `Commit in the library: ${label}`) })
         } catch (e) {
-          logs.push({ at: new Date().toISOString(), source, op: 'commit', itemKey: '', path: c.root, ok: false, detail: `Commit non riuscito: ${(e as Error).message}` })
+          logs.push({ at: new Date().toISOString(), source, op: 'commit', itemKey: '', path: c.root, ok: false, detail: tr(`Commit non riuscito: ${(e as Error).message}`, `Commit failed: ${(e as Error).message}`) })
         }
       }
     } finally {
@@ -1923,23 +1993,23 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   private async isStale(c: Ctx, a: SyncAction, int: Internal): Promise<string | undefined> {
     if (int.uninstall) {
       const now = await claudeInstallations(c.paths).catch(() => undefined)
-      if (!now) return 'installed_plugins.json non è più leggibile'
-      return now.some((i) => sameInstall(i, int.uninstall!.inst)) ? undefined : 'il plugin non è più installato in quello scope'
+      if (!now) return tr('installed_plugins.json non è più leggibile', 'installed_plugins.json is no longer readable')
+      return now.some((i) => sameInstall(i, int.uninstall!.inst)) ? undefined : tr('il plugin non è più installato in quello scope', 'the plugin is no longer installed in that scope')
     }
-    if (int.manifestFp !== undefined) return (await fingerprint(path.join(c.root, MANIFEST_FILE))) !== int.manifestFp ? 'l’archivio è cambiato dopo l’anteprima' : undefined
-    if (int.edit) return (await editFp(int.edit)) !== int.editFp ? 'il valore è cambiato dopo l’anteprima' : undefined
+    if (int.manifestFp !== undefined) return (await fingerprint(path.join(c.root, MANIFEST_FILE))) !== int.manifestFp ? tr('l’archivio è cambiato dopo l’anteprima', 'the library changed after the preview') : undefined
+    if (int.edit) return (await editFp(int.edit)) !== int.editFp ? tr('il valore è cambiato dopo l’anteprima', 'the value changed after the preview') : undefined
     if (int.mcpSrc) {
       const name = parseKey(a.itemKey).name
       const src = (await this.mcpSources(c)).get(name)?.find((s) => s.copy.realPath === int.mcpSrc!.realPath)
-      if (!src || defHash(src.def) !== int.mcpSrc.hash) return 'la definizione sorgente è cambiata dopo l’anteprima'
+      if (!src || defHash(src.def) !== int.mcpSrc.hash) return tr('la definizione sorgente è cambiata dopo l’anteprima', 'the source definition changed after the preview')
       return undefined
     }
     if (int.mcp) {
       const cur = await readEntry(int.mcp.t, a.path, int.mcp.name).catch(() => undefined)
-      return entryFp(cur) !== int.fp ? 'la voce è cambiata dopo l’anteprima' : undefined
+      return entryFp(cur) !== int.fp ? tr('la voce è cambiata dopo l’anteprima', 'the entry changed after the preview') : undefined
     }
-    if (int.sourceFp !== undefined && int.source && (await fingerprint(int.source)) !== int.sourceFp) return 'la sorgente è cambiata dopo l’anteprima'
-    if (int.fp !== undefined && (await fingerprint(a.path)) !== int.fp) return 'il percorso è cambiato dopo l’anteprima'
+    if (int.sourceFp !== undefined && int.source && (await fingerprint(int.source)) !== int.sourceFp) return tr('la sorgente è cambiata dopo l’anteprima', 'the source changed after the preview')
+    if (int.fp !== undefined && (await fingerprint(a.path)) !== int.fp) return tr('il percorso è cambiato dopo l’anteprima', 'the path changed after the preview')
     return undefined
   }
 
@@ -1958,7 +2028,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
 
   private async linkTarget(c: Ctx, key: string, t: SyncTargetId, p: string): Promise<void> {
     const { kind, ssot } = this.ssotOf(c, key)
-    if ((await inspect(ssot)).kind === 'missing') throw new Error("l'elemento non è nell'archivio")
+    if ((await inspect(ssot)).kind === 'missing') throw new Error(tr("l'elemento non è nell'archivio", 'the item is not in the library'))
     const mode = kind === 'skill' ? await linkDir(ssot, p) : await linkFile(ssot, p)
     await this.recordTarget(key, t, mode, ssot)
   }
@@ -2056,7 +2126,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       case 'restore': {
         const b = await readBackup(this.backupsRoot, int.backupId!)
         const e = b?.entries[int.entryIndex!]
-        if (!b || !e) throw new Error('voce di backup non trovata')
+        if (!b || !e) throw new Error(tr('voce di backup non trovata', 'backup entry not found'))
         if (e.kind === 'absent') {
           if (path.basename(e.originalPath) === '.orphaned_at') await fs.rm(e.originalPath, { force: true })
           else await session.stash(e.originalPath)
@@ -2101,7 +2171,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   /** Il comando di Claude Code, dopo aver messo nel backup quello che cambia. Poi si verifica che l'installazione non ci sia più. */
   private async executeUninstall(c: Ctx, u: NonNullable<Internal['uninstall']>, session: BackupSession): Promise<void> {
     const run = this.opts.runClaude
-    if (!run) throw new Error('Claude Code non è disponibile in questa app')
+    if (!run) throw new Error(tr('Claude Code non è disponibile in questa app', 'Claude Code is not available in this app'))
     for (const f of u.files) await session.keepCopy(f)
     if (u.inst.installPath && (await isDir(u.inst.installPath))) {
       const mark = path.join(u.inst.installPath, '.orphaned_at')
@@ -2109,9 +2179,9 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     }
     const r = await run(['plugin', 'uninstall', u.inst.id, '--scope', u.inst.scope, '--keep-data'], u.cwd)
     const out = r.out.replace(/\s+/g, ' ').trim().slice(-600)
-    if (!r.ok) throw new Error(`claude plugin uninstall non è riuscito${out ? `: ${out}` : ''}`)
+    if (!r.ok) throw new Error(tr(`claude plugin uninstall non è riuscito${out ? `: ${out}` : ''}`, `claude plugin uninstall failed${out ? `: ${out}` : ''}`))
     const left = await claudeInstallations(c.paths).catch(() => undefined)
-    if (left?.some((i) => sameInstall(i, u.inst))) throw new Error(`il comando è terminato ma ${u.inst.id} risulta ancora installato${out ? `: ${out}` : ''}`)
+    if (left?.some((i) => sameInstall(i, u.inst))) throw new Error(tr(`il comando è terminato ma ${u.inst.id} risulta ancora installato${out ? `: ${out}` : ''}`, `the command finished but ${u.inst.id} still shows as installed${out ? `: ${out}` : ''}`))
   }
 
   private async backupMcpEntry(dir: string, stored?: string): Promise<Record<string, unknown> | undefined> {
@@ -2143,7 +2213,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       case 'replace':
       case 'push': {
         const def = await readDef(ssot)
-        if (!def) throw new Error("il server non è nell'archivio")
+        if (!def) throw new Error(tr("il server non è nell'archivio", 'the server is not in the library'))
         const t = a.target as McpTargetId
         const dflt = c.manifest.mcp[name]?.default
         await session.keepMcpEntry(a.path, t, name, await readEntry(t, a.path, name))
@@ -2163,13 +2233,13 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       case 'pull': {
         const t = a.target as McpTargetId
         const cur = await readEntry(t, a.path, name)
-        if (!cur) throw new Error('la voce non esiste più')
+        if (!cur) throw new Error(tr('la voce non esiste più', 'the entry no longer exists'))
         const dflt = c.manifest.mcp[name]?.default
         const incoming = fromTarget(t, cur)
         // Con un default esplicito enabled lo decide PolyContext, non fa parte della definizione.
         if (dflt && incoming.codex) delete incoming.codex.enabled
         const secrets = literalSecrets(incoming)
-        if (secrets.length) throw new Error(`contiene un segreto in chiaro (${secrets.join(', ')})`)
+        if (secrets.length) throw new Error(tr(`contiene un segreto in chiaro (${secrets.join(', ')})`, `contains a plain-text secret (${secrets.join(', ')})`))
         const old = await readDef(ssot)
         const merged = normalizeDef({
           ...viewFor(incoming, 'core'),
@@ -2199,7 +2269,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         delete this.state.items[a.itemKey]
         return
       default:
-        throw new Error(`operazione ${a.op} non prevista per un server MCP`)
+        throw new Error(tr(`operazione ${a.op} non prevista per un server MCP`, `operation ${a.op} not supported for an MCP server`))
     }
   }
 
@@ -2240,25 +2310,25 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         if (autos.length && settings.sync.autoRealign) {
           const { ok, stuck } = this.throttleAuto(autos)
           if (stuck.length)
-            this.notice('warn', 'Configurazione riscritta di continuo', `${stuck.map((a) => a.detail).join('\n')}\nUn'app sta annullando la modifica: chiudila e usa Riallinea.`, stuck.map((a) => a.id).join())
+            this.notice('warn', tr('Configurazione riscritta di continuo', 'Configuration keeps being rewritten'), tr(`${stuck.map((a) => a.detail).join('\n')}\nUn'app sta annullando la modifica: chiudila e usa Riallinea.`, `${stuck.map((a) => a.detail).join('\n')}\nAn app is undoing the change: close it and use Realign.`), stuck.map((a) => a.id).join())
           autos = ok
         }
         if (autos.length && settings.sync.autoRealign) {
           const res = await this.applyRecord(rec, new Set(autos.map((a) => a.id)), source)
           if (res.applied)
-            this.notice('info', `Riallineati ${res.applied} elementi`, autos.map((a) => a.detail).slice(0, 4).join('\n'))
-          if (res.failed.length) this.notice('warn', 'Riallineamento non completo', res.failed.map((f) => f.error).join('\n'))
+            this.notice('info', tr(`Riallineati ${res.applied} elementi`, `Realigned ${res.applied} items`), autos.map((a) => a.detail).slice(0, 4).join('\n'))
+          if (res.failed.length) this.notice('warn', tr('Riallineamento non completo', 'Realignment incomplete'), res.failed.map((f) => f.error).join('\n'))
           st = this.last ?? (await this.computeStatus())
         } else if (autos.length) {
-          this.notice('warn', `${autos.length} collegamenti da riallineare`, 'Il riallineamento automatico è spento: apri Sincronizzazione.', autos.map((a) => a.id).join())
+          this.notice('warn', tr(`${autos.length} collegamenti da riallineare`, `${autos.length} links to realign`), tr('Il riallineamento automatico è spento: apri Sincronizzazione.', 'Automatic realignment is off: open Sync.'), autos.map((a) => a.id).join())
         }
         const conflicts = st.items.flatMap((i) => i.targets.filter((t) => t.state === 'conflict').map((t) => `${i.name}: ${this.tilde(t.path, paths.home)}`))
-        if (conflicts.length) this.notice('warn', 'Conflitto da risolvere', conflicts.join('\n'), conflicts.join())
+        if (conflicts.length) this.notice('warn', tr('Conflitto da risolvere', 'Conflict to resolve'), conflicts.join('\n'), conflicts.join())
         // Installatori rieseguiti che hanno scritto nell'archivio attraverso un collegamento: si segnala una volta sola.
         const { rewrites } = await this.installerChecks(await this.ctx()).catch(() => ({ rewrites: [] as { key: string; link: string; label: string; at: number }[] }))
         if (rewrites.length) {
-          const lines = rewrites.map((r) => `${r.key.slice(6)}: ${r.label} ha riscritto la skill attraverso il collegamento ${this.tilde(r.link, paths.home)}`)
-          this.notice('warn', "Skill dell'archivio riscritta da un installatore", `${lines.join('\n')}\nOra tutti i progetti che la usano hanno questa versione. Quella di prima è nella cronologia git dell'archivio.`)
+          const lines = rewrites.map((r) => tr(`${r.key.slice(6)}: ${r.label} ha riscritto la skill attraverso il collegamento ${this.tilde(r.link, paths.home)}`, `${r.key.slice(6)}: ${r.label} rewrote the skill through the link ${this.tilde(r.link, paths.home)}`))
+          this.notice('warn', tr("Skill dell'archivio riscritta da un installatore", 'Library skill rewritten by an installer'), tr(`${lines.join('\n')}\nOra tutti i progetti che la usano hanno questa versione. Quella di prima è nella cronologia git dell'archivio.`, `${lines.join('\n')}\nNow every project that uses it has this version. The previous one is in the library's git history.`))
           await this.log.append(rewrites.map((r, i) => ({ at: new Date().toISOString(), source, op: 'conflict' as const, itemKey: r.key, path: r.link, ok: false, detail: lines[i] })))
           for (const r of rewrites) {
             const rec = (this.state.items[r.key] ??= { targets: {} })
@@ -2267,9 +2337,9 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           await this.state.save()
         }
         // Modifiche fatte direttamente nell'archivio (o tramite le junction).
-        const message = rewrites.length ? `PolyContext: ${[...new Set(rewrites.map((r) => `${r.key.slice(6)} riscritta da ${r.label}`))].join(', ')}` : 'PolyContext: modifiche nell’archivio'
+        const message = rewrites.length ? `PolyContext: ${[...new Set(rewrites.map((r) => tr(`${r.key.slice(6)} riscritta da ${r.label}`, `${r.key.slice(6)} rewritten by ${r.label}`)))].join(', ')}` : tr('PolyContext: modifiche nell’archivio', 'PolyContext: library changes')
         const committed = await commitAll(this.root, message).catch(() => false)
-        if (committed) await this.log.append([{ at: new Date().toISOString(), source, op: 'commit', itemKey: '', path: this.root, ok: true, detail: "Commit delle modifiche nell'archivio" }])
+        if (committed) await this.log.append([{ at: new Date().toISOString(), source, op: 'commit', itemKey: '', path: this.root, ok: true, detail: tr("Commit delle modifiche nell'archivio", 'Commit of the library changes') }])
         return this.computeAndEmit()
       } catch (e) {
         return this.computeAndEmit((e as Error).message)
@@ -2373,13 +2443,13 @@ async function executeEdit(e: RepoEdit, session: BackupSession): Promise<void> {
       const mode = await linkDir(e.ssot, e.path)
       if (mode === 'copy') {
         await fs.rm(e.path, { recursive: true, force: true })
-        throw new Error('impossibile creare il collegamento (junction o symlink) in questa cartella')
+        throw new Error(tr('impossibile creare il collegamento (junction o symlink) in questa cartella', 'unable to create the link (junction or symlink) in this folder'))
       }
       if (e.exclude) await setExcluded(e.exclude, true)
       return
     }
     case 'unlink':
-      if ((await inspect(e.path)).kind !== 'link') throw new Error('non è più un collegamento')
+      if ((await inspect(e.path)).kind !== 'link') throw new Error(tr('non è più un collegamento', 'it is no longer a link'))
       await session.stash(e.path)
       if (e.exclude) await setExcluded(e.exclude, false)
       return

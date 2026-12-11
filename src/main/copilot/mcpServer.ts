@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import { tr } from '@shared/i18n'
 import { maskSecrets } from '../core/secrets'
 import { ToolError, type CopilotTool } from './tools'
 
@@ -46,7 +47,7 @@ function fail(res: ServerResponse, status: number, message: string) {
 /** Testo di una risposta: JSON compatto, segreti mascherati, lunghezza limitata. */
 export function resultText(value: unknown): string {
   const text = maskSecrets(typeof value === 'string' ? value : JSON.stringify(value), [])
-  return text.length > RESULT_LIMIT ? `${text.slice(0, RESULT_LIMIT)}\n… (risposta troncata: ${text.length} caratteri in tutto, usa i filtri)` : text
+  return text.length > RESULT_LIMIT ? `${text.slice(0, RESULT_LIMIT)}\n… ${tr(`(risposta troncata: ${text.length} caratteri in tutto, usa i filtri)`, `(response truncated: ${text.length} characters in all, use the filters)`)}` : text
 }
 
 function build(tools: CopilotTool[], version: string, log: (msg: string) => void): McpServer {

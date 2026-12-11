@@ -13,20 +13,21 @@ import {
   type SyncTargetId,
   type TargetState
 } from '@shared/types'
+import { tr } from '@shared/i18n'
 import type { Ctx } from '../App'
 import { relTime } from '../lib/model'
 import { shortPath } from './InventoryView'
 
 const STATE_LABEL: Record<TargetState, string> = {
-  ok: 'collegata',
-  missing: 'mancante',
-  'wrong-link': 'link errato',
-  'copy-same': 'copia identica',
-  'external-edit': 'modificata fuori',
-  outdated: 'da aggiornare',
-  conflict: 'conflitto',
-  'no-import': 'import mancante',
-  'off-default': 'da spegnere'
+  ok: tr('collegata', 'linked'),
+  missing: tr('mancante', 'missing'),
+  'wrong-link': tr('link errato', 'wrong link'),
+  'copy-same': tr('copia identica', 'identical copy'),
+  'external-edit': tr('modificata fuori', 'edited outside'),
+  outdated: tr('da aggiornare', 'outdated'),
+  conflict: tr('conflitto', 'conflict'),
+  'no-import': tr('import mancante', 'import missing'),
+  'off-default': tr('da spegnere', 'to turn off')
 }
 const STATE_CLASS: Record<TargetState, string> = {
   ok: 'ok',
@@ -39,37 +40,38 @@ const STATE_CLASS: Record<TargetState, string> = {
   'no-import': 'warn',
   'off-default': 'warn'
 }
-const KIND_LABEL: Record<SyncItemKind, string> = { skill: 'skill', instructions: 'istruzioni', mcp: 'MCP' }
-const stateLabel = (kind: SyncItemKind, s: TargetState) => (kind === 'mcp' && s === 'ok' ? 'allineato' : kind === 'mcp' && s === 'missing' ? 'assente' : STATE_LABEL[s])
-const MODE_LABEL: Record<string, string> = { junction: 'junction', symlink: 'symlink', hardlink: 'hardlink', copy: 'copia', import: 'import' }
+const KIND_LABEL: Record<SyncItemKind, string> = { skill: 'skill', instructions: tr('istruzioni', 'instructions'), mcp: 'MCP' }
+const stateLabel = (kind: SyncItemKind, s: TargetState) =>
+  kind === 'mcp' && s === 'ok' ? tr('allineato', 'aligned') : kind === 'mcp' && s === 'missing' ? tr('assente', 'absent') : STATE_LABEL[s]
+const MODE_LABEL: Record<string, string> = { junction: 'junction', symlink: 'symlink', hardlink: 'hardlink', copy: tr('copia', 'copy'), import: 'import' }
 const OP_LABEL: Record<string, string> = {
-  adopt: 'adozione',
-  link: 'collegamento',
-  replace: 'sostituzione',
-  pull: 'modifica adottata',
-  push: 'aggiornamento',
+  adopt: tr('adozione', 'adoption'),
+  link: tr('collegamento', 'link'),
+  replace: tr('sostituzione', 'replacement'),
+  pull: tr('modifica adottata', 'change adopted'),
+  push: tr('aggiornamento', 'update'),
   stub: 'import',
-  retire: 'doppione rimosso',
-  unmanage: 'fine gestione',
-  restore: 'ripristino',
-  scope: 'interruttori',
-  unlink: 'scollegamento',
+  retire: tr('doppione rimosso', 'duplicate removed'),
+  unmanage: tr('fine gestione', 'unmanaged'),
+  restore: tr('ripristino', 'restore'),
+  scope: tr('interruttori', 'switches'),
+  unlink: tr('scollegamento', 'unlink'),
   repo: 'repo',
-  trust: 'fiducia Codex',
-  user: 'utente',
-  uninstall: 'disinstallazione',
-  rules: 'regole',
+  trust: tr('fiducia Codex', 'Codex trust'),
+  user: tr('utente', 'user'),
+  uninstall: tr('disinstallazione', 'uninstall'),
+  rules: tr('regole', 'rules'),
   commit: 'commit',
-  conflict: 'conflitto'
+  conflict: tr('conflitto', 'conflict')
 }
 const PLAN_TITLE: Record<SyncPlan['kind'], string> = {
-  adopt: 'Anteprima adozione',
-  realign: 'Anteprima riallineamento',
-  unmanage: 'Smetti di gestire',
-  restore: 'Ripristino backup',
-  scope: 'Anteprima interruttori',
-  uninstall: 'Disinstalla plugin',
-  rules: 'Regole dei suggerimenti'
+  adopt: tr('Anteprima adozione', 'Adoption preview'),
+  realign: tr('Anteprima riallineamento', 'Realignment preview'),
+  unmanage: tr('Smetti di gestire', 'Stop managing'),
+  restore: tr('Ripristino backup', 'Restore backup'),
+  scope: tr('Anteprima interruttori', 'Switches preview'),
+  uninstall: tr('Disinstalla plugin', 'Uninstall plugin'),
+  rules: tr('Regole dei suggerimenti', 'Suggestion rules')
 }
 
 interface Draft {
@@ -179,56 +181,66 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
       <section className="settings">
         <div className="row between">
           <div>
-            <h2 className="h2">Archivio</h2>
+            <h2 className="h2">{tr('Archivio', 'Library')}</h2>
             <button className="pathlink" onClick={() => status?.ssotExists && void window.api.reveal(status.ssotPath)}>
               {status?.ssotPath ?? ctx.settings.ssotPath}
             </button>
             {status && (
               <span className="muted small">
-                {status.ssotExists ? (status.git ? 'versionato con git' : 'git non disponibile: nessuna cronologia') : 'non ancora creato'}
-                {' · '}collegamenti a file: {MODE_LABEL[status.fileLinkMode]}
-                {status.checkedAt && ` · verificato ${relTime(status.checkedAt)}`}
+                {status.ssotExists
+                  ? status.git
+                    ? tr('versionato con git', 'tracked in git')
+                    : tr('git non disponibile: nessuna cronologia', 'git not available: no history')
+                  : tr('non ancora creato', 'not created yet')}
+                {' · '}
+                {tr('collegamenti a file', 'file links')}: {MODE_LABEL[status.fileLinkMode]}
+                {status.checkedAt && tr(` · verificato ${relTime(status.checkedAt)}`, ` · checked ${relTime(status.checkedAt)}`)}
               </span>
             )}
           </div>
           <div className="row">
             <button className="btn" disabled={busy || !status?.ssotExists} onClick={() => void run(async () => setStatus(await window.api.verifySync()))}>
-              Verifica ora
+              {tr('Verifica ora', 'Check now')}
             </button>
             <button className="btn primary" disabled={busy || !problems} onClick={() => void openPlan(window.api.planRealign())}>
-              Riallinea{problems ? ` (${problems})` : ''}…
+              {tr('Riallinea', 'Realign')}
+              {problems ? ` (${problems})` : ''}…
             </button>
           </div>
         </div>
         <div className="form">
           <label className="row">
             <input type="checkbox" checked={sync.watch} onChange={(e) => setSync({ watch: e.target.checked })} />
-            Osserva le modifiche in tempo reale {status?.ssotExists && <span className="muted small">({status.watching ? 'attivo' : 'fermo'})</span>}
+            {tr('Osserva le modifiche in tempo reale', 'Watch for changes in real time')}{' '}
+            {status?.ssotExists && <span className="muted small">({status.watching ? tr('attivo', 'active') : tr('fermo', 'stopped')})</span>}
           </label>
           <label className="row">
             <input type="checkbox" checked={sync.autoRealign} onChange={(e) => setSync({ autoRealign: e.target.checked })} />
-            Riallinea in automatico
+            {tr('Riallinea in automatico', 'Realign automatically')}
           </label>
           <label className="row">
             <input type="checkbox" checked={sync.notify} onChange={(e) => setSync({ notify: e.target.checked })} />
-            Notifiche di sistema
+            {tr('Notifiche di sistema', 'System notifications')}
           </label>
         </div>
         <p className="desc">
-          Il riallineamento automatico ricrea i collegamenti mancanti e porta nell'archivio le modifiche fatte da un'app, quando l'archivio non è cambiato nel
-          frattempo. Prima di sovrascrivere sposta tutto in un backup. I conflitti li decidi tu. Le cartelle interne di Orca restano in sola lettura: Orca
-          riprende skill, istruzioni e server MCP dalle home di Claude e Codex.
+          {tr(
+            "Il riallineamento automatico ricrea i collegamenti mancanti e porta nell'archivio le modifiche fatte da un'app, quando l'archivio non è cambiato nel frattempo. Prima di sovrascrivere sposta tutto in un backup. I conflitti li decidi tu. Le cartelle interne di Orca restano in sola lettura: Orca riprende skill, istruzioni e server MCP dalle home di Claude e Codex.",
+            "Automatic realignment recreates missing links and brings changes made by an app into the library, when the library hasn't changed in the meantime. Before overwriting, it moves everything to a backup. You decide conflicts. Orca's internal folders stay read-only: Orca picks up skills, instructions and MCP servers from the Claude and Codex homes."
+          )}
         </p>
         {status?.fileLinkMode === 'hardlink' && (
           <p className="desc">
-            Windows senza Modalità sviluppatore non crea symlink a file: AGENTS.md viene collegato con un hardlink. Se un editor lo salva sostituendo il file,
-            PolyContext se ne accorge e riallinea.
+            {tr(
+              'Windows senza Modalità sviluppatore non crea symlink a file: AGENTS.md viene collegato con un hardlink. Se un editor lo salva sostituendo il file, PolyContext se ne accorge e riallinea.',
+              'Windows without Developer Mode cannot create file symlinks: AGENTS.md is linked with a hardlink. If an editor saves it by replacing the file, PolyContext notices and realigns.'
+            )}
           </p>
         )}
         {status?.error && <div className="note err">{status.error}</div>}
         {!!status?.reinstalled?.length && (
           <div className="note warn">
-            <b>Skill dell'archivio di nuovo copiate nei progetti</b>
+            <b>{tr("Skill dell'archivio di nuovo copiate nei progetti", 'Library skills copied into projects again')}</b>
             {status.reinstalled.map((r) => (
               <div key={r} className="small">
                 {r}
@@ -242,16 +254,18 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
       {result && <ResultNote r={result} onClose={() => setResult(undefined)} />}
 
       <section>
-        <h2 className="h2">Elementi gestiti {status && <span className="muted small">{status.items.length}</span>}</h2>
+        <h2 className="h2">
+          {tr('Elementi gestiti', 'Managed items')} {status && <span className="muted small">{status.items.length}</span>}
+        </h2>
         {!status?.items.length ? (
-          <div className="empty small">Nessun elemento gestito. Scegli qui sotto cosa portare nell'archivio.</div>
+          <div className="empty small">{tr("Nessun elemento gestito. Scegli qui sotto cosa portare nell'archivio.", 'No managed items. Choose below what to bring into the library.')}</div>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th>Elemento</th>
-                <th title="Acceso ovunque, oppure solo nei repo che lo accendono (vista Progetti)">Default</th>
-                <th>Destinazioni</th>
+                <th>{tr('Elemento', 'Item')}</th>
+                <th title={tr('Acceso ovunque, oppure solo nei repo che lo accendono (vista Progetti)', 'On everywhere, or only in repos that turn it on (Projects view)')}>Default</th>
+                <th>{tr('Destinazioni', 'Targets')}</th>
                 <th />
               </tr>
             </thead>
@@ -261,7 +275,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                   <td>
                     <span className={`tag ${i.kind}`}>{KIND_LABEL[i.kind]}</span>
                     <span className="name">{i.name}</span>
-                    {i.ssotMissing && <div className="small divergent">manca nell'archivio</div>}
+                    {i.ssotMissing && <div className="small divergent">{tr("manca nell'archivio", 'missing from the library')}</div>}
                     {i.notes?.map((n) => (
                       <div key={n} className="small muted">
                         {n}
@@ -278,18 +292,20 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                           disabled={busy}
                           onChange={(e) => void openPlan(window.api.planScope([{ key: i.key, value: e.target.value as 'on' | 'off' }]))}
                         >
-                          <option value="on">acceso ovunque</option>
-                          <option value="off">spento di default</option>
+                          <option value="on">{tr('acceso ovunque', 'on everywhere')}</option>
+                          <option value="off">{tr('spento di default', 'off by default')}</option>
                         </select>
                         {(() => {
                           const n = status.repos.filter((r) => r.items.some((x) => x.key === i.key && x.override)).length
-                          return n > 0 && <div className="muted">eccezioni in {n} repo</div>
+                          return n > 0 && <div className="muted">{tr(`eccezioni in ${n} repo`, `exceptions in ${n} ${n === 1 ? 'repo' : 'repos'}`)}</div>
                         })()}
                       </>
                     )}
                   </td>
                   <td>
-                    {i.targets.length === 0 && i.default === 'off' && <div className="small muted">nessun collegamento globale: si accende per repo</div>}
+                    {i.targets.length === 0 && i.default === 'off' && (
+                      <div className="small muted">{tr('nessun collegamento globale: si accende per repo', 'no global link: turned on per repo')}</div>
+                    )}
                     {i.targets.map((t) => (
                       <div key={t.target} className="small">
                         <span className={`status ${STATE_CLASS[t.state]}`}>{stateLabel(i.kind, t.state)}</span>
@@ -299,13 +315,13 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                     ))}
                     {i.duplicates.map((d) => (
                       <div key={d} className="small warn-text">
-                        doppione: {shortPath(d)}
+                        {tr('doppione', 'duplicate')}: {shortPath(d)}
                       </div>
                     ))}
                   </td>
                   <td className="num">
                     <button className="btn small ghost" disabled={busy} onClick={() => void openPlan(window.api.planUnmanage([i.key]))}>
-                      Smetti di gestire…
+                      {tr('Smetti di gestire…', 'Stop managing…')}
                     </button>
                   </td>
                 </tr>
@@ -317,12 +333,14 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
 
       <section>
         <div className="row between">
-          <h2 className="h2">Da adottare {cands && <span className="muted small">{cands.length - ignoredCount}</span>}</h2>
+          <h2 className="h2">
+            {tr('Da adottare', 'To adopt')} {cands && <span className="muted small">{cands.length - ignoredCount}</span>}
+          </h2>
           <div className="filters">
-            <input placeholder="Cerca…" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input placeholder={tr('Cerca…', 'Search…')} value={query} onChange={(e) => setQuery(e.target.value)} />
             {ignoredCount > 0 && (
               <button className="btn ghost" onClick={() => setShowIgnored(!showIgnored)}>
-                {showIgnored ? 'Nascondi ignorati' : `Mostra ignorati (${ignoredCount})`}
+                {showIgnored ? tr('Nascondi ignorati', 'Hide ignored') : tr(`Mostra ignorati (${ignoredCount})`, `Show ignored (${ignoredCount})`)}
               </button>
             )}
             <button
@@ -336,7 +354,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                 })
               }
             >
-              Seleziona quelle senza differenze
+              {tr('Seleziona quelle senza differenze', 'Select those without differences')}
             </button>
             <button
               className="btn primary"
@@ -352,36 +370,41 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                 )
               }
             >
-              Anteprima adozione{selected.length ? ` (${selected.length})` : ''}…
+              {tr('Anteprima adozione', 'Adoption preview')}
+              {selected.length ? ` (${selected.length})` : ''}…
             </button>
           </div>
         </div>
         <p className="desc">
-          Ogni elemento viene copiato nell'archivio e le cartelle delle app diventano collegamenti all'archivio. Per i server MCP l'archivio tiene la definizione
-          e PolyContext scrive solo quella voce in ~/.claude.json e ~/.codex/config.toml; i token restano nelle variabili d'ambiente. Quello che viene
-          sostituito va nel backup. Prima vedi l'elenco esatto delle operazioni.
+          {tr(
+            "Ogni elemento viene copiato nell'archivio e le cartelle delle app diventano collegamenti all'archivio. Per i server MCP l'archivio tiene la definizione e PolyContext scrive solo quella voce in ~/.claude.json e ~/.codex/config.toml; i token restano nelle variabili d'ambiente. Quello che viene sostituito va nel backup. Prima vedi l'elenco esatto delle operazioni.",
+            'Each item is copied into the library and the app folders become links to the library. For MCP servers the library keeps the definition and PolyContext writes only that entry in ~/.claude.json and ~/.codex/config.toml; tokens stay in environment variables. Anything replaced goes to the backup. You see the exact list of operations first.'
+          )}
         </p>
         <p className="desc">
-          Ci sono anche le skill copiate nei progetti (in almeno due, o accanto a una versione per l'utente): adottarle le porta fuori, una copia invece di
-          tante. Le copie nei repo vanno nel backup; se sono versionate in git, la rimozione è una modifica da committare. Le sorgenti scritte nel repo
-          (cartella skills/) restano dove sono.
+          {tr(
+            "Ci sono anche le skill copiate nei progetti (in almeno due, o accanto a una versione per l'utente): adottarle le porta fuori, una copia invece di tante. Le copie nei repo vanno nel backup; se sono versionate in git, la rimozione è una modifica da committare. Le sorgenti scritte nel repo (cartella skills/) restano dove sono.",
+            'This also includes skills copied into projects (in at least two, or next to a user version): adopting them moves them to the library, one copy instead of many. The copies in the repos go to the backup; if they are tracked in git, the removal is a change to commit. Sources written in the repo (skills/ folder) stay where they are.'
+          )}
         </p>
         <p className="desc warn-text">
-          Codex dichiara di seguire le skill collegate, ma alcune versioni non le hanno caricate. Prova prima con una skill, riavvia Codex e controlla che
-          compaia: se manca, ripristina il backup da qui sotto.
+          {tr(
+            'Codex dichiara di seguire le skill collegate, ma alcune versioni non le hanno caricate. Prova prima con una skill, riavvia Codex e controlla che compaia: se manca, ripristina il backup da qui sotto.',
+            "Codex claims to follow linked skills, but some versions didn't load them. Try one skill first, restart Codex and check that it shows up: if it's missing, restore the backup from below."
+          )}
         </p>
         {!cands ? (
-          <div className="empty small">Ricerca in corso…</div>
+          <div className="empty small">{tr('Ricerca in corso…', 'Searching…')}</div>
         ) : !visible.length ? (
-          <div className="empty small">Niente da adottare.</div>
+          <div className="empty small">{tr('Niente da adottare.', 'Nothing to adopt.')}</div>
         ) : (
           <table className="table compact">
             <thead>
               <tr>
                 <th />
-                <th>Elemento</th>
-                <th>Copie trovate (sorgente)</th>
-                <th>Collega a</th>
+                <th>{tr('Elemento', 'Item')}</th>
+                <th>{tr('Copie trovate (sorgente)', 'Copies found (source)')}</th>
+                <th>{tr('Collega a', 'Link to')}</th>
               </tr>
             </thead>
             <tbody>
@@ -395,7 +418,13 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                     <td>
                       <span className={`tag ${c.kind}`}>{KIND_LABEL[c.kind]}</span>
                       <span className="name">{c.name}</span>
-                      <div className={`small ${c.identical ? 'muted' : 'divergent'}`}>{c.copies.length > 1 ? (c.identical ? 'copie identiche' : 'copie diverse: scegli la sorgente') : 'una copia'}</div>
+                      <div className={`small ${c.identical ? 'muted' : 'divergent'}`}>
+                        {c.copies.length > 1
+                          ? c.identical
+                            ? tr('copie identiche', 'identical copies')
+                            : tr('copie diverse: scegli la sorgente', 'different copies: choose the source')
+                          : tr('una copia', 'one copy')}
+                      </div>
                       {c.blocked && <div className="small divergent">{c.blocked}</div>}
                       {c.notes?.map((n) => (
                         <div key={n} className="small muted">
@@ -405,10 +434,17 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                       <button
                         className="btn link small"
                         disabled={busy}
-                        title={c.ignored ? 'Torna fra i candidati' : 'Non proporlo più (es. copie volute da un installatore): resta fra gli ignorati'}
+                        title={
+                          c.ignored
+                            ? tr('Torna fra i candidati', 'Back among the candidates')
+                            : tr(
+                                'Non proporlo più (es. copie volute da un installatore): resta fra gli ignorati',
+                                "Don't suggest it again (e.g. copies an installer wants): it stays among the ignored"
+                              )
+                        }
                         onClick={() => ignore(c)}
                       >
-                        {c.ignored ? 'ripristina' : 'ignora'}
+                        {c.ignored ? tr('ripristina', 'restore') : tr('ignora', 'ignore')}
                       </button>
                     </td>
                     <td>
@@ -422,16 +458,16 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                           {x.linked && <span className="tag">link</span>}
                           {x.origin && <span className="tag">{x.origin}</span>}
                           {x.tracked && !x.authored && (
-                            <span className="tag" title="Versionata in git: dopo l'applicazione va committata la rimozione">
+                            <span className="tag" title={tr("Versionata in git: dopo l'applicazione va committata la rimozione", 'Tracked in git: after applying, commit the removal')}>
                               in git
                             </span>
                           )}
                           {x.authored && (
-                            <span className="tag" title="Sorgente scritta nel repo: si legge, non si toglie">
-                              sorgente
+                            <span className="tag" title={tr('Sorgente scritta nel repo: si legge, non si toglie', 'Source written in the repo: read, never removed')}>
+                              {tr('sorgente', 'source')}
                             </span>
                           )}
-                          {!c.identical && <span className="muted">modificata {relTime(x.mtime)}</span>}
+                          {!c.identical && <span className="muted">{tr(`modificata ${relTime(x.mtime)}`, `modified ${relTime(x.mtime)}`)}</span>}
                         </label>
                       ))}
                     </td>
@@ -442,13 +478,19 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                           className="row small"
                           title={
                             c.kind === 'skill'
-                              ? 'Nessun collegamento utente; nei progetti un collegamento all’archivio, escluso da git. Le eccezioni restano nel manifest'
-                              : "Niente voce utente in Claude, enabled = false in Codex; l'eccezione accesa resta nel manifest"
+                              ? tr(
+                                  'Nessun collegamento utente; nei progetti un collegamento all’archivio, escluso da git. Le eccezioni restano nel manifest',
+                                  'No user link; in the projects a link to the library, excluded from git. The exceptions stay in the manifest'
+                                )
+                              : tr(
+                                  "Niente voce utente in Claude, enabled = false in Codex; l'eccezione accesa resta nel manifest",
+                                  'No user entry in Claude, enabled = false in Codex; the on exception stays in the manifest'
+                                )
                           }
                         >
                           <input type="checkbox" checked={d.offExcept} onChange={(e) => upd(c.key, { offExcept: e.target.checked })} />
-                          {c.kind === 'skill' ? 'spenta di default, accesa solo in' : 'spento di default, acceso solo in'}{' '}
-                          {c.projects.map((x) => (shortPath(x) === '~' ? '~ (la home)' : shortPath(x))).join(', ')}
+                          {c.kind === 'skill' ? tr('spenta di default, accesa solo in', 'off by default, on only in') : tr('spento di default, acceso solo in', 'off by default, on only in')}{' '}
+                          {c.projects.map((x) => (shortPath(x) === '~' ? tr('~ (la home)', '~ (home)') : shortPath(x))).join(', ')}
                         </label>
                       )}
                     </td>
@@ -462,9 +504,9 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
 
       <div className="grid2">
         <section>
-          <h2 className="h2">Registro</h2>
+          <h2 className="h2">{tr('Registro', 'Log')}</h2>
           {!log.length ? (
-            <div className="empty small">Nessuna operazione registrata.</div>
+            <div className="empty small">{tr('Nessuna operazione registrata.', 'No operations logged.')}</div>
           ) : (
             <table className="table compact small">
               <tbody>
@@ -487,7 +529,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
         <section>
           <h2 className="h2">Backup</h2>
           {!backups.length ? (
-            <div className="empty small">Nessun backup.</div>
+            <div className="empty small">{tr('Nessun backup.', 'No backups.')}</div>
           ) : (
             <table className="table compact small">
               <tbody>
@@ -502,7 +544,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                     </td>
                     <td className="num">
                       <button className="btn small ghost" disabled={busy} onClick={() => void openPlan(window.api.planRestore(b.id))}>
-                        Ripristina…
+                        {tr('Ripristina…', 'Restore…')}
                       </button>
                     </td>
                   </tr>
@@ -511,7 +553,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
             </table>
           )}
           <button className="btn link small" onClick={() => void window.api.reveal(`${ctx.info.userDataPath}/backups`)}>
-            Apri la cartella dei backup
+            {tr('Apri la cartella dei backup', 'Open the backups folder')}
           </button>
         </section>
       </div>
@@ -533,11 +575,11 @@ function TargetPicker({ kind, value, onChange }: { kind: SyncItemKind; value: Sy
       <div className="small">
         <label className="row">
           <input type="checkbox" checked={value.includes('mcp-claude')} onChange={(e) => toggle('mcp-claude', e.target.checked)} />
-          Claude e Orca·Claude
+          {tr('Claude e Orca·Claude', 'Claude and Orca·Claude')}
         </label>
         <label className="row">
           <input type="checkbox" checked={value.includes('mcp-codex')} onChange={(e) => toggle('mcp-codex', e.target.checked)} />
-          Codex e Orca·Codex
+          {tr('Codex e Orca·Codex', 'Codex and Orca·Codex')}
         </label>
       </div>
     )
@@ -559,7 +601,7 @@ function TargetPicker({ kind, value, onChange }: { kind: SyncItemKind; value: Sy
     <div className="small">
       <label className="row">
         <input type="checkbox" checked={value.includes('claude')} onChange={(e) => toggle('claude', e.target.checked)} />
-        Claude e Orca·Claude
+        {tr('Claude e Orca·Claude', 'Claude and Orca·Claude')}
       </label>
       <label className="row">
         Codex:
@@ -567,33 +609,42 @@ function TargetPicker({ kind, value, onChange }: { kind: SyncItemKind; value: Sy
           value={codex}
           onChange={(e) => onChange([...value.filter((x) => x !== 'agents' && x !== 'codex'), ...(e.target.value ? [e.target.value as SyncTargetId] : [])])}
         >
-          <option value="agents">~/.agents/skills (anche Orca·Codex)</option>
-          <option value="codex">~/.codex/skills (solo Codex)</option>
-          <option value="">nessuno</option>
+          <option value="agents">{tr('~/.agents/skills (anche Orca·Codex)', '~/.agents/skills (also Orca·Codex)')}</option>
+          <option value="codex">{tr('~/.codex/skills (solo Codex)', '~/.codex/skills (Codex only)')}</option>
+          <option value="">{tr('nessuno', 'none')}</option>
         </select>
       </label>
     </div>
   )
 }
 
-/** Operazioni spuntate di un piano: le scelte di conflitto partono vuote, nessuna versione si scarta senza una decisione esplicita. */
-export function usePlanChecks(plan: SyncPlan) {
-  const group = (a: SyncAction) => (a.id.startsWith('conflict:') ? a.id.replace(/:(push|pull)$/, '') : undefined)
-  const [checked, setChecked] = useState<Set<string>>(() => new Set(plan.actions.filter((a) => !group(a)).map((a) => a.id)))
-  const toggle = (a: SyncAction, on: boolean) =>
-    setChecked((prev) => {
-      const n = new Set(prev)
-      const g = group(a)
-      if (g) for (const x of plan.actions) if (group(x) === g) n.delete(x.id)
-      if (on) n.add(a.id)
-      else n.delete(a.id)
-      return n
-    })
-  return { checked, toggle, group }
+/** Le alternative di un conflitto (push o pull dello stesso file) formano un gruppo: se ne sceglie una. */
+export const checkGroup = (a: SyncAction) => (a.id.startsWith('conflict:') ? a.id.replace(/:(push|pull)$/, '') : undefined)
+/** Spunte di partenza: le scelte di conflitto partono vuote, nessuna versione si scarta senza una decisione esplicita. */
+export const defaultChecks = (plan: SyncPlan) => new Set(plan.actions.filter((a) => !checkGroup(a)).map((a) => a.id))
+/** Spuntare un'alternativa di conflitto toglie le altre dello stesso gruppo. */
+export function toggleCheck(plan: SyncPlan, prev: Set<string>, a: SyncAction, on: boolean): Set<string> {
+  const n = new Set(prev)
+  const g = checkGroup(a)
+  if (g) for (const x of plan.actions) if (checkGroup(x) === g) n.delete(x.id)
+  if (on) n.add(a.id)
+  else n.delete(a.id)
+  return n
+}
+export interface PlanChecks {
+  checked: Set<string>
+  toggle: (a: SyncAction, on: boolean) => void
+  group: typeof checkGroup
+}
+
+/** Operazioni spuntate di un piano, tenute dalla scheda stessa. */
+export function usePlanChecks(plan: SyncPlan): PlanChecks {
+  const [checked, setChecked] = useState<Set<string>>(() => defaultChecks(plan))
+  return { checked, toggle: (a, on) => setChecked((prev) => toggleCheck(plan, prev, a, on)), group: checkGroup }
 }
 
 /** L'elenco delle operazioni di un piano, da spuntare: nella finestra dei piani e nella chat del copilota. */
-export function PlanChecklist({ plan, checks, disabled }: { plan: SyncPlan; checks: ReturnType<typeof usePlanChecks>; disabled?: boolean }) {
+export function PlanChecklist({ plan, checks, disabled }: { plan: SyncPlan; checks: PlanChecks; disabled?: boolean }) {
   const { checked, toggle, group } = checks
   return (
     <ul className="plan-list">
@@ -607,18 +658,18 @@ export function PlanChecklist({ plan, checks, disabled }: { plan: SyncPlan; chec
                 name={g ? `${plan.id}:${g}` : undefined}
                 checked={checked.has(a.id)}
                 disabled={disabled || a.op === 'scope'}
-                title={a.op === 'scope' ? 'Necessaria: le altre operazioni derivano da questa' : undefined}
+                title={a.op === 'scope' ? tr('Necessaria: le altre operazioni derivano da questa', 'Required: the other operations derive from this one') : undefined}
                 onChange={(e) => toggle(a, e.target.checked)}
               />
               <span>
                 <span className="tag">{OP_LABEL[a.op]}</span>
                 {a.detail}
-                {a.auto && <span className="muted small"> · automatica</span>}
+                {a.auto && <span className="muted small"> · {tr('automatica', 'automatic')}</span>}
               </span>
             </label>
             {a.preview && (
               <details className="plan-preview">
-                <summary className="small">Testo che verrà scritto</summary>
+                <summary className="small">{tr('Testo che verrà scritto', 'Text to be written')}</summary>
                 <pre>{a.preview}</pre>
               </details>
             )}
@@ -643,11 +694,15 @@ export function PlanModal({ plan, busy, onCancel, onApply }: { plan: SyncPlan; b
       <div className="modal wide" onClick={(e) => e.stopPropagation()}>
         <h3>{PLAN_TITLE[plan.kind]}</h3>
         {plan.actions.length === 0 ? (
-          <p>Nessuna operazione da fare.</p>
+          <p>{tr('Nessuna operazione da fare.', 'Nothing to do.')}</p>
         ) : (
           <>
             <p className="small muted">
-              Niente è stato ancora modificato. Spunta le operazioni da eseguire.{backups > 0 && ` ${backups} spostano qualcosa nel backup prima di scrivere.`}
+              {tr('Niente è stato ancora modificato. Spunta le operazioni da eseguire.', 'Nothing has been changed yet. Check the operations to run.')}
+              {backups > 0 &&
+                (backups === 1
+                  ? tr(' 1 sposta qualcosa nel backup prima di scrivere.', ' 1 moves something to the backup before writing.')
+                  : tr(` ${backups} spostano qualcosa nel backup prima di scrivere.`, ` ${backups} move something to the backup before writing.`))}
             </p>
             <PlanChecklist plan={plan} checks={checks} />
           </>
@@ -661,11 +716,13 @@ export function PlanModal({ plan, busy, onCancel, onApply }: { plan: SyncPlan; b
         )}
         <div className="row end">
           <button className="btn ghost" onClick={onCancel}>
-            Annulla
+            {tr('Annulla', 'Cancel')}
           </button>
           {plan.actions.length > 0 && (
             <button className="btn primary" disabled={busy || !checked.size} onClick={() => onApply([...checked])}>
-              Applica {checked.size} {checked.size === 1 ? 'operazione' : 'operazioni'}
+              {checked.size === 1
+                ? tr(`Applica ${checked.size} operazione`, `Apply ${checked.size} operation`)
+                : tr(`Applica ${checked.size} operazioni`, `Apply ${checked.size} operations`)}
             </button>
           )}
         </div>
@@ -680,23 +737,23 @@ export function ResultNote({ r, onClose }: { r: SyncApplyResult; onClose: () => 
     <div className={`callout ${bad ? '' : 'neutral'}`}>
       <div className="small">
         <b>
-          {r.applied} {r.applied === 1 ? 'operazione eseguita' : 'operazioni eseguite'}
+          {r.applied} {r.applied === 1 ? tr('operazione eseguita', 'operation done') : tr('operazioni eseguite', 'operations done')}
         </b>
-        {r.committed && ' · commit registrato nell’archivio'}
+        {r.committed && tr(' · commit registrato nell’archivio', ' · commit recorded in the library')}
         {r.backupId && ` · backup ${r.backupId}`}
         {r.skipped.map((s) => (
           <div key={s.id} className="warn-text">
-            Saltata: {s.reason}
+            {tr('Saltata', 'Skipped')}: {s.reason}
           </div>
         ))}
         {r.failed.map((f) => (
           <div key={f.id} className="divergent">
-            Errore: {f.error}
+            {tr('Errore', 'Error')}: {f.error}
           </div>
         ))}
       </div>
       <button className="btn small ghost" onClick={onClose}>
-        Chiudi
+        {tr('Chiudi', 'Close')}
       </button>
     </div>
   )

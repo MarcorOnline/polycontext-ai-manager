@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { parse as parseToml } from 'smol-toml'
+import { tr } from '@shared/i18n'
 import { CODEX_BUNDLED_KEY, type ScopeAppId, type ScopeValue } from '@shared/types'
 import { canonical, HEADER, headerKeys, readJsonPath, readTomlTable, rewrite } from './mcp'
 import type { InstalledPlugin } from './plugins'
@@ -41,9 +42,12 @@ export function orcaWarnings(notes: OrcaNote[]): string[] {
   for (const n of notes) by.set(n.copy, [...(by.get(n.copy) ?? []), n])
   return [...by].map(([copy, list]) => {
     const items = [...new Set(list.map((n) => n.item))]
-    const what = items.length === 1 ? items[0] : `${items.length} elementi (${items.slice(0, 5).join(', ')}${items.length > 5 ? ', …' : ''})`
-    const how = list[0].claude ? 'Orca copia ~/.claude/settings.json nel suo profilo' : "Orca copia ~/.codex/config.toml quando usi quell'account"
-    return `${copy}: non ha ancora il nuovo valore per ${what}. ${how}: se resta diverso compare in Dashboard`
+    const more = `${items.slice(0, 5).join(', ')}${items.length > 5 ? ', …' : ''}`
+    const what = items.length === 1 ? items[0] : tr(`${items.length} elementi (${more})`, `${items.length} items (${more})`)
+    const how = list[0].claude
+      ? tr('Orca copia ~/.claude/settings.json nel suo profilo', 'Orca copies ~/.claude/settings.json into its profile')
+      : tr("Orca copia ~/.codex/config.toml quando usi quell'account", 'Orca copies ~/.codex/config.toml when you use that account')
+    return tr(`${copy}: non ha ancora il nuovo valore per ${what}. ${how}: se resta diverso compare in Dashboard`, `${copy}: does not have the new value for ${what} yet. ${how}: if it stays different it shows up in the Dashboard`)
   })
 }
 
@@ -52,12 +56,12 @@ export function orcaWarnings(notes: OrcaNote[]): string[] {
 export async function pluginDefaultEdits(c: ScopeCtx, p: InstalledPlugin, value: ScopeValue, app?: ScopeAppId): Promise<UserEdits> {
   const out: UserEdits = { edits: [], warnings: [], orca: [] }
   if (value === 'inherit') {
-    out.warnings.push(`${p.id}: per il default di un plugin scegli acceso o spento`)
+    out.warnings.push(tr(`${p.id}: per il default di un plugin scegli acceso o spento`, `${p.id}: for a plugin default choose on or off`))
     return out
   }
   const want = value === 'on'
   const key = `plugin:${p.id}`
-  const tail = want ? '' : ': resta acceso nei repo che lo accendono'
+  const tail = want ? '' : tr(': resta acceso nei repo che lo accendono', ': stays on in repos that turn it on')
   if ((!app || app === 'claude') && p.claude !== undefined) {
     const file = path.join(c.paths.claude.home, 'settings.json')
     const cur = await readJsonPath(file, ['enabledPlugins', p.id]).catch(() => undefined)
@@ -67,11 +71,13 @@ export async function pluginDefaultEdits(c: ScopeCtx, p: InstalledPlugin, value:
         itemKey: key,
         auto: false,
         edit: { kind: 'json', file, keyPath: ['enabledPlugins', p.id], value: want },
-        detail: `${want ? 'Accendi' : 'Spegni'} il plugin ${p.id} per Claude a livello utente (enabledPlugins in ${c.short(file)})${tail}`
+        detail: want
+          ? tr(`Accendi il plugin ${p.id} per Claude a livello utente (enabledPlugins in ${c.short(file)})${tail}`, `Turn on the ${p.id} plugin for Claude for the user (enabledPlugins in ${c.short(file)})${tail}`)
+          : tr(`Spegni il plugin ${p.id} per Claude a livello utente (enabledPlugins in ${c.short(file)})${tail}`, `Turn off the ${p.id} plugin for Claude for the user (enabledPlugins in ${c.short(file)})${tail}`)
       })
     for (const h of c.paths.orca.claudeHomes) {
       const v = await readJsonPath(path.join(h, 'settings.json'), ['enabledPlugins', p.id]).catch(() => undefined)
-      if (v !== want) out.orca.push({ copy: `Orca·Claude (profilo ${orcaId(h)})`, item: p.id, claude: true })
+      if (v !== want) out.orca.push({ copy: tr(`Orca·Claude (profilo ${orcaId(h)})`, `Orca·Claude (profile ${orcaId(h)})`), item: p.id, claude: true })
     }
   }
   if ((!app || app === 'codex') && p.codex !== undefined) {
@@ -84,10 +90,12 @@ export async function pluginDefaultEdits(c: ScopeCtx, p: InstalledPlugin, value:
           itemKey: key,
           auto: false,
           edit: { kind: 'toml', file, keys: ['plugins', p.id], value: { ...(table ?? {}), enabled: want } },
-          detail: `${want ? 'Accendi' : 'Spegni'} il plugin ${p.id} per Codex a livello utente (enabled = ${want} in ${c.short(file)})${tail}`
+          detail: want
+            ? tr(`Accendi il plugin ${p.id} per Codex a livello utente (enabled = ${want} in ${c.short(file)})${tail}`, `Turn on the ${p.id} plugin for Codex for the user (enabled = ${want} in ${c.short(file)})${tail}`)
+            : tr(`Spegni il plugin ${p.id} per Codex a livello utente (enabled = ${want} in ${c.short(file)})${tail}`, `Turn off the ${p.id} plugin for Codex for the user (enabled = ${want} in ${c.short(file)})${tail}`)
         })
     } catch (e) {
-      out.warnings.push(`${c.short(file)} non leggibile: ${(e as Error).message}`)
+      out.warnings.push(tr(`${c.short(file)} non leggibile: ${(e as Error).message}`, `${c.short(file)} is not readable: ${(e as Error).message}`))
     }
     for (const h of c.paths.orca.codexHomes) {
       const t = await readTomlTable(path.join(h, 'config.toml'), ['plugins', p.id]).catch(() => undefined)
@@ -119,7 +127,10 @@ export async function userSkillEdits(c: ScopeCtx, name: string, value: ScopeValu
           itemKey: key,
           auto: false,
           edit: { kind: 'json', file, keyPath: ['skillOverrides', name], value: 'off' },
-          detail: `Spegni la skill ${name} per Claude a livello utente (skillOverrides in ${c.short(file)}): un repo può riaccenderla`
+          detail: tr(
+            `Spegni la skill ${name} per Claude a livello utente (skillOverrides in ${c.short(file)}): un repo può riaccenderla`,
+            `Turn off the ${name} skill for Claude for the user (skillOverrides in ${c.short(file)}): a repo can turn it back on`
+          )
         })
     } else {
       for (const k of keys) {
@@ -129,15 +140,15 @@ export async function userSkillEdits(c: ScopeCtx, name: string, value: ScopeValu
             itemKey: key,
             auto: false,
             edit: { kind: 'json', file, keyPath: ['skillOverrides', k], value: undefined },
-            detail: `Riaccendi la skill ${name} per Claude: togli skillOverrides "${k}" da ${c.short(file)}`
+            detail: tr(`Riaccendi la skill ${name} per Claude: togli skillOverrides "${k}" da ${c.short(file)}`, `Turn the ${name} skill back on for Claude: remove skillOverrides "${k}" from ${c.short(file)}`)
           })
-        else if (val(k) !== 'on') out.warnings.push(`${name}: per Claude in ${c.short(file)} resta "${String(val(k))}", una scelta fatta a mano`)
+        else if (val(k) !== 'on') out.warnings.push(tr(`${name}: per Claude in ${c.short(file)} resta "${String(val(k))}", una scelta fatta a mano`, `${name}: for Claude in ${c.short(file)} it stays "${String(val(k))}", a choice made by hand`))
       }
     }
     for (const h of c.paths.orca.claudeHomes) {
       const m = await readJsonPath(path.join(h, 'settings.json'), ['skillOverrides']).catch(() => undefined)
       const isOff = overrideKeys(m, name).some((k) => (m as Json)[k] === 'off')
-      if (isOff !== off) out.orca.push({ copy: `Orca·Claude (profilo ${orcaId(h)})`, item: name, claude: true })
+      if (isOff !== off) out.orca.push({ copy: tr(`Orca·Claude (profilo ${orcaId(h)})`, `Orca·Claude (profile ${orcaId(h)})`), item: name, claude: true })
     }
   }
   if (!app || app === 'codex') {
@@ -150,7 +161,10 @@ export async function userSkillEdits(c: ScopeCtx, name: string, value: ScopeValu
           itemKey: key,
           auto: false,
           edit: { kind: 'skillToggle', file, name, enabled: false },
-          detail: `Spegni la skill ${name} per Codex a livello utente ([[skills.config]] name = "${name}", enabled = false in ${c.short(file)}): vale in tutti i repo`
+          detail: tr(
+            `Spegni la skill ${name} per Codex a livello utente ([[skills.config]] name = "${name}", enabled = false in ${c.short(file)}): vale in tutti i repo`,
+            `Turn off the ${name} skill for Codex for the user ([[skills.config]] name = "${name}", enabled = false in ${c.short(file)}): applies in all repos`
+          )
         })
       if (!off && cur === false)
         out.edits.push({
@@ -158,10 +172,10 @@ export async function userSkillEdits(c: ScopeCtx, name: string, value: ScopeValu
           itemKey: key,
           auto: false,
           edit: { kind: 'skillToggle', file, name, enabled: undefined },
-          detail: `Riaccendi la skill ${name} per Codex: togli la voce [[skills.config]] per nome da ${c.short(file)}`
+          detail: tr(`Riaccendi la skill ${name} per Codex: togli la voce [[skills.config]] per nome da ${c.short(file)}`, `Turn the ${name} skill back on for Codex: remove the [[skills.config]] entry by name from ${c.short(file)}`)
         })
     } catch (e) {
-      out.warnings.push(`${c.short(file)} non leggibile: ${(e as Error).message}`)
+      out.warnings.push(tr(`${c.short(file)} non leggibile: ${(e as Error).message}`, `${c.short(file)} is not readable: ${(e as Error).message}`))
     }
     for (const h of c.paths.orca.codexHomes) {
       const v = await readSkillToggle(path.join(h, 'config.toml'), name).catch(() => undefined)
@@ -176,7 +190,7 @@ export async function userSkillEdits(c: ScopeCtx, name: string, value: ScopeValu
 export async function bundledSkillsEdits(c: ScopeCtx, value: ScopeValue): Promise<UserEdits> {
   const out: UserEdits = { edits: [], warnings: [], orca: [] }
   if (value === 'inherit') {
-    out.warnings.push('Skill incluse con Codex: scegli accese o spente')
+    out.warnings.push(tr('Skill incluse con Codex: scegli accese o spente', 'Skills bundled with Codex: choose on or off'))
     return out
   }
   const want = value === 'on'
@@ -192,16 +206,19 @@ export async function bundledSkillsEdits(c: ScopeCtx, value: ScopeValue): Promis
         auto: false,
         edit: { kind: 'toml', file, keys: ['skills', 'bundled'], value: want ? (Object.keys(rest).length ? rest : undefined) : { ...rest, enabled: false } },
         detail: want
-          ? `Riaccendi le skill incluse con Codex: togli enabled = false da [skills.bundled] in ${c.short(file)}`
-          : `Spegni le skill incluse con Codex (skills/.system) a livello utente ([skills.bundled] enabled = false in ${c.short(file)}): valgono in tutti i repo, la cartella resta`
+          ? tr(`Riaccendi le skill incluse con Codex: togli enabled = false da [skills.bundled] in ${c.short(file)}`, `Turn the skills bundled with Codex back on: remove enabled = false from [skills.bundled] in ${c.short(file)}`)
+          : tr(
+              `Spegni le skill incluse con Codex (skills/.system) a livello utente ([skills.bundled] enabled = false in ${c.short(file)}): valgono in tutti i repo, la cartella resta`,
+              `Turn off the skills bundled with Codex (skills/.system) for the user ([skills.bundled] enabled = false in ${c.short(file)}): applies in all repos, the folder stays`
+            )
       })
     }
   } catch (e) {
-    out.warnings.push(`${c.short(file)} non leggibile: ${(e as Error).message}`)
+    out.warnings.push(tr(`${c.short(file)} non leggibile: ${(e as Error).message}`, `${c.short(file)} is not readable: ${(e as Error).message}`))
   }
   for (const h of c.paths.orca.codexHomes) {
     const t = await readTomlTable(path.join(h, 'config.toml'), ['skills', 'bundled']).catch(() => undefined)
-    if ((t?.enabled !== false) !== want) out.orca.push({ copy: `Orca·Codex (account ${orcaId(h)})`, item: 'le skill incluse', claude: false })
+    if ((t?.enabled !== false) !== want) out.orca.push({ copy: `Orca·Codex (account ${orcaId(h)})`, item: tr('le skill incluse', 'the bundled skills'), claude: false })
   }
   return out
 }
@@ -296,7 +313,13 @@ export function setSkillToggle(raw: string, name: string, enabled: boolean | und
 }
 
 function verifySkillToggle(before: string, after: string, name: string, enabled: boolean | undefined): void {
-  const fail = () => new Error(`il file TOML ha una forma che PolyContext non modifica in sicurezza ([[skills.config]] ${name}): aggiornalo a mano`)
+  const fail = () =>
+    new Error(
+      tr(
+        `il file TOML ha una forma che PolyContext non modifica in sicurezza ([[skills.config]] ${name}): aggiornalo a mano`,
+        `the TOML file has a shape PolyContext cannot edit safely ([[skills.config]] ${name}): update it by hand`
+      )
+    )
   let a: Json
   let b: Json
   try {

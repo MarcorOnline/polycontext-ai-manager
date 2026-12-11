@@ -1,90 +1,94 @@
 <div align="center">
 
-<img src="resources/icon.png" alt="Logo di PolyContext" width="160" />
+<img src="resources/icon.png" alt="PolyContext logo" width="160" />
 
 # PolyContext
 
-**Un solo pannello per le skill, i plugin, le istruzioni e i server MCP di Claude, Codex e Orca.**
+**One panel for the skills, plugins, instructions and MCP servers of Claude, Codex and Orca.**
 
-Vedi cosa carica ogni assistente AI, quanto contesto costa e dove ci sono copie doppie.
-Poi allinea tutto con un clic, con l'anteprima e il backup.
+See what each AI assistant loads, how much context it costs and where you have duplicate copies.
+Then line everything up in one click, with a preview and a backup.
 
 [![Release](https://img.shields.io/github/v/release/MarcorOnline/polycontext-ai-manager?include_prereleases&label=release)](https://github.com/MarcorOnline/polycontext-ai-manager/releases)
-![Piattaforma](https://img.shields.io/badge/piattaforma-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-4f6ef7)
+![Platform](https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-4f6ef7)
 ![Electron](https://img.shields.io/badge/Electron-45-47848f?logo=electron&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
-[![Licenza MIT](https://img.shields.io/badge/licenza-MIT-22b38a)](LICENSE)
+[![MIT License](https://img.shields.io/badge/license-MIT-22b38a)](LICENSE)
 
-[Funzioni](#funzioni) · [Installazione](#installazione) · [Come si usa](#come-si-usa) · [Sicurezza](#sicurezza) · [Sviluppo](#sviluppo) · [Licenza](#licenza)
+**English** · [Italiano](README.it.md)
+
+[Features](#features) · [Install](#install) · [How to use it](#how-to-use-it) · [Safety](#safety) · [Development](#development) · [License](#license)
 
 </div>
 
 ---
 
-## Perché
+## Why
 
-Se usi più di un assistente di programmazione, la configurazione si sparpaglia:
+If you use more than one coding assistant, your setup gets scattered:
 
-- la stessa skill è copiata in `~/.claude/skills`, `~/.agents/skills` e in metà dei tuoi repo, e le copie divergono;
-- un server MCP va configurato a mano in `~/.claude.json` e in `config.toml`, con formati diversi;
-- ogni sessione paga in token descrizioni e schemi di strumenti che in quel repo non servono;
-- non è chiaro cosa vede davvero ciascuna app, né da quale file arriva.
+- the same skill is copied into `~/.claude/skills`, `~/.agents/skills` and half your repos, and the copies drift apart;
+- an MCP server has to be configured by hand in `~/.claude.json` and in `config.toml`, in different formats;
+- every session pays tokens for tool descriptions and schemas that the repo doesn't need;
+- it's unclear what each app actually sees, and which file it comes from.
 
-PolyContext legge tutto questo, te lo mostra in un unico posto e ti propone le correzioni. **Non scrive mai nulla senza il tuo ok.**
+PolyContext reads all of this, shows it in one place and suggests fixes. **It never writes anything without your OK.**
 
-## Funzioni
+## Features
 
 | | |
 |---|---|
-| 🔍 **Inventario** | Skill, plugin, istruzioni e server MCP a livello di macchina, utente e progetto. Ogni elemento è segnato come *collegato*, *duplicato* o *divergente*, con le app che lo caricano. |
-| 📊 **Peso sul contesto** | Token per app e per repo: cosa è sempre in contesto e cosa si carica solo su richiesta. |
-| 🧪 **MCP Profiler** | Avvia un server MCP solo quando lo chiedi, legge i suoi strumenti e misura quanto pesano gli schemi. Usa un timeout e chiude tutti i processi del server alla fine. |
-| 🔗 **Sincronizzazione** | Un archivio unico (`~/polycontext`, versionato con git) da cui skill, istruzioni e server MCP vengono collegati o tradotti per ogni app. I segreti restano nelle variabili d'ambiente. |
-| 🎚️ **Interruttori per progetto** | Ogni elemento si accende o si spegne repo per repo. I suggerimenti arrivano da regole (`rules.yaml`) e dall'uso reale letto dalle cronologie. |
-| 🤖 **Poly · Assistente AI** | Un assistente dentro l'app, che usa il Claude Code o il Codex già installato, con il tuo abbonamento e **senza chiavi API**. Risponde a domande sulla tua configurazione e propone piani: li applichi tu. |
+| 🔍 **Inventory** | Skills, plugins, instructions and MCP servers at machine, user and project level. Each item is marked *linked*, *duplicate* or *diverged*, with the apps that load it. |
+| 📊 **Context weight** | Tokens per app and per repo: what is always in context and what loads only on demand. |
+| 🧪 **MCP Profiler** | Starts an MCP server only when you ask, reads its tools and measures how much their schemas weigh. It uses a timeout and closes all the server's processes at the end. |
+| 🔗 **Sync** | A single library (`~/polycontext`, tracked with git) from which skills, instructions and MCP servers are linked or translated for each app. Secrets stay in environment variables. |
+| 🎚️ **Per-project switches** | Turn each item on or off repo by repo. Suggestions come from rules (`rules.yaml`) and from real usage read from chat histories. |
+| 🤖 **Poly · AI Assistant** | An assistant inside the app that uses the Claude Code or Codex you already have, with your subscription and **no API keys**. It answers questions about your setup and proposes plans: you apply them. |
 
-### App supportate
+### Supported apps
 
-| App | Cosa legge PolyContext |
+| App | What PolyContext reads |
 |---|---|
-| **Claude** (Desktop e Claude Code) | `~/.claude/`, `~/.claude.json`, `claude_desktop_config.json`, impostazioni gestite |
-| **Codex** (Desktop e CLI) | `~/.codex/`, `~/.agents/skills/` |
-| **Orca** | profili Claude e account Codex di ogni utente, in sola lettura |
-| **I tuoi progetti** | `.claude/`, `.agents/skills/`, `.codex/config.toml`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md` |
+| **Claude** (Desktop and Claude Code) | `~/.claude/`, `~/.claude.json`, `claude_desktop_config.json`, managed settings |
+| **Codex** (Desktop and CLI) | `~/.codex/`, `~/.agents/skills/` |
+| **Orca** | each user's Claude profiles and Codex accounts, read-only |
+| **Your projects** | `.claude/`, `.agents/skills/`, `.codex/config.toml`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md` |
 
-## Installazione
+## Install
 
-Scarica l'installer dalla pagina delle [**Release**](https://github.com/MarcorOnline/polycontext-ai-manager/releases) e avvialo.
+Download the installer from the [**Releases**](https://github.com/MarcorOnline/polycontext-ai-manager/releases) page and run it.
 
-L'app è sviluppata e provata su **Windows**. Le build per macOS (`.dmg`) e Linux (`AppImage`, `.deb`) si generano dallo stesso codice, ma sono provate meno.
+The app is developed and tested on **Windows**. macOS (`.dmg`) and Linux (`AppImage`, `.deb`) builds come from the same code but are less tested.
 
-Per l'assistente AI serve [Claude Code](https://docs.claude.com/en/docs/claude-code) oppure [Codex](https://github.com/openai/codex), installato e collegato al tuo account. Il resto dell'app funziona anche senza.
+The AI assistant needs [Claude Code](https://docs.claude.com/en/docs/claude-code) or [Codex](https://github.com/openai/codex), installed and signed in to your account. The rest of the app works without them.
 
-## Come si usa
+## How to use it
 
-1. **Primo avvio.** Scegli le cartelle che contengono i tuoi progetti. PolyContext propone quelle che trova.
-2. **Dashboard.** Guarda quanto pesa ogni app, quali skill sono caricate due volte e dove le copie divergono.
-3. **Inventario e MCP Profiler.** Apri un elemento per vedere dove sta, chi lo carica e quanti token costa. Misura i server MCP con un clic.
-4. **Progetti.** Per ogni repo: cosa è acceso, cosa conviene spegnere e quanti token risparmi.
-5. **Sincronizzazione.** Porta nell'archivio le skill e i server MCP sparsi. Ogni modifica arriva come **piano**: guardi l'anteprima, scegli le operazioni e applichi.
-6. **Poly.** Chiedi per esempio *«quali skill non uso mai?»* o premi **Analizza**. L'assistente prepara un piano nella chat, e lo applichi solo tu.
+1. **First launch.** Pick the folders that contain your projects. PolyContext suggests the ones it finds.
+2. **Dashboard.** See how much each app weighs, which skills are loaded twice and where copies have diverged.
+3. **Inventory and MCP Profiler.** Open an item to see where it lives, who loads it and how many tokens it costs. Measure MCP servers in one click.
+4. **Projects.** For each repo: what's on, what's worth turning off and how many tokens you save.
+5. **Sync.** Bring scattered skills and MCP servers into the library. Every change comes as a **plan**: you check the preview, pick the operations and apply.
+6. **Poly.** Ask, for example, *"which skills do I never use?"* or press **Analyze**. The assistant prepares a plan in the chat, and only you apply it. Plans still to decide are listed at the bottom of the chat, where you can apply several, or all, at once.
 
-L'app resta nella tray e ripete la scansione ogni 30 minuti. Se la scansione parte mentre lavori altrove, Poly, la mascotte, compare in un angolo dello schermo e ti dice cosa ha trovato.
+The interface is available in English and Italian: it follows your system language and can be changed in Settings.
 
-## Sicurezza
+The app stays in the tray and rescans every 30 minutes. If a scan starts while you're working elsewhere, Poly, the mascot, pops up in a corner of the screen and tells you what it found.
 
-PolyContext tocca file che usi tutti i giorni, quindi segue regole rigide:
+## Safety
 
-- **Niente scritture senza un piano approvato.** Ogni modifica si vede prima in anteprima. Quello che verrebbe sovrascritto finisce in un backup, che si ripristina dalla UI.
-- **La scansione non avvia processi.** Li avviano solo il profiler MCP e l'assistente, e sempre su una tua azione.
-- **L'assistente propone, PolyContext applica.** Poly gira isolato: non vede i tuoi plugin, le tue skill o i tuoi server MCP e non scrive file. Può solo proporre un piano, che compare nella chat in anteprima. Quando premi Applica, è PolyContext a eseguirlo, con il backup di ciò che cambia.
-- **I segreti non vengono salvati.** Valori di `env`, header e token sono mascherati nei log e nella UI. L'archivio contiene solo i nomi delle variabili d'ambiente.
-- **Le conversazioni non vengono lette.** Dalle cronologie delle chat prende solo i nomi delle skill, le cartelle e gli orari.
-- **I file di Orca sono in sola lettura.**
+PolyContext touches files you use every day, so it follows strict rules:
 
-## Sviluppo
+- **No writes without an approved plan.** Every change shows up in a preview first. Whatever would be overwritten goes into a backup you can restore from the UI.
+- **Scanning never starts processes.** Only the MCP profiler and the assistant do, and always on your action.
+- **The assistant proposes, PolyContext applies.** Poly runs isolated: it doesn't see your plugins, skills or MCP servers and doesn't write files. It can only propose a plan, which appears in the chat as a preview. When you press Apply, PolyContext carries it out, backing up whatever changes.
+- **Secrets are never stored.** `env` values, headers and tokens are masked in logs and in the UI. The library holds only environment variable names.
+- **Conversations are never read.** From chat histories it takes only skill names, folders and timestamps.
+- **Orca's files are read-only.**
 
-Requisiti: Node.js 22 o più recente e npm.
+## Development
+
+Requirements: Node.js 22 or newer and npm.
 
 ```bash
 git clone https://github.com/MarcorOnline/polycontext-ai-manager.git
@@ -93,25 +97,27 @@ npm install
 npm run dev
 ```
 
-| Comando | Cosa fa |
+| Command | What it does |
 |---|---|
-| `npm run dev` | Avvia l'app in sviluppo, con hot reload |
-| `npm test` | Test con vitest, su una home finta |
-| `npm run typecheck` | Controllo dei tipi di main, preload e renderer |
-| `npm run scan` | Scansione da terminale, senza UI |
-| `npm run sync:dry` | Anteprima della sincronizzazione sui percorsi reali, senza applicare nulla |
-| `npm run dist` | Crea l'installer |
+| `npm run dev` | Starts the app in development, with hot reload |
+| `npm test` | vitest tests, on a fake home |
+| `npm run typecheck` | Type checks main, preload and renderer |
+| `npm run scan` | Scan from the terminal, no UI |
+| `npm run sync:dry` | Sync preview on the real paths, without applying anything |
+| `npm run dist` | Builds the installer |
 
 Stack: Electron, React 19, TypeScript, Vite, vitest, Claude Agent SDK, MCP SDK.
 
-Architettura e scelte di progetto sono in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), gli interruttori per progetto in [`docs/INTERRUTTORI.md`](docs/INTERRUTTORI.md). Le regole per chi contribuisce, persone e agenti AI, sono in [`AGENTS.md`](AGENTS.md).
+Work happens on `develop`; every push to `main` publishes a release for the version in `package.json`. UI text lives in the code in both languages, as `tr('italiano', 'English')`.
 
-## Licenza
+Architecture and design decisions are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), per-project switches in [`docs/INTERRUTTORI.md`](docs/INTERRUTTORI.md), and the rules for contributors, people and AI agents alike, in [`AGENTS.md`](AGENTS.md). These docs are in Italian for now.
+
+## License
 
 [MIT](LICENSE) © 2026 Marco Rinaldi
 
 ---
 
 <div align="center">
-<sub>PolyContext è un progetto indipendente, non affiliato ad Anthropic, OpenAI o Orca.</sub>
+<sub>PolyContext is an independent project, not affiliated with Anthropic, OpenAI or Orca.</sub>
 </div>

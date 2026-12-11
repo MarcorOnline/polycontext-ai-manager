@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
+import { tr } from '@shared/i18n'
 import { ALL_APPS, APP_LABELS, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location, type SyncApplyResult, type SyncPlan } from '@shared/types'
 import type { Ctx } from '../App'
 import { PlanModal, ResultNote } from './SyncView'
-import { entityWeight, fmtTokens, instanceWeight, instMap, KIND_LABEL, locMap, mcpUseCounts, mcpUseOf, relTime, skillUseCounts, STATUS_LABEL, usageName } from '../lib/model'
+import { entityWeight, fmtTokens, instanceWeight, instMap, KIND_LABEL, locMap, mcpUseCounts, mcpUseOf, reasonText, relTime, skillUseCounts, STATUS_LABEL, usageName } from '../lib/model'
 import { AskButton } from '../copilot/AskButton'
 import { askEntity } from '../copilot/prompts'
 
-const LEVEL_LABEL: Record<Level, string> = { machine: 'macchina', user: 'utente', project: 'progetto' }
+const LEVEL_LABEL: Record<Level, string> = { machine: tr('macchina', 'machine'), user: tr('utente', 'user'), project: tr('progetto', 'project') }
 
 export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const initStatus = ctx.filter?.startsWith('status:') ? ctx.filter.slice(7) : ''
@@ -25,7 +26,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const { setFocus } = ctx
   useEffect(() => {
     const e = open ? inv.entities.find((x) => x.key === open) : undefined
-    setFocus(e ? `elemento aperto: ${KIND_LABEL[e.kind].toLowerCase()} ${e.kind === 'instructions' ? (insts.get(e.instanceIds[0])?.path ?? e.name) : e.name} (${STATUS_LABEL[e.status].toLowerCase()})` : undefined)
+    setFocus(e ? `${tr('elemento aperto', 'open item')}: ${KIND_LABEL[e.kind].toLowerCase()} ${e.kind === 'instructions' ? (insts.get(e.instanceIds[0])?.path ?? e.name) : e.name} (${STATUS_LABEL[e.status].toLowerCase()})` : undefined)
   }, [open, inv, insts, setFocus])
 
   const levelsOf = (e: Entity) => new Set(e.instanceIds.map((id) => locs.get(insts.get(id)?.locationId ?? '')?.level))
@@ -44,9 +45,9 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
     <div className="stack">
       {uninstall.ui}
       <div className="filters">
-        <input placeholder="Cerca per nome…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input placeholder={tr('Cerca per nome…', 'Search by name…')} value={q} onChange={(e) => setQ(e.target.value)} />
         <select value={kind} onChange={(e) => setKind(e.target.value as ItemKind | '')}>
-          <option value="">Tutti i tipi</option>
+          <option value="">{tr('Tutti i tipi', 'All types')}</option>
           {Object.entries(KIND_LABEL).map(([k, v]) => (
             <option key={k} value={k}>
               {v}
@@ -54,7 +55,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
           ))}
         </select>
         <select value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="">Tutti gli stati</option>
+          <option value="">{tr('Tutti gli stati', 'All statuses')}</option>
           {Object.entries(STATUS_LABEL).map(([k, v]) => (
             <option key={k} value={k}>
               {v}
@@ -62,7 +63,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
           ))}
         </select>
         <select value={app} onChange={(e) => setApp(e.target.value as AppId | '')}>
-          <option value="">Tutte le app</option>
+          <option value="">{tr('Tutte le app', 'All apps')}</option>
           {ALL_APPS.map((a) => (
             <option key={a} value={a}>
               {APP_LABELS[a]}
@@ -70,36 +71,36 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
           ))}
         </select>
         <select value={level} onChange={(e) => setLevel(e.target.value as Level | '')}>
-          <option value="">Tutti i livelli</option>
+          <option value="">{tr('Tutti i livelli', 'All levels')}</option>
           {Object.entries(LEVEL_LABEL).map(([k, v]) => (
             <option key={k} value={k}>
               {v}
             </option>
           ))}
         </select>
-        <label className="row small" title="Skill e MCP locali copiati in più progetti, o generali con copie locali: da portare fuori">
+        <label className="row small" title={tr('Skill e MCP locali copiati in più progetti, o generali con copie locali: da portare fuori', 'Local skills and MCP servers copied into several projects, or general ones with local copies: worth moving out')}>
           <input type="checkbox" checked={spreadOnly} onChange={(e) => setSpreadOnly(e.target.checked)} />
-          copiati in più posti
+          {tr('copiati in più posti', 'copied in several places')}
         </label>
-        <span className="muted small">{rows.length} elementi</span>
+        <span className="muted small">{tr(`${rows.length} elementi`, `${rows.length} ${rows.length === 1 ? 'item' : 'items'}`)}</span>
       </div>
 
       <table className="table">
         <thead>
           <tr>
-            <th>Nome</th>
-            <th>Tipo</th>
-            <th>Stato</th>
+            <th>{tr('Nome', 'Name')}</th>
+            <th>{tr('Tipo', 'Type')}</th>
+            <th>{tr('Stato', 'Status')}</th>
             {ALL_APPS.map((a) => (
               <th key={a} className="center" title={APP_LABELS[a]}>
                 {APP_LABELS[a].replace(' Desktop', '')}
               </th>
             ))}
-            <th className="num">Token</th>
-            <th className="num" title={ctx.usage ? `Sessioni di Claude, Orca e Codex che hanno usato la skill, o chiamato il server MCP, negli ultimi ${ctx.usage.days} giorni` : 'Lettura delle cronologie in corso…'}>
-              Usi
+            <th className="num">{tr('Token', 'Tokens')}</th>
+            <th className="num" title={ctx.usage ? tr(`Sessioni di Claude, Orca e Codex che hanno usato la skill, o chiamato il server MCP, negli ultimi ${ctx.usage.days} giorni`, `Claude, Orca and Codex sessions that used the skill, or called the MCP server, in the last ${ctx.usage.days} days`) : tr('Lettura delle cronologie in corso…', 'Reading chat histories…')}>
+              {tr('Usi', 'Uses')}
             </th>
-            <th className="num">Copie</th>
+            <th className="num">{tr('Copie', 'Copies')}</th>
           </tr>
         </thead>
         <tbody>
@@ -122,15 +123,15 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                   {ALL_APPS.map((a) => (
                     <td key={a} className="center">
                       {e.apps.includes(a) ? (
-                        <span className="check" title="accesa">●</span>
+                        <span className="check" title={tr('accesa', 'on')}>●</span>
                       ) : presentIn(e, insts, locs).has(a) ? (
-                        <span className="off" title="presente ma spenta">○</span>
+                        <span className="off" title={tr('presente ma spenta', 'present but off')}>○</span>
                       ) : (
                         <span className="muted">·</span>
                       )}
                     </td>
                   ))}
-                  <td className="num">{w ? fmtTokens(w.openai) :e.kind === 'mcp' ? <span className="muted">da misurare</span> : '—'}</td>
+                  <td className="num">{w ? fmtTokens(w.openai) :e.kind === 'mcp' ? <span className="muted">{tr('da misurare', 'to measure')}</span> : '—'}</td>
                   <td className="num">
                     {e.kind !== 'skill' && e.kind !== 'mcp' ? '' : !ctx.usage ? <span className="muted">…</span> : e.kind === 'skill' ? <UseCell u={uses.get(usageName(e.name))} /> : ctx.usage.mcp ? <UseCell u={mcpUseOf(mcpUses, e.name, e.instanceIds.map((id) => insts.get(id)?.source).find((x) => x?.startsWith('plugin:')))} /> : ''}
                   </td>
@@ -142,12 +143,12 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       <table className="table inner">
                         <thead>
                           <tr>
-                            <th>Dove</th>
-                            <th>Livello</th>
-                            <th>Percorso</th>
-                            <th>Attivo</th>
-                            <th className="num">Sempre</th>
-                            <th className="num">Su richiesta</th>
+                            <th>{tr('Dove', 'Where')}</th>
+                            <th>{tr('Livello', 'Level')}</th>
+                            <th>{tr('Percorso', 'Path')}</th>
+                            <th>{tr('Attivo', 'Active')}</th>
+                            <th className="num">{tr('Sempre', 'Always')}</th>
+                            <th className="num">{tr('Su richiesta', 'On demand')}</th>
                             <th>Hash</th>
                           </tr>
                         </thead>
@@ -160,12 +161,12 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                               <tr key={id}>
                                 <td>
                                   {l.label}
-                                  {l.readonly && <span className="tag ro">sola lettura</span>}
+                                  {l.readonly && <span className="tag ro">{tr('sola lettura', 'read-only')}</span>}
                                   {i.source && <div className="muted small">{i.source}</div>}
                                   {(i.origin || i.tracked) && (
                                     <div>
                                       {i.origin && <span className="tag">{i.origin}</span>}
-                                      {i.tracked && <span className="tag" title="Versionata in git: toglierla dal repo è una modifica da committare">in git</span>}
+                                      {i.tracked && <span className="tag" title={tr('Versionata in git: toglierla dal repo è una modifica da committare', 'Tracked in git: removing it from the repo is a change to commit')}>in git</span>}
                                     </div>
                                   )}
                                   <div className="muted small">{l.consumers.map((c) => APP_LABELS[c]).join(' · ')}</div>
@@ -176,14 +177,14 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                                     {shortPath(i.path)}
                                   </button>
                                   {i.linked && <div className="muted small">→ {shortPath(i.realPath)}</div>}
-                                  {i.imports && i.imports.length > 0 && <div className="muted small">importa: {i.imports.map(shortPath).join(' → ')}</div>}
+                                  {i.imports && i.imports.length > 0 && <div className="muted small">{tr('importa', 'imports')}: {i.imports.map(shortPath).join(' → ')}</div>}
                                   {i.mcp && (
                                     <div className="muted small mono">
                                       {i.mcp.transport} · {i.mcp.url ?? [i.mcp.command, ...(i.mcp.args ?? [])].join(' ')}
                                     </div>
                                   )}
                                 </td>
-                                <td>{i.enabled ? 'sì' : <span title={i.disabledReason}>no{i.disabledReason ? ` — ${i.disabledReason}` : ''}</span>}</td>
+                                <td>{i.enabled ? tr('sì', 'yes') : <span title={reasonText(i.disabledReason)}>no{i.disabledReason ? ` — ${reasonText(i.disabledReason)}` : ''}</span>}</td>
                                 <td className="num">{iw ? fmtTokens(iw.openai) : '—'}</td>
                                 <td className="num">{i.onDemandWeight ? fmtTokens(i.onDemandWeight.openai) : '—'}</td>
                                 <td className="mono small">{i.contentHash.slice(0, 8)}</td>
@@ -195,15 +196,15 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       {e.kind === 'plugin' && e.instanceIds.some((id) => insts.get(id)?.locationId.startsWith('user:claude:plugins:')) && (
                         <div className="row">
                           <button className="btn small ghost" disabled={uninstall.busy} onClick={() => uninstall.preview(e.name)}>
-                            Disinstalla da Claude…
+                            {tr('Disinstalla da Claude…', 'Uninstall from Claude…')}
                           </button>
-                          <span className="muted small">Anteprima con un'operazione per installazione. Applicandola PolyContext esegue claude plugin uninstall, dopo il backup dei file che cambia.</span>
+                          <span className="muted small">{tr("Anteprima con un'operazione per installazione. Applicandola PolyContext esegue claude plugin uninstall, dopo il backup dei file che cambia.", 'Preview with one operation per install. When applied, PolyContext runs claude plugin uninstall after backing up the files it changes.')}</span>
                         </div>
                       )}
                       {(e.status === 'divergent' || e.status === 'duplicate') && (
                         <div className="row">
-                          <AskButton onAsk={() => ctx.ask(askEntity(inv, e))} label="Chiedi a Poly di risolvere" />
-                          <span className="muted small">{e.status === 'divergent' ? 'Confronta le copie e propone quale tenere.' : 'Valuta se portarlo nell’archivio e collegare le cartelle.'}</span>
+                          <AskButton onAsk={() => ctx.ask(askEntity(inv, e))} label={tr('Chiedi a Poly di risolvere', 'Ask Poly to fix')} />
+                          <span className="muted small">{e.status === 'divergent' ? tr('Confronta le copie e propone quale tenere.', 'Compares the copies and suggests which one to keep.') : tr('Valuta se portarlo nell’archivio e collegare le cartelle.', 'Checks whether to move it into the library and link the folders.')}</span>
                         </div>
                       )}
                       {e.kind === 'skill' && insts.get(e.instanceIds[0])?.description && (
@@ -217,8 +218,8 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
           })}
         </tbody>
       </table>
-      {rows.length > 500 && <div className="muted small">Mostrati i primi 500: restringi i filtri.</div>}
-      <p className="muted small">Colonna Token: o200k (Codex); per Claude vedi la Dashboard e il profiler MCP.</p>
+      {rows.length > 500 && <div className="muted small">{tr('Mostrati i primi 500: restringi i filtri.', 'Showing the first 500: narrow the filters.')}</div>}
+      <p className="muted small">{tr('Colonna Token: o200k (Codex); per Claude vedi la Dashboard e il profiler MCP.', 'Tokens column: o200k (Codex); for Claude see the Dashboard and the MCP profiler.')}</p>
     </div>
   )
 }
@@ -295,19 +296,27 @@ function ScopeTags({ e, insts, locs }: { e: Entity; insts: Map<string, Instance>
   const projects = [...new Set(local.map((i) => locs.get(i.locationId)?.project ?? ''))].filter(Boolean)
   const name = (p: string) => p.split(/[\/]/).pop()
   const plugins = [...new Set(general.map((i) => (i.source?.startsWith('plugin:') ? i.source.slice(7).split('@')[0] : '')))].filter(Boolean)
-  const origins = [...new Set(local.map((i) => i.origin?.replace(/, modificata$/, '')).filter(Boolean))]
+  const origins = [...new Set(local.map((i) => i.origin?.replace(/, (modificata|modified)$/, '')).filter(Boolean))]
   const tracked = local.some((i) => i.tracked)
   let tag: { cls: string; label: string; title: string }
   if (!general.length)
     tag =
       projects.length > 1
-        ? { cls: 'scope spread', label: `locale · ${projects.length} progetti`, title: `Copiata in ${projects.map(name).join(', ')}: si può portare fuori, una copia invece di ${projects.length}` }
-        : { cls: 'scope local', label: `locale · ${name(projects[0] ?? '')}`, title: 'Solo in questo progetto' }
+        ? {
+            cls: 'scope spread',
+            label: tr(`locale · ${projects.length} progetti`, `local · ${projects.length} projects`),
+            title: tr(`Copiata in ${projects.map(name).join(', ')}: si può portare fuori, una copia invece di ${projects.length}`, `Copied into ${projects.map(name).join(', ')}: can be moved out, one copy instead of ${projects.length}`)
+          }
+        : { cls: 'scope local', label: `${tr('locale', 'local')} · ${name(projects[0] ?? '')}`, title: tr('Solo in questo progetto', 'Only in this project') }
   else {
-    const base = plugins.length && general.every((i) => i.source?.startsWith('plugin:')) ? `plugin ${plugins.join(', ')}` : 'generale'
+    const base = plugins.length && general.every((i) => i.source?.startsWith('plugin:')) ? `plugin ${plugins.join(', ')}` : tr('generale', 'general')
     tag = projects.length
-      ? { cls: 'scope spread', label: `${base} + ${projects.length} ${projects.length > 1 ? 'copie locali' : 'copia locale'}`, title: `Esiste anche in ${projects.map(name).join(', ')}: le app vedono più versioni con lo stesso nome` }
-      : { cls: 'scope general', label: base, title: 'Installata per l’utente: vale in tutti i progetti' }
+      ? {
+          cls: 'scope spread',
+          label: `${base} + ${projects.length} ${projects.length > 1 ? tr('copie locali', 'local copies') : tr('copia locale', 'local copy')}`,
+          title: tr(`Esiste anche in ${projects.map(name).join(', ')}: le app vedono più versioni con lo stesso nome`, `Also in ${projects.map(name).join(', ')}: apps see several versions with the same name`)
+        }
+      : { cls: 'scope general', label: base, title: tr('Installata per l’utente: vale in tutti i progetti', 'Installed for the user: applies to all projects') }
   }
   return (
     <>
@@ -315,12 +324,12 @@ function ScopeTags({ e, insts, locs }: { e: Entity; insts: Map<string, Instance>
         {tag.label}
       </span>
       {origins.map((o) => (
-        <span key={o} className="tag" title="Chi l'ha installata">
+        <span key={o} className="tag" title={tr("Chi l'ha installata", 'Who installed it')}>
           {o}
         </span>
       ))}
       {tracked && (
-        <span className="tag" title="Almeno una copia locale è versionata in git">
+        <span className="tag" title={tr('Almeno una copia locale è versionata in git', 'At least one local copy is tracked in git')}>
           in git
         </span>
       )}
@@ -330,7 +339,7 @@ function ScopeTags({ e, insts, locs }: { e: Entity; insts: Map<string, Instance>
 
 function UseCell({ u }: { u?: { n: number; last: string } }) {
   if (!u) return <span className="muted">0</span>
-  return <span title={`ultimo uso ${relTime(u.last)}`}>{u.n}</span>
+  return <span title={`${tr('ultimo uso', 'last used')} ${relTime(u.last)}`}>{u.n}</span>
 }
 
 export function shortPath(p: string): string {

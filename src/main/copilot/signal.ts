@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { tr } from '@shared/i18n'
 import type { AdoptCandidate, CopilotSignal, SuggestionsResult } from '@shared/types'
 
 /**
@@ -54,15 +55,24 @@ export function computeSignal(sugg: SuggestionsResult, cands: AdoptCandidate[], 
   ]
   const ids = groups.flatMap((g) => g.ids)
   const [fDup, fRepo, fUser, fAdopt] = groups.map((g) => g.fresh.length)
-  const tag = (fresh: number, all: number) => (last && fresh < all ? ` (${fresh} nuovi)` : '')
+  const tag = (fresh: number, all: number) => (last && fresh < all ? tr(` (${fresh} nuovi)`, ` (${fresh} new)`) : '')
   const reasons: string[] = []
-  if (dup.length) reasons.push(`${plural(dup.length, 'skill doppia', 'skill doppie')} nei progetti, con lo stesso nome di una skill di un plugin acceso lì${tag(fDup, dup.length)}`)
+  if (dup.length) {
+    const n = plural(dup.length, tr('skill doppia', 'duplicate skill'), tr('skill doppie', 'duplicate skills'))
+    reasons.push(tr(`${n} nei progetti, con lo stesso nome di una skill di un plugin acceso lì`, `${n} in projects, with the same name as a skill of a plugin that is on there`) + tag(fDup, dup.length))
+  }
   if (repo.length) {
     const repos = new Set(repo.map((x) => x.repo)).size
-    reasons.push(`${plural(repo.length, 'suggerimento', 'suggerimenti')} in ${plural(repos, 'progetto', 'progetti')}${tag(fRepo, repo.length)}`)
+    reasons.push(`${plural(repo.length, tr('suggerimento', 'suggestion'), tr('suggerimenti', 'suggestions'))} in ${plural(repos, tr('progetto', 'project'), tr('progetti', 'projects'))}${tag(fRepo, repo.length)}`)
   }
-  if (user.length) reasons.push(`${plural(user.length, 'elemento mai usato', 'elementi mai usati')} in nessun repo, da spegnere per l'utente${tag(fUser, user.length)}`)
-  if (adopt.length) reasons.push(`${plural(adopt.length, 'candidato', 'candidati')} all'adozione, copie dello stesso elemento in più posti${tag(fAdopt, adopt.length)}`)
+  if (user.length) {
+    const n = plural(user.length, tr('elemento mai usato', 'item never used'), tr('elementi mai usati', 'items never used'))
+    reasons.push(tr(`${n} in nessun repo, da spegnere per l'utente`, `${n} in any repo, to turn off for the user`) + tag(fUser, user.length))
+  }
+  if (adopt.length) {
+    const n = plural(adopt.length, tr('candidato', 'adoption candidate'), tr('candidati', 'adoption candidates'))
+    reasons.push(tr(`${n} all'adozione, copie dello stesso elemento in più posti`, `${n}, copies of the same item in several places`) + tag(fAdopt, adopt.length))
+  }
   const fresh = fDup + fRepo + fUser + fAdopt
   const level = fDup > 0 || fAdopt > 0 || fRepo + fUser >= WORTH_SUGGESTIONS ? 'worth' : fresh > 0 ? 'low' : 'none'
   return { level, items: ids.length, fresh, reasons, ...(last ? { lastAnalysis: last.at } : {}), computedAt: now.toISOString(), ids }
@@ -71,8 +81,13 @@ export function computeSignal(sugg: SuggestionsResult, cands: AdoptCandidate[], 
 /** Il messaggio del pulsante Analizza: lo vede anche l'utente, nella chat. */
 export function analysisPrompt(s: CopilotSignal): string {
   return [
-    'Analizza la mia configurazione e dimmi quali ottimizzazioni valgono di più.',
-    s.reasons.length ? `PolyContext ha già trovato, senza agente:\n${s.reasons.map((r) => `- ${r}`).join('\n')}` : 'PolyContext non ha trovato suggerimenti nuovi: guarda tu pesi, uso e duplicati.',
-    'Mettile in ordine di utilità (token risparmiati, rischio, quanto spesso uso quei progetti) e per ognuna di\' cosa faresti e perché. Se vedi uno schema che torna in più progetti, proponi una regola per rules.yaml invece di tanti interruttori. Non preparare piani finché non ti dico quali vuoi.'
+    tr('Analizza la mia configurazione e dimmi quali ottimizzazioni valgono di più.', 'Analyze my configuration and tell me which optimizations are worth the most.'),
+    s.reasons.length
+      ? tr(`PolyContext ha già trovato, senza agente:\n${s.reasons.map((r) => `- ${r}`).join('\n')}`, `PolyContext already found, without an agent:\n${s.reasons.map((r) => `- ${r}`).join('\n')}`)
+      : tr('PolyContext non ha trovato suggerimenti nuovi: guarda tu pesi, uso e duplicati.', 'PolyContext found no new suggestions: look at weights, usage and duplicates yourself.'),
+    tr(
+      'Mettile in ordine di utilità (token risparmiati, rischio, quanto spesso uso quei progetti) e per ognuna di\' cosa faresti e perché. Se vedi uno schema che torna in più progetti, proponi una regola per rules.yaml invece di tanti interruttori. Non preparare piani finché non ti dico quali vuoi.',
+      'Rank them by usefulness (tokens saved, risk, how often I use those projects) and for each one say what you would do and why. If you see a pattern that repeats across projects, propose a rule for rules.yaml instead of many switches. Don\'t prepare plans until I tell you which ones I want.'
+    )
   ].join('\n\n')
 }

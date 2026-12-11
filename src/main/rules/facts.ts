@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { RuleWhen } from '@shared/types'
 import { exists } from '../core/fsutil'
 import { globRe, hasWildcard } from './rules'
+import { tr } from '@shared/i18n'
 
 /** Profondità massima per files con * ed extensions: abbastanza per src/<area>/<file>, senza attraversare i progetti interi. */
 const MAX_DEPTH = 4
@@ -28,7 +29,7 @@ export class RepoFacts {
       const p = repo.replace(/\\/g, '/')
       const hit = w.path.find((g) => globRe(g).test(p))
       if (!hit) return undefined
-      found.push(`percorso ${hit}`)
+      found.push(tr(`percorso ${hit}`, `path ${hit}`))
     }
     if (w.files) {
       let hit: string | undefined
@@ -42,13 +43,13 @@ export class RepoFacts {
         if (hit) break
       }
       if (!hit) return undefined
-      found.push(`c'è ${hit}`)
+      found.push(tr(`c'è ${hit}`, `has ${hit}`))
     }
     if (w.extensions) {
       const files = await this.walk(repo)
       const hit = w.extensions.find((e) => files.some((f) => f.toLowerCase().endsWith(`.${e}`)))
       if (!hit) return undefined
-      found.push(`file .${hit}`)
+      found.push(tr(`file .${hit}`, `.${hit} files`))
     }
     if (w.keywords) {
       const texts = await this.read(repo)

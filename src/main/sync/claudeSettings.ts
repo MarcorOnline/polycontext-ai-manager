@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { tr } from '@shared/i18n'
 import type { RepoScopeApp, RepoScopeItem } from '@shared/types'
 import { exists } from '../core/fsutil'
 import { readJsonPath } from './mcp'
@@ -24,7 +25,7 @@ export async function claudeSettingValues<T>(dir: string, keyPath: string[], pic
 export const pickBool = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined)
 export const pickString = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 
-const TEAM = ' (file condiviso nel repo: vale per tutto il team)'
+const team = (): string => tr(' (file condiviso nel repo: vale per tutto il team)', ' (file shared in the repo: applies to the whole team)')
 
 export interface ClaudeSettingOpts<T> {
   itemKey: string
@@ -45,7 +46,7 @@ export interface ClaudeSettingOpts<T> {
 export async function claudeSettingEdits<T>(c: ScopeCtx, layout: GitLayout, dir: string, o: ClaudeSettingOpts<T>): Promise<PlannedEdit[]> {
   const f = claudeFiles(dir)
   const v = await claudeSettingValues(dir, o.keyPath, o.pick)
-  const team = (file: string) => (file === f.shared ? TEAM : '')
+  const teamNote = (file: string) => (file === f.shared ? team() : '')
   const out: PlannedEdit[] = []
   if (o.want === undefined) {
     for (const [file, cur] of [
@@ -53,17 +54,17 @@ export async function claudeSettingEdits<T>(c: ScopeCtx, layout: GitLayout, dir:
       [f.shared, v.shared]
     ] as const)
       if (cur !== undefined && (!o.removeOnly || o.removeOnly(cur)))
-        out.push({ op: 'repo', itemKey: o.itemKey, auto: !!o.auto, edit: { kind: 'json', file, keyPath: o.keyPath, value: undefined }, detail: `${o.text(undefined, c.short(file))}${team(file)}` })
+        out.push({ op: 'repo', itemKey: o.itemKey, auto: !!o.auto, edit: { kind: 'json', file, keyPath: o.keyPath, value: undefined }, detail: `${o.text(undefined, c.short(file))}${teamNote(file)}` })
   } else if ((v.local ?? v.shared) !== o.want) {
     const file = o.personal || v.local !== undefined ? f.local : v.shared !== undefined ? f.shared : f.local
     const ex = (await exists(file)) ? undefined : excludeRef(layout, dir, file)
-    const over = o.personal && v.shared !== undefined && v.shared !== o.want ? `: vince su settings.json, che resta com'è` : ''
+    const over = o.personal && v.shared !== undefined && v.shared !== o.want ? tr(`: vince su settings.json, che resta com'è`, `: overrides settings.json, which stays as it is`) : ''
     out.push({
       op: 'repo',
       itemKey: o.itemKey,
       auto: !!o.auto,
       edit: { kind: 'json', file, keyPath: o.keyPath, value: o.want, exclude: ex },
-      detail: `${o.text(o.want, c.short(file))}${team(file)}${over}${ex ? ', file nuovo escluso da git' : ''}`
+      detail: `${o.text(o.want, c.short(file))}${teamNote(file)}${over}${ex ? tr(', file nuovo escluso da git', ', new file excluded from git') : ''}`
     })
   }
   return out
@@ -71,7 +72,11 @@ export async function claudeSettingEdits<T>(c: ScopeCtx, layout: GitLayout, dir:
 
 /** Testi per skillOverrides di una skill. */
 export const skillText = (name: string) => (want: string | undefined, file: string) =>
-  want === undefined ? `Togli l'eccezione per la skill ${name} da ${file}: per Claude torna il default` : `${want === 'off' ? 'Spegni' : 'Accendi'} la skill ${name} per Claude in ${file} (skillOverrides)`
+  want === undefined
+    ? tr(`Togli l'eccezione per la skill ${name} da ${file}: per Claude torna il default`, `Remove the exception for the ${name} skill from ${file}: Claude goes back to the default`)
+    : want === 'off'
+      ? tr(`Spegni la skill ${name} per Claude in ${file} (skillOverrides)`, `Turn off the ${name} skill for Claude in ${file} (skillOverrides)`)
+      : tr(`Accendi la skill ${name} per Claude in ${file} (skillOverrides)`, `Turn on the ${name} skill for Claude in ${file} (skillOverrides)`)
 
 /**
  * Skill fuori dall'archivio con un'eccezione on/off nei settings del repo, o spente per l'utente (skillOverrides "off" in ~/.claude/settings.json):
@@ -105,11 +110,11 @@ export async function outsideSkillItems(c: ScopeCtx, layout: GitLayout): Promise
     const differs = perDir.slice(1).some((d) => (d.local[name] ?? d.shared[name]) !== value)
     const apps: RepoScopeApp[] = [
       value === undefined
-        ? { app: 'claude', state: 'ok', detail: "spenta per l'utente (skillOverrides in ~/.claude/settings.json)" }
-        : { app: 'claude', state: differs ? 'align' : 'ok', detail: differs ? 'un worktree ha un valore diverso' : `${value === 'on' ? 'accesa' : 'spenta'} in ${where}` }
+        ? { app: 'claude', state: 'ok', detail: tr("spenta per l'utente (skillOverrides in ~/.claude/settings.json)", 'off for the user (skillOverrides in ~/.claude/settings.json)') }
+        : { app: 'claude', state: differs ? 'align' : 'ok', detail: differs ? tr('un worktree ha un valore diverso', 'a worktree has a different value') : value === 'on' ? tr(`accesa in ${where}`, `on in ${where}`) : tr(`spenta in ${where}`, `off in ${where}`) }
     ]
     if ((await readSkillToggle(codexCfg, name).catch(() => undefined)) === false)
-      apps.push({ app: 'codex', state: 'unsupported', detail: "per Codex è spenta per l'utente ([[skills.config]]): un repo non può riaccenderla" })
+      apps.push({ app: 'codex', state: 'unsupported', detail: tr("per Codex è spenta per l'utente ([[skills.config]]): un repo non può riaccenderla", 'for Codex it is off for the user ([[skills.config]]): a repo cannot turn it back on') })
     items.push({ key: `skill:${name}`, kind: 'skill', name, default: dflt, override: value as 'on' | 'off' | undefined, active: value ? value === 'on' : dflt === 'on', apps, outside: true })
   }
   return items

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { tr } from '@shared/i18n'
 
 /**
  * Chi ha installato una skill di progetto, letto dai file che lasciano gli installatori:
@@ -80,7 +81,7 @@ export async function skillOrigin(dir: string, skillText: string, project?: stri
 }
 
 export function originText(o: SkillOrigin | undefined): string | undefined {
-  return o && `${o.label}${o.modified ? ', modificata' : ''}`
+  return o && `${o.label}${o.modified ? tr(', modificata', ', modified') : ''}`
 }
 
 /**

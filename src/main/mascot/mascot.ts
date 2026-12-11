@@ -1,7 +1,7 @@
 import { BrowserWindow, screen, type NativeImage } from 'electron'
 import type { ScanPhase } from '@shared/types'
-import { MASCOT_PAGE } from './page'
-import { outcomeState, outcomeText, phaseText, START_TEXT, type MascotState, type ScanOutcome } from './text'
+import { mascotPage } from './page'
+import { outcomeState, outcomeText, phaseText, startText, type MascotState, type ScanOutcome } from './text'
 
 const W = 420
 const H = 175
@@ -37,7 +37,7 @@ export class Mascot {
     this.hideAfter = 0
     this.startedAt = Date.now()
     if (!this.visible) this.create()
-    void this.show('search', START_TEXT)
+    void this.show('search', startText())
   }
 
   phase(p: ScanPhase): void {
@@ -106,7 +106,7 @@ export class Mascot {
     this.win = w
     this.hovering = false
     this.ready = w
-      .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(MASCOT_PAGE)}`)
+      .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(mascotPage())}`)
       .then(() => {
         if (!w.isDestroyed()) w.showInactive()
       })

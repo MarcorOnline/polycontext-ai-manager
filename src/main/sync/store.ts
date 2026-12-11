@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import YAML from 'yaml'
+import { tr } from '@shared/i18n'
 import type { BackupInfo, InstructionsTargetId, ItemDefault, LinkMode, McpTargetId, SkillTargetId, SyncLogEntry } from '@shared/types'
 import { exists } from '../core/fsutil'
 import { inspect, move, removeLink } from './fsops'
@@ -24,13 +25,23 @@ export interface RepoRules {
 }
 
 export const MANIFEST_FILE = 'polycontext.yaml'
-const MANIFEST_HEADER = `# PolyContext: elementi gestiti da questo archivio e dove vengono collegati.
+const manifestHeader = (): string =>
+  tr(
+    `# PolyContext: elementi gestiti da questo archivio e dove vengono collegati.
 # Destinazioni skill: claude (~/.claude/skills), agents (~/.agents/skills: Codex e Orca·Codex), codex (~/.codex/skills).
 # Destinazioni istruzioni: codex-agents (~/.codex/AGENTS.md), claude-md (import in ~/.claude/CLAUDE.md).
 # Destinazioni MCP: mcp-claude (~/.claude.json, anche Orca·Claude), mcp-codex (~/.codex/config.toml, anche Orca·Codex).
 # default: on (acceso ovunque, se manca) oppure off (acceso solo nei repo elencati in repos.<percorso>.on).
 # repos: eccezioni per repo. on accende un elemento spento di default, off spegne uno acceso.
+`,
+    `# PolyContext: items managed by this library and where they are linked.
+# Skill targets: claude (~/.claude/skills), agents (~/.agents/skills: Codex and Orca·Codex), codex (~/.codex/skills).
+# Instructions targets: codex-agents (~/.codex/AGENTS.md), claude-md (import in ~/.claude/CLAUDE.md).
+# MCP targets: mcp-claude (~/.claude.json, also Orca·Claude), mcp-codex (~/.codex/config.toml, also Orca·Codex).
+# default: on (on everywhere, if missing) or off (on only in the repos listed in repos.<path>.on).
+# repos: per-repo exceptions. on turns on an item that is off by default, off turns off one that is on.
 `
+  )
 
 export function emptyManifest(): Manifest {
   return { version: 1, skills: {}, instructions: {}, mcp: {}, repos: {} }
@@ -42,7 +53,7 @@ export async function loadManifest(root: string): Promise<Manifest | null> {
     return { version: 1, skills: raw?.skills ?? {}, instructions: raw?.instructions ?? {}, mcp: raw?.mcp ?? {}, repos: raw?.repos ?? {} }
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw new Error(`${MANIFEST_FILE} non leggibile: ${(e as Error).message}`)
+    throw new Error(tr(`${MANIFEST_FILE} non leggibile: ${(e as Error).message}`, `${MANIFEST_FILE} is not readable: ${(e as Error).message}`))
   }
 }
 
@@ -65,10 +76,12 @@ export async function saveManifest(root: string, m: Manifest): Promise<void> {
         .filter(([, r]) => r.on || r.off)
     )
   }
-  await fs.writeFile(path.join(root, MANIFEST_FILE), MANIFEST_HEADER + YAML.stringify(sorted))
+  await fs.writeFile(path.join(root, MANIFEST_FILE), manifestHeader() + YAML.stringify(sorted))
 }
 
-const README = `# Archivio PolyContext
+const readme = (): string =>
+  tr(
+    `# Archivio PolyContext
 
 Fonte unica di skill, istruzioni e server MCP condivisi fra Claude, Codex e Orca.
 
@@ -79,14 +92,27 @@ Fonte unica di skill, istruzioni e server MCP condivisi fra Claude, Codex e Orca
 
 Puoi modificare i file qui o dalle cartelle delle app: è lo stesso contenuto.
 PolyContext registra ogni modifica con un commit git in questa cartella.
+`,
+    `# PolyContext library
+
+Single source of skills, instructions and MCP servers shared between Claude, Codex and Orca.
+
+- \`skills/<name>/\`: skill sources. The app folders point here with junctions (Windows) or symlinks.
+- \`instructions/AGENTS.md\`: shared global instructions.
+- \`mcp/<name>.yaml\`: MCP servers. No secrets: only the names of the environment variables that hold them.
+- \`${MANIFEST_FILE}\`: what is managed and where it is linked.
+
+You can edit the files here or from the app folders: it is the same content.
+PolyContext records every change with a git commit in this folder.
 `
+  )
 
 /** Crea la struttura dell'archivio e il repository git, se mancano. */
 export async function ensureArchive(root: string): Promise<{ git: boolean }> {
   await fs.mkdir(path.join(root, 'skills'), { recursive: true })
   await fs.mkdir(path.join(root, 'instructions'), { recursive: true })
   await fs.mkdir(path.join(root, 'mcp'), { recursive: true })
-  if (!(await exists(path.join(root, 'README.md')))) await fs.writeFile(path.join(root, 'README.md'), README)
+  if (!(await exists(path.join(root, 'README.md')))) await fs.writeFile(path.join(root, 'README.md'), readme())
   if (!(await exists(path.join(root, MANIFEST_FILE)))) await saveManifest(root, emptyManifest())
   // Byte esatti: niente conversioni di fine riga, altrimenti cambierebbero gli hash delle skill.
   if (!(await exists(path.join(root, '.gitattributes')))) await fs.writeFile(path.join(root, '.gitattributes'), '* -text\n')

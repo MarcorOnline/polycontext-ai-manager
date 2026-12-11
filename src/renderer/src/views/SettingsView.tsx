@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { tr, type LangSetting } from '@shared/i18n'
 import type { CopilotState, Settings } from '@shared/types'
 import type { Ctx } from '../App'
 
@@ -13,7 +14,7 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
     return window.api.onCopilot((e) => 'state' in e && setCopilot((prev) => (prev ? { ...prev, ...e.state } : prev)))
   }, [])
 
-  const save = async (patch: Partial<Settings>, msg = 'Salvato') => {
+  const save = async (patch: Partial<Settings>, msg = tr('Salvato', 'Saved')) => {
     await ctx.saveSettings(patch)
     setSaved(msg)
     setTimeout(() => setSaved(undefined), 1800)
@@ -25,35 +26,60 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
       {saved && <div className="toast">{saved}</div>}
 
       <section>
-        <h2>Cartelle dei progetti</h2>
-        <p className="muted small">Esplorate ricorsivamente, senza seguire link e saltando le cartelle escluse. Ogni modifica avvia una nuova scansione.</p>
+        <h2>{tr('Generale', 'General')}</h2>
+        <div className="form">
+          <label>
+            Lingua / Language
+            <select
+              value={s.language}
+              onChange={async (e) => {
+                await ctx.saveSettings({ language: e.target.value as LangSetting })
+                location.reload()
+              }}
+            >
+              <option value="auto">{tr('Automatica (lingua del sistema)', 'Automatic (system language)')}</option>
+              <option value="it">Italiano</option>
+              <option value="en">English</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section>
+        <h2>{tr('Cartelle dei progetti', 'Project folders')}</h2>
+        <p className="muted small">
+          {tr(
+            'Esplorate ricorsivamente, senza seguire link e saltando le cartelle escluse. Ogni modifica avvia una nuova scansione.',
+            'Explored recursively, without following links and skipping excluded folders. Every change starts a new scan.'
+          )}
+        </p>
         <ul className="rootlist">
           {s.projectRoots.map((r) => (
             <li key={r}>
               <code>{r}</code>
-              <button className="btn small ghost" onClick={() => void save({ projectRoots: s.projectRoots.filter((x) => x !== r) }, 'Cartella rimossa')}>
-                Rimuovi
+              <button className="btn small ghost" onClick={() => void save({ projectRoots: s.projectRoots.filter((x) => x !== r) }, tr('Cartella rimossa', 'Folder removed'))}>
+                {tr('Rimuovi', 'Remove')}
               </button>
             </li>
           ))}
-          {!s.projectRoots.length && <li className="muted">Nessuna cartella: vengono analizzate solo le configurazioni globali.</li>}
+          {!s.projectRoots.length && <li className="muted">{tr('Nessuna cartella: vengono analizzate solo le configurazioni globali.', 'No folders: only global configurations are scanned.')}</li>}
         </ul>
         <button
           className="btn"
           onClick={async () => {
             const picked = await window.api.pickFolders()
-            if (picked.length) await save({ projectRoots: [...s.projectRoots, ...picked] }, 'Cartella aggiunta')
+            if (picked.length) await save({ projectRoots: [...s.projectRoots, ...picked] }, tr('Cartella aggiunta', 'Folder added'))
           }}
         >
-          + Aggiungi cartella…
+          {tr('+ Aggiungi cartella…', '+ Add folder…')}
         </button>
         <div className="form">
           <label>
-            Profondità massima
+            {tr('Profondità massima', 'Max depth')}
             <input type="number" min={1} max={12} defaultValue={s.maxDepth} onBlur={num('maxDepth')} />
           </label>
           <label className="wide">
-            Cartelle escluse (separate da virgola)
+            {tr('Cartelle escluse (separate da virgola)', 'Excluded folders (comma-separated)')}
             <textarea rows={2} value={excludes} onChange={(e) => setExcludes(e.target.value)} />
           </label>
           <button
@@ -67,102 +93,112 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
               })
             }
           >
-            Salva esclusioni
+            {tr('Salva esclusioni', 'Save exclusions')}
           </button>
         </div>
       </section>
 
       <section>
-        <h2>Background e avvio</h2>
+        <h2>{tr('Background e avvio', 'Background and startup')}</h2>
         <div className="form">
           <label>
-            Ri-scansione ogni (minuti)
+            {tr('Ri-scansione ogni (minuti)', 'Rescan every (minutes)')}
             <input type="number" min={5} max={1440} defaultValue={s.scanIntervalMin} onBlur={num('scanIntervalMin')} />
           </label>
           <label className="check">
             <input type="checkbox" checked={s.autostart} onChange={(e) => void save({ autostart: e.target.checked })} />
-            Avvia con il sistema (in tray, priorità bassa)
+            {tr('Avvia con il sistema (in tray, priorità bassa)', 'Start at login (in tray, low priority)')}
           </label>
           <label>
-            Ritardo dopo l’accesso (secondi)
+            {tr('Ritardo dopo l’accesso (secondi)', 'Delay after login (seconds)')}
             <input type="number" min={0} max={1800} defaultValue={s.autostartDelaySec} onBlur={num('autostartDelaySec')} />
           </label>
           <label className="check">
             <input type="checkbox" checked={s.mascot} onChange={(e) => void save({ mascot: e.target.checked })} />
-            Mostra Poly durante le scansioni in background
+            {tr('Mostra Poly durante le scansioni in background', 'Show Poly during background scans')}
           </label>
         </div>
         <p className="muted small">
-          Poly è la mascotte di PolyContext: quando una scansione parte con la finestra chiusa o dietro le altre, compare nell’angolo dello schermo, dice cosa sta
-          guardando e se ha trovato novità, poi sparisce da solo. Un clic su Poly apre PolyContext.
+          {tr(
+            'Poly è la mascotte di PolyContext: quando una scansione parte con la finestra chiusa o dietro le altre, compare nell’angolo dello schermo, dice cosa sta guardando e se ha trovato novità, poi sparisce da solo. Un clic su Poly apre PolyContext.',
+            'Poly is the PolyContext mascot: when a scan starts with the window closed or behind others, it shows up in the corner of the screen, says what it is looking at and whether it found anything new, then goes away on its own. Click Poly to open PolyContext.'
+          )}
         </p>
-        {!ctx.info.isPackaged && <p className="muted small">In sviluppo l’avvio automatico non viene registrato: vale per l’app installata.</p>}
-        <p className="muted small">Chiudere la finestra la nasconde nella tray. Per uscire usa «Esci» dal menu della tray.</p>
+        {!ctx.info.isPackaged && <p className="muted small">{tr('In sviluppo l’avvio automatico non viene registrato: vale per l’app installata.', 'In development, start at login is not registered: it applies to the installed app.')}</p>}
+        <p className="muted small">{tr('Chiudere la finestra la nasconde nella tray. Per uscire usa «Esci» dal menu della tray.', 'Closing the window hides it in the tray. To quit, use “Quit” from the tray menu.')}</p>
       </section>
 
       <section>
-        <h2>Profiler MCP e token</h2>
+        <h2>{tr('Profiler MCP e token', 'MCP Profiler and tokens')}</h2>
         <div className="form">
           <label>
-            Timeout per server (secondi)
+            {tr('Timeout per server (secondi)', 'Timeout per server (seconds)')}
             <input type="number" min={2} max={60} defaultValue={s.mcpTimeoutSec} onBlur={num('mcpTimeoutSec')} />
           </label>
           <label>
-            Fattore stima Claude
+            {tr('Fattore stima Claude', 'Claude estimate factor')}
             <input type="number" step={0.05} min={1} max={2} defaultValue={s.claudeEstimateFactor} onBlur={num('claudeEstimateFactor')} />
           </label>
         </div>
         <p className="muted small">
-          Token Codex con il tokenizer o200k; token Claude stimati come o200k × fattore, segnati con «≈».
+          {tr(
+            'Token Codex con il tokenizer o200k; token Claude stimati come o200k × fattore, segnati con «≈».',
+            'Codex tokens with the o200k tokenizer; Claude tokens estimated as o200k × factor, marked with “≈”.'
+          )}
         </p>
       </section>
 
       <section>
-        <h2>Poly · Assistente AI</h2>
+        <h2>{tr('Poly · Assistente AI', 'Poly · AI Assistant')}</h2>
         <p className="muted small">
-          L’assistente AI usa il Claude Code o il Codex installato su questo computer, con il tuo accesso e il tuo abbonamento: nessuna chiave API. Lavora isolato,
-          senza le tue impostazioni, skill, plugin, hook o server MCP: legge solo i dati di PolyContext e può cercare sul web. Non modifica nulla.
+          {tr(
+            'L’assistente AI usa il Claude Code o il Codex installato su questo computer, con il tuo accesso e il tuo abbonamento: nessuna chiave API. Lavora isolato, senza le tue impostazioni, skill, plugin, hook o server MCP: legge solo i dati di PolyContext e può cercare sul web. Non modifica nulla.',
+            'The AI assistant uses the Claude Code or Codex installed on this computer, with your login and your subscription: no API keys. It works in isolation, without your settings, skills, plugins, hooks or MCP servers: it only reads PolyContext data and can search the web. It changes nothing.'
+          )}
         </p>
         <div className="form">
           <label className="wide">
             {copilot?.engine === 'codex' ? 'Codex' : 'Claude Code'}
             <span className="muted">
               {!copilot || copilot.status === 'checking'
-                ? 'si cerca quando apri l’assistente AI'
+                ? tr('si cerca quando apri l’assistente AI', 'looked up when you open the AI assistant')
                 : copilot.bin
-                  ? `${copilot.bin.path}${copilot.bin.version ? ` · versione ${copilot.bin.version}` : ''}${copilot.fix === 'login' ? ' · accesso da fare' : ''}`
+                  ? `${copilot.bin.path}${copilot.bin.version ? ` · ${tr('versione', 'version')} ${copilot.bin.version}` : ''}${copilot.fix === 'login' ? ` · ${tr('accesso da fare', 'login needed')}` : ''}`
                   : copilot.engine === 'codex'
-                    ? 'non trovato: installa l’app Codex o la sua riga di comando'
-                    : 'non trovato: si installa dal pannello dell’assistente AI'}
+                    ? tr('non trovato: installa l’app Codex o la sua riga di comando', 'not found: install the Codex app or its command line')
+                    : tr('non trovato: si installa dal pannello dell’assistente AI', 'not found: install it from the AI assistant panel')}
             </span>
           </label>
           <label className="wide">
-            Motore e modello per le conversazioni nuove
+            {tr('Motore e modello per le conversazioni nuove', 'Engine and model for new conversations')}
             <span className="muted">
               {s.copilot.engine === 'codex' ? 'Codex' : 'Claude Code'}
               {' · '}
               {s.copilot.model
-                ? `${s.copilot.model}${s.copilot.effort ? ` · ragionamento ${s.copilot.effort}` : ''}`
-                : `si sceglie nel pannello dell’assistente AI (${s.copilot.engine === 'codex' ? 'solo i modelli dell’ultima generazione' : 'solo Opus e Fable'})`}
+                ? `${s.copilot.model}${s.copilot.effort ? ` · ${tr('ragionamento', 'reasoning')} ${s.copilot.effort}` : ''}`
+                : tr(
+                    `si sceglie nel pannello dell’assistente AI (${s.copilot.engine === 'codex' ? 'solo i modelli dell’ultima generazione' : 'solo Opus e Fable'})`,
+                    `chosen in the AI assistant panel (${s.copilot.engine === 'codex' ? 'latest-generation models only' : 'Opus and Fable only'})`
+                  )}
             </span>
           </label>
         </div>
-        <p className="muted small">Le conversazioni stanno nella cartella dati dell’app, in «copilot».</p>
+        <p className="muted small">{tr('Le conversazioni stanno nella cartella dati dell’app, in «copilot».', 'Conversations are stored in the app data folder, under “copilot”.')}</p>
       </section>
 
       <section>
-        <h2>Sincronizzazione</h2>
+        <h2>{tr('Sincronizzazione', 'Sync')}</h2>
         <div className="form">
           <label className="wide">
-            Repository centrale (Single Source of Truth)
+            {tr('Repository centrale (Single Source of Truth)', 'Central repository (single source of truth)')}
             <input defaultValue={s.ssotPath} onBlur={(e) => void save({ ssotPath: e.target.value.trim() })} />
           </label>
         </div>
-        <p className="muted small">L’archivio delle skill, istruzioni e server MCP gestiti. Ogni scrittura passa da un piano con anteprima e backup.</p>
+        <p className="muted small">{tr('L’archivio delle skill, istruzioni e server MCP gestiti. Ogni scrittura passa da un piano con anteprima e backup.', 'The library of managed skills, instructions and MCP servers. Every write goes through a plan with preview and backup.')}</p>
       </section>
 
       <section>
-        <h2>Dati dell’app</h2>
+        <h2>{tr('Dati dell’app', 'App data')}</h2>
         <button className="pathlink" onClick={() => void window.api.reveal(ctx.info.userDataPath)}>
           {ctx.info.userDataPath}
         </button>

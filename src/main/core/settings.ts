@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { LANG_SETTINGS } from '@shared/i18n'
 import { COPILOT_EFFORTS, COPILOT_ENGINES, DEFAULT_EXCLUDES, type CopilotEffort, type CopilotEngine, type Settings } from '@shared/types'
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -17,7 +18,8 @@ export const DEFAULT_SETTINGS: Settings = {
   sync: { watch: true, autoRealign: true, notify: true },
   // Motore, modello e ragionamento si scelgono nella chat del copilota, dai modelli che offre il motore installato.
   copilot: { engine: 'claude', model: null, effort: null },
-  mascot: true
+  mascot: true,
+  language: 'auto'
 }
 
 const clamp = (v: number, lo: number, hi: number, d: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d)
@@ -42,7 +44,8 @@ function sanitize(raw: Settings): Settings {
     autostartDelaySec: clamp(s.autostartDelaySec, 0, 1800, DEFAULT_SETTINGS.autostartDelaySec),
     mcpTimeoutSec: clamp(s.mcpTimeoutSec, 2, 60, DEFAULT_SETTINGS.mcpTimeoutSec),
     claudeEstimateFactor: Number.isFinite(s.claudeEstimateFactor) ? Math.min(2, Math.max(1, s.claudeEstimateFactor)) : DEFAULT_SETTINGS.claudeEstimateFactor,
-    mascot: s.mascot !== false
+    mascot: s.mascot !== false,
+    language: LANG_SETTINGS.includes(s.language) ? s.language : 'auto'
   }
 }
 

@@ -2,6 +2,7 @@ import path from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { parse as parseYaml } from 'yaml'
 import type { McpServerDef } from '@shared/types'
+import { tr } from '@shared/i18n'
 import { expandHome, readText, sha256, stableStringify } from '../core/fsutil'
 
 // ---------------- Skill: frontmatter YAML ----------------
@@ -81,7 +82,7 @@ export function parseClaudeMcpMap(json: unknown, vars: Record<string, string> = 
     const e = v as Record<string, unknown>
     if (!e.command && !e.url) continue
     const disabled = e.disabled === true || e.enabled === false
-    out.push({ name, def: claudeEntryToDef(name, e, vars), enabled: !disabled, disabledReason: disabled ? 'disabled nella config' : undefined })
+    out.push({ name, def: claudeEntryToDef(name, e, vars), enabled: !disabled, disabledReason: disabled ? tr('disabled nella config', 'disabled in the config') : undefined })
   }
   return out
 }
@@ -127,7 +128,7 @@ export function parseCodexToml(text: string): CodexConfig {
     // Voce senza command/url: override parziale di un server definito a un livello superiore.
     const partial = !def.command && !def.url
     const enabled = e.enabled !== false && !partial
-    const disabledReason = partial ? (e.enabled === false ? 'override: disattiva il server ereditato' : 'override parziale (senza command/url)') : enabled ? undefined : 'enabled = false in config.toml'
+    const disabledReason = partial ? (e.enabled === false ? tr('override: disattiva il server ereditato', 'override: turns off the inherited server') : tr('override parziale (senza command/url)', 'partial override (no command/url)')) : enabled ? undefined : 'enabled = false in config.toml'
     mcp.push({ name, def, enabled, disabledReason, partialEnabled: partial && typeof e.enabled === 'boolean' ? e.enabled : undefined })
   }
   const plugins = Object.entries((doc.plugins ?? {}) as Record<string, Record<string, unknown>>).map(([id, p]) => ({

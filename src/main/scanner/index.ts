@@ -3,6 +3,8 @@ import path from 'node:path'
 import { USER_SKILL_OFF, type AppId, type DriftNote, type Instance, type Inventory, type Location, type McpServerDef, type ProjectInfo, type ProjectOverride, type ScanPhase } from '@shared/types'
 import { exists, isDir, listDirs, normalize, readJson, readText, realPath } from '../core/fsutil'
 import { resolvePaths, type ResolvedPaths } from '../paths/resolver'
+import { pluginOffReason } from '@shared/budget'
+import { tr } from '@shared/i18n'
 import { Collector } from './collector'
 import { parseClaudeMcpMap, parseCodexToml, type CodexConfig } from './parsers'
 
@@ -60,13 +62,13 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
   // ---------------- Livello macchina ----------------
   phase({ step: 'claude' })
   for (const dir of P.machine.claudeManaged) {
-    const loc = c.location(`machine:claude:${dir}`, 'Claude Code · policy gestite', 'machine', dir, ['claude', 'orca-claude'], true)
+    const loc = c.location(`machine:claude:${dir}`, tr('Claude Code · policy gestite', 'Claude Code · managed policies'), 'machine', dir, ['claude', 'orca-claude'], true)
     c.mcp(parseClaudeMcpMap(await readJson(path.join(dir, 'managed-mcp.json'))), loc)
     await c.instructions(path.join(dir, 'CLAUDE.md'), loc)
     await c.skillsDir(path.join(dir, 'skills'), loc)
   }
   for (const dir of P.machine.codex) {
-    const loc = c.location(`machine:codex:${dir}`, 'Codex · configurazione di sistema', 'machine', dir, ['codex', 'orca-codex'], true)
+    const loc = c.location(`machine:codex:${dir}`, tr('Codex · configurazione di sistema', 'Codex · system config'), 'machine', dir, ['codex', 'orca-codex'], true)
     for (const f of ['managed_config.toml', 'config.toml']) {
       const t = await readText(path.join(dir, f))
       if (t) c.mcp(parseCodexToml(t).mcp, loc)
@@ -97,7 +99,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
   if (P.orca.claudeHomes.length || P.orca.codexHomes.length) phase({ step: 'orca' })
   for (const h of P.orca.claudeHomes) {
     const id = orcaAccount(h)
-    const orca = await scanClaudeHome(c, h, path.join(h, '.claude.json'), 'orca-claude', `Orca · Claude (profilo ${id.slice(0, 8)})`, true, id)
+    const orca = await scanClaudeHome(c, h, path.join(h, '.claude.json'), 'orca-claude', tr(`Orca · Claude (profilo ${id.slice(0, 8)})`, `Orca · Claude (profile ${id.slice(0, 8)})`), true, id)
     drift.push(...compareClaudeHomes(mainClaude, orca))
   }
 
@@ -117,7 +119,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     const parsed = parseClaudeMcpMap({ mcpServers: data.mcpServers ?? {} })
     if (!parsed.length) continue
     const p = path.normalize(proj)
-    const loc = c.location(`project:claude-local:${normalize(p)}`, 'Claude · MCP locali (~/.claude.json)', 'project', P.claude.stateJson, ['claude'], false, p)
+    const loc = c.location(`project:claude-local:${normalize(p)}`, tr('Claude · MCP locali (~/.claude.json)', 'Claude · local MCP servers (~/.claude.json)'), 'project', P.claude.stateJson, ['claude'], false, p)
     c.mcp(parsed, loc)
   }
 
@@ -130,7 +132,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
   for (const root of opts.roots) {
     phase({ step: 'projects', root })
     if (!(await isDir(root))) {
-      c.issue(root, 'cartella root non trovata')
+      c.issue(root, tr('cartella root non trovata', 'project folder not found'))
       continue
     }
     const walk = async (dir: string, depth: number): Promise<void> => {
@@ -154,7 +156,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     }
     await walk(root, 0)
   }
-  if (visited > maxDirs) c.issue(opts.roots.join(', '), `scansione interrotta dopo ${maxDirs} cartelle: riduci la profondità o aggiungi esclusioni`)
+  if (visited > maxDirs) c.issue(opts.roots.join(', '), tr(`scansione interrotta dopo ${maxDirs} cartelle: riduci la profondità o aggiungi esclusioni`, `scan stopped after ${maxDirs} folders: reduce the depth or add exclusions`))
 
   // Collega i location "MCP locali" ai progetti trovati
   for (const loc of c.locations.values()) {
@@ -185,7 +187,7 @@ async function scanDesktopExtensions(c: Collector, dataDir: string): Promise<voi
   const extDir = path.join(dataDir, 'Claude Extensions')
   const exts = await listDirs(extDir)
   if (!exts.length) return
-  const loc = c.location(`user:claude-ext:${dataDir}`, 'Claude Desktop · estensioni', 'user', extDir, ['claude'])
+  const loc = c.location(`user:claude-ext:${dataDir}`, tr('Claude Desktop · estensioni', 'Claude Desktop · extensions'), 'user', extDir, ['claude'])
   for (const ext of exts) {
     const manifest = await readJson<{ name?: string; server?: { mcp_config?: Record<string, unknown> } }>(path.join(ext, 'manifest.json'))
     const cfg = manifest?.server?.mcp_config
@@ -198,7 +200,7 @@ async function scanDesktopExtensions(c: Collector, dataDir: string): Promise<voi
       p.def.command = p.def.command?.replace(/\$\{__dirname\}/g, ext)
       if (settings?.isEnabled === false) {
         p.enabled = false
-        p.disabledReason = 'estensione disattivata'
+        p.disabledReason = tr('estensione disattivata', 'extension off')
       }
     }
     c.mcp(parsed, loc, `estensione:${name}`)
@@ -246,7 +248,7 @@ async function scanClaudeHome(c: Collector, home: string, stateJson: string, app
     }
   }
   res.userMcp = userMcp.map((m) => m.name)
-  if (userMcp.length) c.mcp(userMcp, c.location(`user:${app}:mcp:${stateJson}`, `${label} · MCP utente (.claude.json)`, 'user', stateJson, consumers, readonly, undefined, account))
+  if (userMcp.length) c.mcp(userMcp, c.location(`user:${app}:mcp:${stateJson}`, tr(`${label} · MCP utente (.claude.json)`, `${label} · user MCP servers (.claude.json)`), 'user', stateJson, consumers, readonly, undefined, account))
 
   // Plugin installati (installed_plugins.json v2: ogni voce è un array di installazioni)
   const installed = await readJson<{ plugins?: Record<string, PluginEntry | PluginEntry[]> }>(path.join(home, 'plugins', 'installed_plugins.json'))
@@ -257,7 +259,7 @@ async function scanClaudeHome(c: Collector, home: string, stateJson: string, app
     if (!entry?.installPath) continue
     const declared = res.settings?.enabledPlugins?.[id]
     const enabled = declared ?? true
-    if (declared === undefined) c.issue(path.join(home, 'settings.json'), `${label}: plugin ${id} installato ma non dichiarato in enabledPlugins (assunto attivo)`)
+    if (declared === undefined) c.issue(path.join(home, 'settings.json'), tr(`${label}: plugin ${id} installato ma non dichiarato in enabledPlugins (assunto attivo)`, `${label}: plugin ${id} installed but not declared in enabledPlugins (assumed on)`))
     res.pluginIds.set(id, enabled)
     const dir = entry.installPath
     const children: Instance[] = []
@@ -268,10 +270,10 @@ async function scanClaudeHome(c: Collector, home: string, stateJson: string, app
       children.push(...skills, ...mcp)
       if (!enabled) for (const ch of children) {
         ch.enabled = false
-        ch.disabledReason = 'plugin disattivato'
+        ch.disabledReason = pluginOffReason()
       }
     } else {
-      c.issue(dir, `plugin ${id}: cartella di installazione mancante`)
+      c.issue(dir, tr(`plugin ${id}: cartella di installazione mancante`, `plugin ${id}: install folder missing`))
     }
     c.plugin(id, dir, pluginsLoc, enabled, children, await realPath(dir))
   }
@@ -297,7 +299,7 @@ async function scanCodexHome(c: Collector, home: string, app: AppId, label: stri
   const text = await readText(cfgPath)
   if (text !== undefined) {
     res.cfg = parseCodexToml(text)
-    if (res.cfg.parseError) c.issue(cfgPath, `config.toml non valido: ${res.cfg.parseError}`)
+    if (res.cfg.parseError) c.issue(cfgPath, tr(`config.toml non valido: ${res.cfg.parseError}`, `config.toml is not valid: ${res.cfg.parseError}`))
     c.mcp(res.cfg.mcp, c.location(`user:${app}:mcp:${cfgPath}`, `${label} · config.toml`, 'user', cfgPath, consumers, readonly, undefined, account))
   }
   const override = path.join(home, 'AGENTS.override.md')
@@ -320,7 +322,7 @@ async function scanCodexHome(c: Collector, home: string, app: AppId, label: stri
       children.push(...c.mcp(parseClaudeMcpMap(await readJson(path.join(dir, '.mcp.json'))), pluginLoc, `plugin:${p.id}`))
       if (!p.enabled) for (const ch of children) {
         ch.enabled = false
-        ch.disabledReason = 'plugin disattivato'
+        ch.disabledReason = pluginOffReason()
       }
     }
     c.plugin(p.id, dir, pluginsLoc, p.enabled, children)
@@ -386,7 +388,7 @@ async function scanProject(
     const isTrusted = trusted.has(key)
     for (const m of cfg.mcp) if (!isTrusted) {
       m.enabled = false
-      m.disabledReason = 'progetto non trusted in ~/.codex/config.toml'
+      m.disabledReason = tr('progetto non trusted in ~/.codex/config.toml', 'project not trusted in ~/.codex/config.toml')
     }
     c.mcp(cfg.mcp, loc('codex-toml', '.codex/config.toml', codexToml, ['codex']))
   }
@@ -460,7 +462,7 @@ function compareClaudeHomes(main: ClaudeHomeScan, orca: ClaudeHomeScan): DriftNo
   }
   if (diffs.length)
     notes.push({
-      title: 'Plugin abilitati diversamente fra Claude e Orca · Claude',
+      title: tr('Plugin abilitati diversamente fra Claude e Orca · Claude', 'Plugins enabled differently in Claude and Orca · Claude'),
       detail: diffs.join('\n'),
       paths: [path.join(main.home, 'settings.json'), path.join(orca.home, 'settings.json')]
     })
@@ -470,7 +472,7 @@ function compareClaudeHomes(main: ClaudeHomeScan, orca: ClaudeHomeScan): DriftNo
     .map((k) => `${k}: Claude=${String(so(main)[k] ?? '—')} · Orca=${String(so(orca)[k] ?? '—')}`)
   if (skillDiffs.length)
     notes.push({
-      title: 'Skill spente diversamente fra Claude e Orca · Claude',
+      title: tr('Skill spente diversamente fra Claude e Orca · Claude', 'Skills turned off differently in Claude and Orca · Claude'),
       detail: skillDiffs.join('\n'),
       paths: [path.join(main.home, 'settings.json'), path.join(orca.home, 'settings.json')]
     })
@@ -478,8 +480,8 @@ function compareClaudeHomes(main: ClaudeHomeScan, orca: ClaudeHomeScan): DriftNo
   const onlyOrca = orca.userMcp.filter((n) => !main.userMcp.includes(n))
   if (onlyMain.length || onlyOrca.length)
     notes.push({
-      title: 'MCP utente diversi fra Claude e Orca · Claude',
-      detail: [onlyMain.length ? `solo Claude: ${onlyMain.join(', ')}` : '', onlyOrca.length ? `solo Orca: ${onlyOrca.join(', ')}` : ''].filter(Boolean).join('\n'),
+      title: tr('MCP utente diversi fra Claude e Orca · Claude', 'User MCP servers differ between Claude and Orca · Claude'),
+      detail: [onlyMain.length ? tr(`solo Claude: ${onlyMain.join(', ')}`, `Claude only: ${onlyMain.join(', ')}`) : '', onlyOrca.length ? tr(`solo Orca: ${onlyOrca.join(', ')}`, `Orca only: ${onlyOrca.join(', ')}`) : ''].filter(Boolean).join('\n'),
       paths: [path.join(main.home, '..', '.claude.json'), path.join(orca.home, '.claude.json')]
     })
   return notes
@@ -493,8 +495,8 @@ function compareCodexHomes(main: CodexHomeScan, orca: CodexHomeScan): DriftNote[
   const onlyOrca = [...b].filter((n) => !a.has(n))
   if (onlyMain.length || onlyOrca.length)
     notes.push({
-      title: 'MCP diversi fra Codex Desktop e Orca · Codex',
-      detail: [onlyMain.length ? `solo Codex: ${onlyMain.join(', ')}` : '', onlyOrca.length ? `solo Orca: ${onlyOrca.join(', ')}` : ''].filter(Boolean).join('\n'),
+      title: tr('MCP diversi fra Codex Desktop e Orca · Codex', 'MCP servers differ between Codex Desktop and Orca · Codex'),
+      detail: [onlyMain.length ? tr(`solo Codex: ${onlyMain.join(', ')}`, `Codex only: ${onlyMain.join(', ')}`) : '', onlyOrca.length ? tr(`solo Orca: ${onlyOrca.join(', ')}`, `Orca only: ${onlyOrca.join(', ')}`) : ''].filter(Boolean).join('\n'),
       paths: [path.join(main.home, 'config.toml'), path.join(orca.home, 'config.toml')]
     })
   // [[skills.config]] per nome (quelle per percorso dipendono dalla home): l'ultima voce vince, come in Codex.
@@ -503,10 +505,10 @@ function compareCodexHomes(main: CodexHomeScan, orca: CodexHomeScan): DriftNote[
   const tb = toggles(orca)
   const skillDiffs = [...new Set([...ta.keys(), ...tb.keys()])].filter((n) => (ta.get(n) ?? true) !== (tb.get(n) ?? true)).map((n) => `${n}: Codex=${fmt(ta.get(n))} · Orca=${fmt(tb.get(n))}`)
   if (main.cfg && orca.cfg && main.cfg.bundledSkills !== orca.cfg.bundledSkills)
-    skillDiffs.push(`skill incluse ([skills.bundled]): Codex=${fmt(main.cfg.bundledSkills)} · Orca=${fmt(orca.cfg.bundledSkills)}`)
+    skillDiffs.push(`${tr('skill incluse', 'bundled skills')} ([skills.bundled]): Codex=${fmt(main.cfg.bundledSkills)} · Orca=${fmt(orca.cfg.bundledSkills)}`)
   if (skillDiffs.length)
     notes.push({
-      title: 'Skill spente diversamente fra Codex Desktop e Orca · Codex',
+      title: tr('Skill spente diversamente fra Codex Desktop e Orca · Codex', 'Skills turned off differently in Codex Desktop and Orca · Codex'),
       detail: skillDiffs.join('\n'),
       paths: [path.join(main.home, 'config.toml'), path.join(orca.home, 'config.toml')]
     })
@@ -515,8 +517,8 @@ function compareCodexHomes(main: CodexHomeScan, orca: CodexHomeScan): DriftNote[
   const pointsToMain = !!orca.instructionsText?.replace(/\\/g, '/').toLowerCase().includes(mainAgents)
   if (main.instructionsHash && main.instructionsHash !== orca.instructionsHash && !pointsToMain)
     notes.push({
-      title: orca.instructionsHash ? 'AGENTS.md globale diverso fra Codex e Orca · Codex' : 'Orca · Codex non vede l’AGENTS.md globale',
-      detail: `Codex legge ${path.join(main.home, 'AGENTS.md')}; Orca usa CODEX_HOME=${orca.home}.`,
+      title: orca.instructionsHash ? tr('AGENTS.md globale diverso fra Codex e Orca · Codex', 'Global AGENTS.md differs between Codex and Orca · Codex') : tr('Orca · Codex non vede l’AGENTS.md globale', "Orca · Codex doesn't see the global AGENTS.md"),
+      detail: tr(`Codex legge ${path.join(main.home, 'AGENTS.md')}; Orca usa CODEX_HOME=${orca.home}.`, `Codex reads ${path.join(main.home, 'AGENTS.md')}; Orca uses CODEX_HOME=${orca.home}.`),
       paths: [path.join(main.home, 'AGENTS.md'), path.join(orca.home, 'AGENTS.md')]
     })
   return notes

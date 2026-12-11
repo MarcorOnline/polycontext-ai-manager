@@ -18,6 +18,7 @@ import {
   type SyncApplyResult,
   type SyncPlan
 } from '@shared/types'
+import { tr } from '@shared/i18n'
 import { atLeast, claudeEnv, installClaude, loginClaude, probeClaude, type ClaudeBin, type SetupRun } from './claudeCode'
 import { bestCodexModels, codexModels, loginCodex, openCodex, probeCodex, spawnCodex, type CodexDriver, type SpawnCodex } from './codex'
 import { CopilotError, engineOf, listArchived, newConversation, readActive, readArchived, removeArchived, summary, writeConversation, type Conversation } from './conversations'
@@ -38,16 +39,29 @@ export const COPILOT_BUILTIN_TOOLS = ['WebSearch', 'WebFetch']
 const MCP_AT_INIT = '2.1.326'
 
 export const ENGINE_NAME: Record<CopilotEngine, string> = { claude: 'Claude Code', codex: 'Codex' }
-const MISSING: Record<CopilotEngine, string> = {
-  claude: 'Per usare l’assistente AI serve Claude Code su questo computer, e qui non c’è. Con «Installa Claude Code» lo scarica PolyContext con l’installer ufficiale, poi ti fa entrare con il tuo account Claude nel browser.',
-  codex: 'Per usare l’assistente AI con Codex serve Codex su questo computer, e qui non c’è. Installa l’app Codex o la sua riga di comando (npm i -g @openai/codex), poi riapri il pannello; oppure scegli Claude Code.'
-}
-const LOGGED_OUT: Record<CopilotEngine, string> = {
-  claude: 'Claude Code è installato ma non hai ancora fatto l’accesso. Con «Accedi a Claude» si apre il browser: entra con il tuo account Claude.',
-  codex: 'Codex è installato ma non hai ancora fatto l’accesso. Con «Accedi a ChatGPT» si apre il browser: entra con il tuo account ChatGPT.'
-}
-const CHOOSE_MODEL = 'Scegli modello e livello di ragionamento prima di inviare.'
-const BUSY = 'Aspetta che l’assistente finisca il turno in corso.'
+// Testi per l'utente: funzioni, perché la lingua si imposta dopo il caricamento dei moduli.
+const missing = (e: CopilotEngine): string =>
+  e === 'claude'
+    ? tr(
+        'Per usare l’assistente AI serve Claude Code su questo computer, e qui non c’è. Con «Installa Claude Code» lo scarica PolyContext con l’installer ufficiale, poi ti fa entrare con il tuo account Claude nel browser.',
+        'The AI assistant needs Claude Code on this computer, and it isn’t installed. With “Install Claude Code” PolyContext downloads it with the official installer, then has you sign in with your Claude account in the browser.'
+      )
+    : tr(
+        'Per usare l’assistente AI con Codex serve Codex su questo computer, e qui non c’è. Installa l’app Codex o la sua riga di comando (npm i -g @openai/codex), poi riapri il pannello; oppure scegli Claude Code.',
+        'To use the AI assistant with Codex you need Codex on this computer, and it isn’t installed. Install the Codex app or its command line (npm i -g @openai/codex), then reopen the panel; or choose Claude Code.'
+      )
+const loggedOut = (e: CopilotEngine): string =>
+  e === 'claude'
+    ? tr(
+        'Claude Code è installato ma non hai ancora fatto l’accesso. Con «Accedi a Claude» si apre il browser: entra con il tuo account Claude.',
+        'Claude Code is installed but you haven’t signed in yet. “Sign in to Claude” opens the browser: sign in with your Claude account.'
+      )
+    : tr(
+        'Codex è installato ma non hai ancora fatto l’accesso. Con «Accedi a ChatGPT» si apre il browser: entra con il tuo account ChatGPT.',
+        'Codex is installed but you haven’t signed in yet. “Sign in to ChatGPT” opens the browser: sign in with your ChatGPT account.'
+      )
+const chooseModel = () => tr('Scegli modello e livello di ragionamento prima di inviare.', 'Choose a model and reasoning effort before sending.')
+const busy = () => tr('Aspetta che l’assistente finisca il turno in corso.', 'Wait for the assistant to finish the current turn.')
 
 /** Le istruzioni della sessione: per Claude si aggiungono al prompt di Claude Code, per Codex sono le developerInstructions. */
 export function copilotHint(engine: CopilotEngine): string {
@@ -60,8 +74,16 @@ export function copilotHint(engine: CopilotEngine): string {
     `Puoi cercare sul web (${claude ? 'WebSearch, WebFetch' : 'ricerca web'}), per esempio la documentazione di una skill, di un plugin o di un server MCP.`,
     'I token sono stime: o200k per Codex, o200k per un fattore per Claude.',
     'Un messaggio può iniziare con <contesto dell’app>: è la schermata che l’utente sta guardando.',
-    ...(claude ? [] : ['Le istruzioni generali dell’utente (AGENTS.md) riguardano il lavoro nei suoi progetti: qui non lavori in un repository, valgono solo per lingua e tono.']),
-    'Rispondi in italiano, in modo conciso.'
+    ...(claude
+      ? []
+      : [
+          tr(
+            'Le istruzioni generali dell’utente (AGENTS.md) riguardano il lavoro nei suoi progetti: qui non lavori in un repository, valgono solo per lingua e tono.',
+            'Le istruzioni generali dell’utente (AGENTS.md) riguardano il lavoro nei suoi progetti: qui non lavori in un repository, valgono solo per il tono; la lingua è quella della riga sotto.'
+          )
+        ]),
+    // La lingua della risposta segue quella dell'app; il resto delle istruzioni resta in italiano.
+    tr('Rispondi in italiano, in modo conciso.', 'Reply in English, concisely: the user reads the app in English.')
   ].join('\n')
 }
 
@@ -70,19 +92,30 @@ const clip = (s: unknown, n = 80) => {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t
 }
 
-const TOOL_LABELS: Record<string, string> = {
-  panoramica: 'Legge la panoramica',
-  elenca_elementi: 'Elenca gli elementi',
-  dettaglio_elemento: 'Legge il dettaglio di',
-  interruttori_progetto: 'Legge gli interruttori di',
-  uso_skill: 'Legge l’uso delle skill',
-  suggerimenti: 'Legge i suggerimenti',
-  profili_mcp: 'Legge i profili MCP',
-  stato_sincronizzazione: 'Legge lo stato della sincronizzazione',
-  candidati_adozione: 'Legge i candidati all’adozione'
+/** Una riga leggibile per ogni strumento di lettura. */
+function toolLabel(name: string): string | undefined {
+  switch (name) {
+    case 'panoramica':
+      return tr('Legge la panoramica', 'Reads the overview')
+    case 'elenca_elementi':
+      return tr('Elenca gli elementi', 'Lists the items')
+    case 'dettaglio_elemento':
+      return tr('Legge il dettaglio di', 'Reads the details of')
+    case 'interruttori_progetto':
+      return tr('Legge gli interruttori di', 'Reads the switches of')
+    case 'uso_skill':
+      return tr('Legge l’uso delle skill', 'Reads skill usage')
+    case 'suggerimenti':
+      return tr('Legge i suggerimenti', 'Reads the suggestions')
+    case 'profili_mcp':
+      return tr('Legge i profili MCP', 'Reads the MCP profiles')
+    case 'stato_sincronizzazione':
+      return tr('Legge lo stato della sincronizzazione', 'Reads the sync status')
+    case 'candidati_adozione':
+      return tr('Legge i candidati all’adozione', 'Reads the adoption candidates')
+  }
+  return undefined
 }
-
-/** Una riga leggibile per ogni strumento. */
 
 /** Famiglie ammesse, in ordine di preferenza: pulire la configurazione è un compito delicato, quindi solo i modelli migliori. */
 const BEST_MODELS = [/opus/i, /fable/i]
@@ -107,12 +140,13 @@ export function bestModels(list: ModelInfo[]): CopilotModel[] {
 }
 
 export function toolSummary(name: string, input: Record<string, unknown>): string {
-  if (name === 'WebSearch') return `Cerca sul web: ${clip(input.query)}`
-  if (name === 'WebFetch') return `Apre ${clip(input.url)}`
+  if (name === 'WebSearch') return tr(`Cerca sul web: ${clip(input.query)}`, `Searches the web: ${clip(input.query)}`)
+  if (name === 'WebFetch') return tr(`Apre ${clip(input.url)}`, `Opens ${clip(input.url)}`)
   const mcp = /^mcp__(.+?)__(.+)$/.exec(name)
   if (mcp) {
-    if (mcp[2].startsWith('proponi_')) return input.titolo ? `Prepara il piano «${clip(input.titolo, 70)}»` : 'Prepara un piano'
-    const label = TOOL_LABELS[mcp[2]] ?? `${mcp[1]}: ${mcp[2].replace(/_/g, ' ')}`
+    if (mcp[2].startsWith('proponi_'))
+      return input.titolo ? tr(`Prepara il piano «${clip(input.titolo, 70)}»`, `Prepares the plan “${clip(input.titolo, 70)}”`) : tr('Prepara un piano', 'Prepares a plan')
+    const label = toolLabel(mcp[2]) ?? `${mcp[1]}: ${mcp[2].replace(/_/g, ' ')}`
     const arg = input.chiave ?? input.progetto ?? input.skill ?? input.cerca
     return arg ? `${label} ${clip(arg, 60)}` : label
   }
@@ -233,11 +267,13 @@ export function createCopilot(deps: CopilotDeps): Copilot {
   try {
     conv = readActive(deps.dir)
   } catch (e) {
-    loadError = `Impossibile leggere la conversazione salvata: ${(e as Error).message}`
+    loadError = tr(`Impossibile leggere la conversazione salvata: ${(e as Error).message}`, `Could not read the saved conversation: ${(e as Error).message}`)
     conv = newConversation()
   }
   let running = false
   let problem: string | null = null
+  /** problem è l'errore di salvataggio: sparisce al primo salvataggio riuscito. */
+  let saveFailed = false
   let q: Query | null = null
   let inbox: Inbox | null = null
   let starting = false
@@ -253,7 +289,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
   const binOf = () => bins[engine()]
   const unavailable = () => {
     const b = binOf()
-    return loadError ?? (b === null ? MISSING[engine()] : b?.loggedIn === false ? LOGGED_OUT[engine()] : null)
+    return loadError ?? (b === null ? missing(engine()) : b?.loggedIn === false ? loggedOut(engine()) : null)
   }
 
   function head(): Omit<CopilotState, 'items'> {
@@ -295,12 +331,14 @@ export function createCopilot(deps: CopilotDeps): Copilot {
     saveTimer = undefined
     try {
       writeConversation(deps.dir, conv)
-      if (problem?.startsWith('Impossibile salvare')) {
+      if (saveFailed) {
+        saveFailed = false
         problem = null
         emitState()
       }
     } catch (e) {
-      problem = `Impossibile salvare la conversazione: ${(e as Error).message}`
+      saveFailed = true
+      problem = tr(`Impossibile salvare la conversazione: ${(e as Error).message}`, `Could not save the conversation: ${(e as Error).message}`)
       deps.log(`copilota: ${problem}`)
       emitState()
     }
@@ -366,7 +404,11 @@ export function createCopilot(deps: CopilotDeps): Copilot {
           saveSoon()
           emitState()
         } else if (m.subtype === 'compact_boundary') {
-          info(m.compact_metadata?.trigger === 'manual' ? 'Claude ha riassunto la conversazione per liberare contesto.' : 'La conversazione era lunga: Claude ne ha fatto un riassunto per fare spazio.')
+          info(
+            m.compact_metadata?.trigger === 'manual'
+              ? tr('Claude ha riassunto la conversazione per liberare contesto.', 'Claude summarized the conversation to free up context.')
+              : tr('La conversazione era lunga: Claude ne ha fatto un riassunto per fare spazio.', 'The conversation was long: Claude summarized it to make room.')
+          )
         }
         return
       case 'stream_event': {
@@ -402,7 +444,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
             add({ id: b.id, kind: 'tool', name: b.name, summary: toolSummary(b.name, (b.input ?? {}) as Record<string, unknown>), result: null, error: false, at: now() })
           }
         })
-        if (m.error) error(`Claude non ha risposto: ${m.error}`)
+        if (m.error) error(tr(`Claude non ha risposto: ${m.error}`, `Claude didn’t respond: ${m.error}`))
         return
       }
       case 'user': {
@@ -421,7 +463,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
         streamed.clear()
         if (m.subtype !== 'success') {
           const errs = 'errors' in m && Array.isArray(m.errors) ? m.errors.join('\n') : ''
-          error(`Il turno si è fermato (${m.subtype})${errs ? `: ${errs}` : ''}`)
+          error(tr(`Il turno si è fermato (${m.subtype})${errs ? `: ${errs}` : ''}`, `The turn stopped (${m.subtype})${errs ? `: ${errs}` : ''}`))
         }
         setRunning(false)
         if (q) readContext(q)
@@ -484,13 +526,18 @@ export function createCopilot(deps: CopilotDeps): Copilot {
           const lost = /no conversation found|(?:session|conversation).{0,90}(?:not found|does not exist|could not be found)|(?:could not|cannot|unable to) find (?:the )?(?:session|conversation)/i
           if (resume && !resumed && lost.test(`${msg}\n${tail}`)) {
             conv.sessionId = null
-            info('Claude Code non trova più la sessione precedente: il messaggio riparte da una sessione vuota. Qui la conversazione resta da rileggere.')
+            info(
+              tr(
+                'Claude Code non trova più la sessione precedente: il messaggio riparte da una sessione vuota. Qui la conversazione resta da rileggere.',
+                'Claude Code can no longer find the previous session: the message starts over in an empty session. The conversation stays here to read back.'
+              )
+            )
             q = null
             inbox = null
             start(b, mcp, message)
             return
           }
-          error(`Claude Code si è fermato: ${msg}${tail ? `\n\n${tail}` : ''}`)
+          error(tr(`Claude Code si è fermato: ${msg}${tail ? `\n\n${tail}` : ''}`, `Claude Code stopped: ${msg}${tail ? `\n\n${tail}` : ''}`))
           deps.log(`copilota: ${msg}`)
         }
       } finally {
@@ -561,7 +608,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
     return (async () => {
       if (bins.claude === undefined) await check('claude')
       const bin = bins.claude
-      if (!bin) throw new CopilotError(MISSING.claude)
+      if (!bin) throw new CopilotError(missing('claude'))
       mkdirSync(work, { recursive: true })
       const probeQ = runQuery({
         prompt: (async function* () {})(),
@@ -587,12 +634,14 @@ export function createCopilot(deps: CopilotDeps): Copilot {
       if (e === 'claude') return bestModels(await claudeModels())
       if (bins.codex === undefined) await check('codex')
       const bin = bins.codex
-      if (!bin) throw new CopilotError(MISSING.codex)
-      if (bin.loggedIn === false) throw new CopilotError(LOGGED_OUT.codex)
+      if (!bin) throw new CopilotError(missing('codex'))
+      if (bin.loggedIn === false) throw new CopilotError(loggedOut('codex'))
       return bestCodexModels(await codexModels(bin, env(), work, deps.version, spawnFn))
     })().catch((err) => {
       catalogs[e] = undefined
-      throw err instanceof CopilotError ? err : new CopilotError(`Impossibile leggere i modelli di ${ENGINE_NAME[e]}: ${(err as Error).message}`)
+      throw err instanceof CopilotError
+        ? err
+        : new CopilotError(tr(`Impossibile leggere i modelli di ${ENGINE_NAME[e]}: ${(err as Error).message}`, `Could not read the ${ENGINE_NAME[e]} models: ${(err as Error).message}`))
     })
     catalogs[e] = { at: Date.now(), task }
     return task
@@ -603,7 +652,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
   function ensureReady() {
     const why = unavailable()
     if (why) throw new CopilotError(why)
-    if (binOf() === undefined) throw new CopilotError(`Sto ancora cercando ${ENGINE_NAME[engine()]}: riprova tra un attimo.`)
+    if (binOf() === undefined) throw new CopilotError(tr(`Sto ancora cercando ${ENGINE_NAME[engine()]}: riprova tra un attimo.`, `Still looking for ${ENGINE_NAME[engine()]}: try again in a moment.`))
   }
 
   function closeQuery() {
@@ -626,6 +675,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
     conv = next
     running = false
     problem = null
+    saveFailed = false
     current = null
     streamed.clear()
     writeConversation(deps.dir, conv)
@@ -656,9 +706,9 @@ export function createCopilot(deps: CopilotDeps): Copilot {
         setupRun = setupTools.install(env())
         const r = await setupRun.done
         b = await refresh(e)
-        if (!b) throw new Error(`L’installazione di Claude Code non è riuscita.${tail(r.out)}`)
+        if (!b) throw new Error(tr(`L’installazione di Claude Code non è riuscita.${tail(r.out)}`, `Claude Code installation failed.${tail(r.out)}`))
       }
-      if (!b) throw new Error(MISSING[e])
+      if (!b) throw new Error(missing(e))
       if (b.loggedIn === false) {
         step({ running: true, step: 'login', url: null, error: null })
         deps.log(`copilota: apro l’accesso a ${e === 'claude' ? 'Claude' : 'ChatGPT'} nel browser`)
@@ -669,7 +719,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
         const r = await setupRun.done
         if (!setup) return // annullato
         b = await refresh(e)
-        if (b?.loggedIn === false) throw new Error(`L’accesso non è riuscito.${tail(r.out)}`)
+        if (b?.loggedIn === false) throw new Error(tr(`L’accesso non è riuscito.${tail(r.out)}`, `Sign-in failed.${tail(r.out)}`))
       }
       setup = null
       catalogs[e] = undefined
@@ -685,7 +735,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
 
   function planItem(id: string) {
     const it = conv.items.find((i) => i.id === id)
-    if (it?.kind !== 'plan') throw new CopilotError('Il piano non è più in questa conversazione.')
+    if (it?.kind !== 'plan') throw new CopilotError(tr('Il piano non è più in questa conversazione.', 'The plan is no longer in this conversation.'))
     return it
   }
 
@@ -718,7 +768,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
     async setOptions(model, effort, eng) {
       const cur = deps.getOptions().engine ?? 'claude'
       const e = eng === undefined ? cur : (eng as CopilotEngine)
-      if (!COPILOT_ENGINES.includes(e)) throw new CopilotError('Motore non disponibile.')
+      if (!COPILOT_ENGINES.includes(e)) throw new CopilotError(tr('Motore non disponibile.', 'Engine not available.'))
       if (e !== cur) {
         // Cambio di motore: i modelli sono altri, si sceglie di nuovo (il pannello preseleziona il primo).
         await deps.saveOptions({ engine: e, model: null, effort: null })
@@ -726,24 +776,24 @@ export function createCopilot(deps: CopilotDeps): Copilot {
         emitState()
         return full()
       }
-      if (typeof model !== 'string' || !COPILOT_EFFORTS.includes(effort as CopilotEffort)) throw new CopilotError(CHOOSE_MODEL)
+      if (typeof model !== 'string' || !COPILOT_EFFORTS.includes(effort as CopilotEffort)) throw new CopilotError(chooseModel())
       const o = { engine: e, model, effort: effort as CopilotEffort }
-      if (!valid(await models(e), o)) throw new CopilotError('Modello o livello di ragionamento non disponibile.')
+      if (!valid(await models(e), o)) throw new CopilotError(tr('Modello o livello di ragionamento non disponibile.', 'Model or reasoning effort not available.'))
       await deps.saveOptions(o)
       emitState()
       return full()
     },
     async say(text, context) {
       ensureReady()
-      if (running) throw new CopilotError(BUSY)
+      if (running) throw new CopilotError(busy())
       const t = text.trim()
-      if (!t) throw new CopilotError('Il messaggio è vuoto.')
-      if (t.length > 50_000) throw new CopilotError('Il messaggio è troppo lungo.')
+      if (!t) throw new CopilotError(tr('Il messaggio è vuoto.', 'The message is empty.'))
+      if (t.length > 50_000) throw new CopilotError(tr('Il messaggio è troppo lungo.', 'The message is too long.'))
       if (isNew()) {
         const o = deps.getOptions()
         const e = o.engine ?? 'claude'
-        if (!o.model || !o.effort || !valid(await models(e), o)) throw new CopilotError(CHOOSE_MODEL)
-        if (!isNew() || running) throw new CopilotError('La conversazione è cambiata. Riprova.')
+        if (!o.model || !o.effort || !valid(await models(e), o)) throw new CopilotError(chooseModel())
+        if (!isNew() || running) throw new CopilotError(tr('La conversazione è cambiata. Riprova.', 'The conversation changed. Try again.'))
         conv.engine = e
         conv.model = o.model
         conv.effort = o.effort
@@ -764,7 +814,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
           if (e === 'codex') startCodex(bins.codex!, mcp, content)
           else start(bins.claude!, mcp, message)
         } catch (err) {
-          error(`Impossibile avviare ${ENGINE_NAME[e]}: ${(err as Error).message}`)
+          error(tr(`Impossibile avviare ${ENGINE_NAME[e]}: ${(err as Error).message}`, `Could not start ${ENGINE_NAME[e]}: ${(err as Error).message}`))
           setRunning(false)
         }
       }
@@ -775,21 +825,21 @@ export function createCopilot(deps: CopilotDeps): Copilot {
         const query = q
         if (starting) closeQuery()
         else await query.interrupt().catch(() => undefined)
-        info('Interrotto.')
+        info(tr('Interrotto.', 'Stopped.'))
       } else if (codex) {
         await codex.interrupt()
-        info('Interrotto.')
+        info(tr('Interrotto.', 'Stopped.'))
       }
       setRunning(false)
       return full()
     },
     compact() {
       ensureReady()
-      if (running) throw new CopilotError(BUSY)
-      if (!conv.sessionId) throw new CopilotError('Non c’è ancora niente da compattare.')
+      if (running) throw new CopilotError(busy())
+      if (!conv.sessionId) throw new CopilotError(tr('Non c’è ancora niente da compattare.', 'Nothing to compact yet.'))
       const message: SDKUserMessage = { type: 'user', message: { role: 'user', content: '/compact' }, parent_tool_use_id: null }
       const e = engineOf(conv)
-      info('Compatto la conversazione…')
+      info(tr('Compatto la conversazione…', 'Compacting the conversation…'))
       setRunning(true)
       if (e === 'codex' && codex) codex.compact()
       else if (e === 'claude' && inbox) inbox.push(message)
@@ -797,7 +847,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
         void deps.startMcp().then(
           (mcp) => (e === 'codex' ? startCodex(bins.codex!, mcp, '', true) : start(bins.claude!, mcp, message)),
           (err) => {
-            error(`Impossibile avviare ${ENGINE_NAME[e]}: ${(err as Error).message}`)
+            error(tr(`Impossibile avviare ${ENGINE_NAME[e]}: ${(err as Error).message}`, `Could not start ${ENGINE_NAME[e]}: ${(err as Error).message}`))
             setRunning(false)
           }
         )
@@ -815,7 +865,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
     },
     resume(id) {
       if (loadError) throw new CopilotError(loadError)
-      if (running) throw new CopilotError(BUSY)
+      if (running) throw new CopilotError(busy())
       const chosen = readArchived(deps.dir, id)
       if (conv.items.length) writeConversation(deps.dir, conv, true)
       removeArchived(deps.dir, id)
@@ -823,29 +873,38 @@ export function createCopilot(deps: CopilotDeps): Copilot {
       return reopen(chosen)
     },
     addPlan(title, request, plan) {
-      if (!running) throw new CopilotError('La conversazione è stata chiusa: il piano non è stato mostrato.')
-      add({ id: randomUUID(), kind: 'plan', at: now(), title: clip(title, 120) || 'Piano', request, plan, status: 'ready' })
+      if (!running) throw new CopilotError(tr('La conversazione è stata chiusa: il piano non è stato mostrato.', 'The conversation was closed: the plan wasn’t shown.'))
+      add({ id: randomUUID(), kind: 'plan', at: now(), title: clip(title, 120) || tr('Piano', 'Plan'), request, plan, status: 'ready' })
     },
     async applyPlan(itemId, actionIds) {
       const it = planItem(itemId)
-      if (it.status !== 'ready') throw new CopilotError('Questo piano è già stato deciso o è scaduto.')
+      if (it.status !== 'ready') throw new CopilotError(tr('Questo piano è già stato deciso o è scaduto.', 'This plan has already been decided or has expired.'))
       const ids = actionIds.filter((id) => it.plan.actions.some((a) => a.id === id))
-      if (!ids.length) throw new CopilotError('Spunta almeno un’operazione.')
+      if (!ids.length) throw new CopilotError(tr('Spunta almeno un’operazione.', 'Check at least one operation.'))
       try {
         const result = await deps.applyPlan(it.plan.id, ids)
         update(itemId, (i) => (i.kind === 'plan' ? { ...i, status: 'applied', result, error: undefined, reported: false } : i))
         deps.log(`copilota: piano ${it.plan.id} applicato (${result.applied} operazioni)`)
       } catch (e) {
         const msg = (e as Error).message
-        const expired = /scadut/i.test(msg)
-        update(itemId, (i) => (i.kind === 'plan' ? { ...i, status: expired ? 'expired' : i.status, error: expired ? 'L’anteprima è scaduta: rigenerala e ricontrolla le operazioni.' : msg } : i))
+        // Il motore di sincronizzazione scrive nella lingua dell'app: "Anteprima scaduta" o "expired".
+        const expired = /scadut|expired/i.test(msg)
+        update(itemId, (i) =>
+          i.kind === 'plan'
+            ? {
+                ...i,
+                status: expired ? 'expired' : i.status,
+                error: expired ? tr('L’anteprima è scaduta: rigenerala e ricontrolla le operazioni.', 'The preview has expired: regenerate it and check the operations again.') : msg
+              }
+            : i
+        )
       }
       flush()
       return full()
     },
     discardPlan(itemId) {
       const it = planItem(itemId)
-      if (it.status === 'applied') throw new CopilotError('Questo piano è già stato applicato.')
+      if (it.status === 'applied') throw new CopilotError(tr('Questo piano è già stato applicato.', 'This plan has already been applied.'))
       if (it.status === 'discarded') return full()
       update(itemId, (i) => (i.kind === 'plan' ? { ...i, status: 'discarded', error: undefined, reported: false } : i))
       flush()
@@ -853,12 +912,12 @@ export function createCopilot(deps: CopilotDeps): Copilot {
     },
     async refreshPlan(itemId) {
       const it = planItem(itemId)
-      if (it.status === 'applied') throw new CopilotError('Questo piano è già stato applicato.')
+      if (it.status === 'applied') throw new CopilotError(tr('Questo piano è già stato applicato.', 'This plan has already been applied.'))
       try {
         const plan = await deps.makePlan(it.request)
         update(itemId, (i) => (i.kind === 'plan' ? { ...i, plan, status: 'ready', error: undefined, reported: false } : i))
       } catch (e) {
-        update(itemId, (i) => (i.kind === 'plan' ? { ...i, error: `Impossibile rigenerare l’anteprima: ${(e as Error).message}` } : i))
+        update(itemId, (i) => (i.kind === 'plan' ? { ...i, error: tr(`Impossibile rigenerare l’anteprima: ${(e as Error).message}`, `Could not regenerate the preview: ${(e as Error).message}`) } : i))
       }
       flush()
       return full()

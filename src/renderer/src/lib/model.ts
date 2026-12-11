@@ -1,8 +1,16 @@
-import type { AppId, TokenWeight } from '@shared/types'
+import { CODEX_BUNDLED_OFF, CODEX_SKILL_OFF, type AppId, type TokenWeight } from '@shared/types'
 import { tokensFor } from '@shared/budget'
+import { locale, tr } from '@shared/i18n'
 
 // Il conto del contesto e l'uso delle skill stanno in @shared/budget (li usa anche il motore delle regole nel main).
 export * from '@shared/budget'
+
+/** Perché un elemento è spento, nella lingua dell'app: due motivi di Codex sono anche marcatori confrontati nel codice, e restano in italiano nei dati. */
+export function reasonText(r: string | undefined): string | undefined {
+  if (r === CODEX_SKILL_OFF) return tr(r, 'off in [[skills.config]]')
+  if (r === CODEX_BUNDLED_OFF) return tr(r, 'bundled skills off ([skills.bundled])')
+  return r
+}
 
 export function fmtTokens(n: number | undefined): string {
   if (n === undefined) return '—'
@@ -19,15 +27,15 @@ export function fmtFor(w: TokenWeight | undefined, app: AppId): string {
 
 export const STATUS_LABEL: Record<string, string> = {
   ok: 'ok',
-  linked: 'collegato',
-  duplicate: 'duplicato',
-  divergent: 'divergente'
+  linked: tr('collegato', 'linked'),
+  duplicate: tr('duplicato', 'duplicate'),
+  divergent: tr('divergente', 'diverged')
 }
 
 export const KIND_LABEL: Record<string, string> = {
   skill: 'Skill',
   mcp: 'MCP',
-  instructions: 'Istruzioni',
+  instructions: tr('Istruzioni', 'Instructions'),
   plugin: 'Plugin'
 }
 
@@ -35,7 +43,7 @@ export function relTime(iso?: string): string {
   if (!iso) return '—'
   const d = (Date.parse(iso) - Date.now()) / 1000
   const abs = Math.abs(d)
-  const rtf = new Intl.RelativeTimeFormat('it', { numeric: 'auto' })
+  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' })
   if (abs < 60) return rtf.format(Math.round(d), 'second')
   if (abs < 3600) return rtf.format(Math.round(d / 60), 'minute')
   if (abs < 86400) return rtf.format(Math.round(d / 3600), 'hour')

@@ -22,6 +22,7 @@ import type {
 import { normalize, readJson, readText } from '../core/fsutil'
 import { maskSecrets } from '../core/secrets'
 import { mcpUseCounts } from '@shared/budget'
+import { tr } from '@shared/i18n'
 
 /**
  * Strumenti del copilota (M4) esposti dal server MCP di PolyContext.
@@ -75,7 +76,18 @@ const RULE = z.object({
   except: list.optional()
 })
 
-const title = z.string().min(3).max(120).describe('titolo breve del piano, in italiano, che dica cosa fa (es. "Spegni pdf in sito-cliente")')
+/** Il titolo compare nella chat: nella lingua dell'app, letta quando si creano gli strumenti (non al caricamento del modulo). */
+const planTitle = () =>
+  z
+    .string()
+    .min(3)
+    .max(120)
+    .describe(
+      tr(
+        'titolo breve del piano, in italiano, che dica cosa fa (es. "Spegni pdf in sito-cliente")',
+        'titolo breve del piano, in inglese (English), che dica cosa fa (es. "Turn off pdf in client-site")'
+      )
+    )
 
 /** Quello che arriva a Claude da un piano: lo vede anche l'utente, nella chat, con le operazioni da spuntare. */
 function planReply(plan: SyncPlan) {
@@ -98,7 +110,7 @@ const tokens = (w?: TokenWeight) => (w ? { codex: w.openai, claude: w.claude, cl
 
 function needInventory(src: CopilotSource): Inventory {
   const inv = src.inventory()
-  if (!inv) throw new ToolError('Nessuna scansione disponibile: chiedi all\'utente di premere "Scansiona ora".')
+  if (!inv) throw new ToolError(tr('Nessuna scansione disponibile: chiedi all\'utente di premere "Scansiona ora".', 'No scan available: ask the user to press "Scan now".'))
   return inv
 }
 
@@ -106,7 +118,7 @@ function needInventory(src: CopilotSource): Inventory {
 function findProject(inv: Inventory, p: string) {
   const n = normalize(p)
   const found = inv.projects.find((x) => normalize(x.path) === n)
-  if (!found) throw new ToolError(`"${p}" non è un progetto dell'inventario: usa i percorsi di panoramica.`)
+  if (!found) throw new ToolError(tr(`"${p}" non è un progetto dell'inventario: usa i percorsi di panoramica.`, `"${p}" is not a project in the inventory: use the paths from panoramica.`))
   return found
 }
 
@@ -163,6 +175,7 @@ function row(inv: Inventory, e: Entity, byId: Map<string, Instance>) {
 }
 
 export function copilotTools(src: CopilotSource): CopilotTool[] {
+  const title = planTitle()
   return [
     {
       name: 'panoramica',
@@ -229,7 +242,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         const inv = needInventory(src)
         const key = String(a.chiave)
         const e = inv.entities.find((x) => x.key === key) ?? inv.entities.find((x) => x.key.toLowerCase() === key.toLowerCase())
-        if (!e) throw new ToolError(`Elemento "${key}" non trovato: usa elenca_elementi per le chiavi.`)
+        if (!e) throw new ToolError(tr(`Elemento "${key}" non trovato: usa elenca_elementi per le chiavi.`, `Item "${key}" not found: use elenca_elementi for the keys.`))
         const insts = e.instanceIds.map((id) => inv.instances.find((i) => i.id === id)).filter((x): x is Instance => !!x)
         const first = insts.find((i) => i.enabled) ?? insts[0]
         const contenuto: Record<string, unknown> = {}
@@ -447,11 +460,11 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         const cands = new Map((await src.adoptCandidates()).map((c) => [c.key, c]))
         const requests = (a.elementi as { chiave: string; sorgente?: string; destinazioni?: SyncTargetId[]; accesoSoloIn?: string[] }[]).map((el) => {
           const c = cands.get(el.chiave)
-          if (!c) throw new ToolError(`"${el.chiave}" non è fra i candidati all'adozione: usa candidati_adozione.`)
-          if (c.blocked) throw new ToolError(`"${el.chiave}" non si può adottare: ${c.blocked}`)
+          if (!c) throw new ToolError(tr(`"${el.chiave}" non è fra i candidati all'adozione: usa candidati_adozione.`, `"${el.chiave}" is not an adoption candidate: use candidati_adozione.`))
+          if (c.blocked) throw new ToolError(tr(`"${el.chiave}" non si può adottare: ${c.blocked}`, `"${el.chiave}" can't be adopted: ${c.blocked}`))
           const newest = [...c.copies].sort((x, y) => (y.mtime ?? '').localeCompare(x.mtime ?? ''))[0]
           const source = el.sorgente ? c.copies.find((x) => normalize(x.path) === normalize(el.sorgente!) || normalize(x.realPath) === normalize(el.sorgente!)) : newest
-          if (!source) throw new ToolError(`"${el.sorgente}" non è una copia di ${el.chiave}: usa candidati_adozione con chiave.`)
+          if (!source) throw new ToolError(tr(`"${el.sorgente}" non è una copia di ${el.chiave}: usa candidati_adozione con chiave.`, `"${el.sorgente}" is not a copy of ${el.chiave}: use candidati_adozione with chiave.`))
           const only = el.accesoSoloIn?.map((p) => findProject(inv, p).path) ?? c.projects
           return { key: c.key, sourcePath: source.realPath, targets: el.destinazioni?.length ? el.destinazioni : c.defaultTargets, ...(only?.length ? { offExcept: only } : {}) }
         })
@@ -513,7 +526,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           ...(Array.isArray(a.togli) && a.togli.length ? { remove: a.togli as string[] } : {}),
           ...(Array.isArray(a.ordine) && a.ordine.length ? { order: a.ordine as string[] } : {})
         }
-        if (!change.set && !change.remove && !change.order) throw new ToolError('Serve almeno una fra regole, togli e ordine.')
+        if (!change.set && !change.remove && !change.order) throw new ToolError(tr('Serve almeno una fra regole, togli e ordine.', 'At least one of regole, togli and ordine is required.'))
         return planReply(await src.propose(String(a.titolo), { kind: 'rules', change }))
       }
     },

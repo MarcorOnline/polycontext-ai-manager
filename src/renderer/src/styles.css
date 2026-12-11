@@ -273,6 +273,14 @@ tr.detail > td { background: var(--bg); padding: 12px 16px 16px 32px; }
 .cp-signal .row { justify-content: space-between; align-items: center; gap: 8px; }
 .cp-signal ul { margin: 0; padding-left: 18px; color: var(--muted); }
 .cp-signal.worth { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+.cp-queue { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 12px; background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+.cp-queue > .row { justify-content: space-between; align-items: center; gap: 8px; }
+.cp-queue label { gap: 6px; align-items: center; cursor: pointer; }
+.cp-queue ul { list-style: none; margin: 0; padding: 0; max-height: 132px; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
+.cp-queue li { gap: 6px; align-items: center; }
+.cp-queue li .muted { margin-left: auto; white-space: nowrap; }
+.cp-queue-title { border: 0; background: none; padding: 0; font: inherit; color: var(--text); text-align: left; cursor: pointer; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-queue-title:hover { color: var(--accent); text-decoration: underline; }
 .signal-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-left: 6px; vertical-align: middle; }
 
 /* «Chiedi a Poly»: richiesta preparata nella chat dell'assistente AI */

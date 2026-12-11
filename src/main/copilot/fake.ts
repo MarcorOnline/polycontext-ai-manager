@@ -81,7 +81,7 @@ const fakeQuery = (addPlan?: AddPlan) => ({ prompt }: { prompt: AsyncIterable<SD
     for await (const msg of prompt) {
       if (closed) return
       const content = msg.message.content
-      const analyze = (typeof content === 'string' ? content : JSON.stringify(content)).includes('Analizza la mia configurazione')
+      const analyze = (typeof content === 'string' ? content : JSON.stringify(content)).match(/Analizza la mia configurazione|Analyze my configuration/) !== null
       const [title, req, plan, answer, tool] = analyze
         ? [RULES_TITLE, RULES_REQUEST, fakeRulesPlan, RULES_ANSWER, 'proponi_regole']
         : [PLAN_TITLE, PLAN_REQUEST, fakePlan, ANSWER, 'proponi_interruttori']

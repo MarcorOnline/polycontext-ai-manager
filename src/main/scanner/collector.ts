@@ -5,6 +5,8 @@ import { contentHash, exists, isDir, linkInfo, normalize, readText, sha256 } fro
 import { maskDef } from '../core/secrets'
 import { addWeights, estimateWeight } from '../core/tokens'
 import { isTracked } from '../core/gitIndex'
+import { pluginOffReason } from '@shared/budget'
+import { tr } from '@shared/i18n'
 import { originText, skillOrigin } from './origin'
 import { mcpConfigHash, mcpShapeHash, parseFrontmatter, resolveInstructions, type ParsedMcp } from './parsers'
 
@@ -66,7 +68,7 @@ export class Collector {
           () => false,
           () => true
         )
-        if (broken) this.issue(sub, `link non risolvibile da «${loc.label}»: la skill «${e.name}» non è visibile qui`)
+        if (broken) this.issue(sub, tr(`link non risolvibile da «${loc.label}»: la skill «${e.name}» non è visibile qui`, `link can't be resolved from «${loc.label}»: the skill «${e.name}» is not visible here`))
         continue
       }
       if (!e.isDirectory() && !e.isSymbolicLink()) continue
@@ -117,7 +119,7 @@ export class Collector {
       if (origin) inst.origin = origin
       if ((await isTracked(dir)) || (linked && (await isTracked(real)))) inst.tracked = true
     }
-    if (!fm.description) this.issue(file, 'SKILL.md senza description nel frontmatter: il modello non sa quando usarla')
+    if (!fm.description) this.issue(file, tr('SKILL.md senza description nel frontmatter: il modello non sa quando usarla', "SKILL.md has no description in the frontmatter: the model doesn't know when to use it"))
     this.instances.push(inst)
     return inst
   }
@@ -153,7 +155,7 @@ export class Collector {
     if (!(await exists(file))) return undefined
     const r = await resolveInstructions(file, this.home)
     const { real, linked } = await linkInfo(file)
-    for (const m of r.missing) this.issue(file, `import non trovato: @${m}`)
+    for (const m of r.missing) this.issue(file, tr(`import non trovato: @${m}`, `import not found: @${m}`))
     const inst: Instance = {
       id: this.id('instructions', loc, file, file),
       kind: 'instructions',
@@ -173,6 +175,8 @@ export class Collector {
 
   plugin(id: string, dir: string | undefined, loc: Location, enabled: boolean, children: Instance[], realDir?: string): Instance {
     const childSkills = children.filter((c) => c.kind === 'skill' && c.enabled)
+    const nSkills = children.filter((c) => c.kind === 'skill').length
+    const nMcp = children.filter((c) => c.kind === 'mcp').length
     const inst: Instance = {
       id: this.id('plugin', loc, id, dir ?? id),
       kind: 'plugin',
@@ -183,9 +187,9 @@ export class Collector {
       linked: !!realDir && !!dir && normalize(realDir) !== normalize(dir),
       contentHash: sha256(children.map((c) => `${c.kind}:${c.name}:${c.contentHash}`).sort().join('|')),
       enabled,
-      disabledReason: enabled ? undefined : 'plugin disattivato',
+      disabledReason: enabled ? undefined : pluginOffReason(),
       weight: childSkills.length ? addWeights(childSkills.map((c) => c.weight)) : undefined,
-      description: `${children.filter((c) => c.kind === 'skill').length} skill, ${children.filter((c) => c.kind === 'mcp').length} MCP`
+      description: tr(`${nSkills} skill, ${nMcp} MCP`, `${nSkills} ${nSkills === 1 ? 'skill' : 'skills'}, ${nMcp} MCP`)
     }
     this.instances.push(inst)
     return inst

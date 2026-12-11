@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { tr } from '@shared/i18n'
 import type { Ctx } from '../App'
 
 const INTERVALS = [10, 15, 30, 60, 120]
@@ -20,14 +21,16 @@ export function Onboarding({ ctx }: { ctx: Ctx }) {
   return (
     <div className="onboard">
       <div className="onboard-card">
-        <h1>Benvenuto in PolyContext</h1>
+        <h1>{tr('Benvenuto in PolyContext', 'Welcome to PolyContext')}</h1>
         <p className="lead">
-          Dimmi dove tieni i progetti. PolyContext le esplora in background per trovare skill, server MCP e file di istruzioni di Claude, Codex e
-          Orca in ogni repo. Non avvia nulla e non modifica nulla senza una tua azione.
+          {tr(
+            'Dimmi dove tieni i progetti. PolyContext le esplora in background per trovare skill, server MCP e file di istruzioni di Claude, Codex e Orca in ogni repo. Non avvia nulla e non modifica nulla senza una tua azione.',
+            'Tell me where you keep your projects. PolyContext explores those folders in the background to find skills, MCP servers and instruction files for Claude, Codex and Orca in every repo. It starts nothing and changes nothing without your action.'
+          )}
         </p>
 
-        <h3>Cartelle dei progetti</h3>
-        {suggested.length > 0 && <div className="muted small">Trovate su questo PC:</div>}
+        <h3>{tr('Cartelle dei progetti', 'Project folders')}</h3>
+        {suggested.length > 0 && <div className="muted small">{tr('Trovate su questo PC:', 'Found on this PC:')}</div>}
         <ul className="checklist">
           {suggested.map((p) => (
             <li key={p}>
@@ -47,17 +50,17 @@ export function Onboarding({ ctx }: { ctx: Ctx }) {
           ))}
         </ul>
         <button className="btn ghost" onClick={() => void add()}>
-          + Aggiungi cartella…
+          {tr('+ Aggiungi cartella…', '+ Add folder…')}
         </button>
 
-        <h3>In background</h3>
+        <h3>{tr('In background', 'In the background')}</h3>
         <div className="row">
           <label>
-            Ri-scansiona ogni{' '}
+            {tr('Ri-scansiona ogni', 'Rescan every')}{' '}
             <select value={interval} onChange={(e) => setInterval(Number(e.target.value))}>
               {INTERVALS.map((m) => (
                 <option key={m} value={m}>
-                  {m < 60 ? `${m} minuti` : `${m / 60} ${m === 60 ? 'ora' : 'ore'}`}
+                  {m < 60 ? tr(`${m} minuti`, `${m} minutes`) : `${m / 60} ${m === 60 ? tr('ora', 'hour') : tr('ore', 'hours')}`}
                 </option>
               ))}
             </select>
@@ -65,7 +68,10 @@ export function Onboarding({ ctx }: { ctx: Ctx }) {
         </div>
         <label className="row">
           <input type="checkbox" checked={autostart} onChange={(e) => setAutostart(e.target.checked)} />
-          Avvia con il sistema, in tray, con {ctx.settings.autostartDelaySec / 60} minuti di ritardo e priorità bassa
+          {tr(
+            `Avvia con il sistema, in tray, con ${ctx.settings.autostartDelaySec / 60} minuti di ritardo e priorità bassa`,
+            `Start at login, in the tray, with a ${ctx.settings.autostartDelaySec / 60}-minute delay and low priority`
+          )}
         </label>
 
         <div className="onboard-actions">
@@ -77,10 +83,12 @@ export function Onboarding({ ctx }: { ctx: Ctx }) {
               await ctx.saveSettings({ projectRoots: roots, scanIntervalMin: interval, autostart, onboarded: true })
             }}
           >
-            {roots.length ? `Inizia con ${roots.length} ${roots.length === 1 ? 'cartella' : 'cartelle'}` : 'Seleziona almeno una cartella'}
+            {roots.length
+              ? tr(`Inizia con ${roots.length} ${roots.length === 1 ? 'cartella' : 'cartelle'}`, `Start with ${roots.length} ${roots.length === 1 ? 'folder' : 'folders'}`)
+              : tr('Seleziona almeno una cartella', 'Select at least one folder')}
           </button>
           <button className="btn link" disabled={saving} onClick={() => void ctx.saveSettings({ projectRoots: [], autostart, onboarded: true })}>
-            Salta: solo configurazioni globali
+            {tr('Salta: solo configurazioni globali', 'Skip: global configurations only')}
           </button>
         </div>
       </div>

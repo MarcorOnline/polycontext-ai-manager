@@ -1,29 +1,34 @@
 import path from 'node:path'
+import { tr } from '@shared/i18n'
 import type { ScanPhase } from '@shared/types'
 
 /** Le frasi di Poly. Dopo il nome in grassetto: «Poly guarda…», «Poly ha trovato…». */
 
+const norm = (p: string) => path.normalize(p).replace(/[\\/]+$/, '')
+const isHome = (dir: string, home?: string) => !!home && norm(dir).toLowerCase() === norm(home).toLowerCase()
+
 /** Ultime due parti di una cartella: «source\repos», non il percorso intero. */
 export function shortDir(dir: string, home?: string): string {
-  const norm = (p: string) => path.normalize(p).replace(/[\\/]+$/, '')
-  if (home && norm(dir).toLowerCase() === norm(home).toLowerCase()) return 'nella home'
+  if (isHome(dir, home)) return tr('nella home', 'in the home folder')
   const parts = norm(dir).split(/[\\/]+/).filter(Boolean)
   return parts.slice(-2).join(path.sep)
 }
 
-export const START_TEXT = 'si mette a cercare'
+export const startText = (): string => tr('si mette a cercare', 'starts looking')
 
 export function phaseText(p: ScanPhase, home?: string): string {
   switch (p.step) {
     case 'claude':
-      return 'guarda skill e server MCP di Claude'
+      return tr('guarda skill e server MCP di Claude', 'looks at Claude’s skills and MCP servers')
     case 'orca':
-      return 'dà un’occhiata alle home di Orca'
+      return tr('dà un’occhiata alle home di Orca', 'takes a peek at Orca’s homes')
     case 'codex':
-      return 'controlla la configurazione di Codex'
+      return tr('controlla la configurazione di Codex', 'checks Codex’s configuration')
     case 'projects': {
-      const where = p.root ? shortDir(p.root, home) : ''
-      return !where ? 'cerca nei tuoi progetti' : where === 'nella home' ? 'cerca nei progetti nella home' : `cerca nei progetti in ${where}`
+      if (!p.root) return tr('cerca nei tuoi progetti', 'searches your projects')
+      if (isHome(p.root, home)) return tr('cerca nei progetti nella home', 'searches the projects in the home folder')
+      const where = shortDir(p.root, home)
+      return where ? tr(`cerca nei progetti in ${where}`, `searches the projects in ${where}`) : tr('cerca nei tuoi progetti', 'searches your projects')
     }
   }
 }
@@ -41,7 +46,8 @@ export function outcomeState(o: ScanOutcome): MascotState {
 }
 
 export function outcomeText(o: ScanOutcome): string {
-  if (o.error) return 'non è riuscito a finire la ricerca: apri PolyContext per i dettagli.'
-  if (o.news > 0) return `ha trovato ${o.news === 1 ? 'una novità' : `${o.news} novità`} da guardare. Clicca per aprire.`
-  return 'ha finito: nessuna novità.'
+  if (o.error) return tr('non è riuscito a finire la ricerca: apri PolyContext per i dettagli.', 'couldn’t finish the search: open PolyContext for details.')
+  if (o.news === 1) return tr('ha trovato una novità da guardare. Clicca per aprire.', 'found something new to look at. Click to open.')
+  if (o.news > 0) return tr(`ha trovato ${o.news} novità da guardare. Clicca per aprire.`, `found ${o.news} new things to look at. Click to open.`)
+  return tr('ha finito: nessuna novità.', 'is done: nothing new.')
 }

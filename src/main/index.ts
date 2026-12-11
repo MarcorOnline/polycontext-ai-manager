@@ -10,6 +10,7 @@ import { suggestProjectRoots } from './paths/resolver'
 import { CopilotError } from './copilot/chat'
 import { AppService } from './service'
 import { Mascot } from './mascot/mascot'
+import { lang, locale, tr } from '@shared/i18n'
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -31,7 +32,7 @@ async function start(): Promise<void> {
   app.setAppUserModelId('dev.polycontext.manager')
   // Solo sviluppo: POLYCONTEXT_FAKE_COPILOT=1 sostituisce Claude Code con un motore finto (snapshot della UI).
   const fake = !app.isPackaged && process.env.POLYCONTEXT_FAKE_COPILOT === '1' ? (await import('./copilot/fake')).fakeCopilot((t, r, p) => service.copilot.addPlan(t, r, p)) : undefined
-  service = new AppService(app.getPath('userData'), { version: app.getVersion(), copilot: fake })
+  service = new AppService(app.getPath('userData'), { version: app.getVersion(), copilot: fake, systemLanguages: app.getPreferredSystemLanguages() })
   await service.init()
   registerIpc()
   forwardEvents()
@@ -134,17 +135,17 @@ function createTray(): void {
 function refreshTray(): void {
   if (!tray) return
   const st = service.getStatus()
-  const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : '—')
+  const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : '—')
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Apri PolyContext', click: () => showWindow() },
-      { label: st.running ? 'Scansione in corso…' : 'Scansiona ora', enabled: !st.running, click: () => void service.scanNow() },
+      { label: tr('Apri PolyContext', 'Open PolyContext'), click: () => showWindow() },
+      { label: st.running ? tr('Scansione in corso…', 'Scanning…') : tr('Scansiona ora', 'Scan now'), enabled: !st.running, click: () => void service.scanNow() },
       { type: 'separator' },
-      { label: `Ultima scansione: ${fmt(st.lastScanAt)}`, enabled: false },
-      { label: `Prossima: ${fmt(st.nextScanAt)}`, enabled: false },
+      { label: tr(`Ultima scansione: ${fmt(st.lastScanAt)}`, `Last scan: ${fmt(st.lastScanAt)}`), enabled: false },
+      { label: tr(`Prossima: ${fmt(st.nextScanAt)}`, `Next: ${fmt(st.nextScanAt)}`), enabled: false },
       { type: 'separator' },
       {
-        label: 'Esci',
+        label: tr('Esci', 'Quit'),
         click: () => {
           quitting = true
           app.quit()
@@ -152,7 +153,7 @@ function refreshTray(): void {
       }
     ])
   )
-  tray.setToolTip(st.running ? 'PolyContext · scansione in corso' : 'PolyContext')
+  tray.setToolTip(st.running ? tr('PolyContext · scansione in corso', 'PolyContext · scanning') : 'PolyContext')
 }
 
 function send(channel: string, payload: unknown): void {
@@ -200,6 +201,7 @@ function registerIpc(): void {
     isPackaged: app.isPackaged,
     userDataPath: app.getPath('userData'),
     suggestedRoots: await suggestProjectRoots(),
+    lang: lang(),
     assistantAtStart: app.isPackaged || !process.env.POLYCONTEXT_SNAPSHOT_DIR || process.env.POLYCONTEXT_FAKE_COPILOT === '1'
   }))
   ipcMain.handle('settings:get', () => service.settings.get())
@@ -208,10 +210,11 @@ function registerIpc(): void {
     const next = await service.updateSettings(patch)
     if (!next.mascot) mascot?.hide()
     if (prev.autostart !== next.autostart) await applyAutostart(next.autostart).catch(() => undefined)
+    if (prev.language !== next.language) refreshTray()
     return next
   })
   ipcMain.handle('dialog:pickFolder', async () => {
-    const r = await dialog.showOpenDialog(win ?? undefined!, { properties: ['openDirectory', 'multiSelections'], title: 'Cartelle dei progetti' })
+    const r = await dialog.showOpenDialog(win ?? undefined!, { properties: ['openDirectory', 'multiSelections'], title: tr('Cartelle dei progetti', 'Project folders') })
     return r.canceled ? [] : r.filePaths
   })
   ipcMain.handle('inv:get', () => service.getInventory())

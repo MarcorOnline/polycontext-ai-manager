@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { parse as parseToml } from 'smol-toml'
+import { tr } from '@shared/i18n'
 import type { ItemDefault, PluginScope, RepoScopeApp, RepoScopeItem, ScopeAppId, ScopeValue } from '@shared/types'
 import { exists, readText } from '../core/fsutil'
 import type { ResolvedPaths } from '../paths/resolver'
@@ -91,7 +92,7 @@ async function codexValue(dir: string, id: string): Promise<{ table?: Json; enab
   }
 }
 
-const word = (on: boolean) => (on ? 'acceso' : 'spento')
+const word = (on: boolean) => (on ? tr('acceso', 'on') : tr('spento', 'off'))
 const appName = (a: ScopeAppId) => (a === 'claude' ? 'Claude' : 'Codex')
 
 /** Stato dei plugin installati in un repo, letto dai file del progetto e dei suoi worktree. */
@@ -125,10 +126,10 @@ export async function analyzePlugins(c: ScopeCtx, layout: GitLayout, plugins?: I
     const active = override ? override === 'on' : per[0].dflt
     const apps: RepoScopeApp[] = per.map((x) => {
       const effective = x.vals[0] ?? x.dflt
-      if (x.error) return { app: x.app, state: 'conflict', detail: `.codex/config.toml non leggibile: ${x.error}` }
-      if (effective !== active) return { app: x.app, state: 'align', detail: `per ${appName(x.app)} qui è ${word(effective)}` }
-      if (x.vals.some((v) => (v ?? x.dflt) !== effective)) return { app: x.app, state: 'align', detail: 'un worktree ha un valore diverso' }
-      return { app: x.app, state: 'ok', detail: x.where ? `${word(effective)} in ${x.where}` : `segue il default (${word(x.dflt)})` }
+      if (x.error) return { app: x.app, state: 'conflict', detail: tr(`.codex/config.toml non leggibile: ${x.error}`, `.codex/config.toml is not readable: ${x.error}`) }
+      if (effective !== active) return { app: x.app, state: 'align', detail: tr(`per ${appName(x.app)} qui è ${word(effective)}`, `for ${appName(x.app)} it is ${word(effective)} here`) }
+      if (x.vals.some((v) => (v ?? x.dflt) !== effective)) return { app: x.app, state: 'align', detail: tr('un worktree ha un valore diverso', 'a worktree has a different value') }
+      return { app: x.app, state: 'ok', detail: x.where ? `${word(effective)} in ${x.where}` : tr(`segue il default (${word(x.dflt)})`, `follows the default (${word(x.dflt)})`) }
     })
     const defaultLabel = per.length > 1 && per[0].dflt !== per[1].dflt ? per.map((x) => `${appName(x.app)} ${word(x.dflt)}`).join(' · ') : undefined
     items.push({ key: `plugin:${p.id}`, kind: 'plugin', name: p.id, default: dflt, defaultLabel, override, active, apps })
@@ -156,7 +157,12 @@ export async function pluginEdits(c: ScopeCtx, layout: GitLayout, p: InstalledPl
           pick: pickBool,
           want,
           personal,
-          text: (w, file) => (w === undefined ? `Togli l'eccezione per ${p.id} da ${file}: per Claude torna il default (${word(dflt)})` : `${w ? 'Accendi' : 'Spegni'} il plugin ${p.id} per Claude in ${file}`)
+          text: (w, file) =>
+            w === undefined
+              ? tr(`Togli l'eccezione per ${p.id} da ${file}: per Claude torna il default (${word(dflt)})`, `Remove the exception for ${p.id} from ${file}: Claude goes back to the default (${word(dflt)})`)
+              : w
+                ? tr(`Accendi il plugin ${p.id} per Claude in ${file}`, `Turn on the ${p.id} plugin for Claude in ${file}`)
+                : tr(`Spegni il plugin ${p.id} per Claude in ${file}`, `Turn off the ${p.id} plugin for Claude in ${file}`)
         }))
       )
     }
@@ -164,13 +170,14 @@ export async function pluginEdits(c: ScopeCtx, layout: GitLayout, p: InstalledPl
       const file = path.join(dir, '.codex', 'config.toml')
       const v = await codexValue(dir, p.id)
       if (v.error) {
-        warnings.push(`${c.short(file)} non leggibile: ${v.error}`)
+        warnings.push(tr(`${c.short(file)} non leggibile: ${v.error}`, `${c.short(file)} is not readable: ${v.error}`))
         continue
       }
       if (want === undefined) {
         if (v.enabled === undefined) continue
         const rest = Object.fromEntries(Object.entries(v.table ?? {}).filter(([k]) => k !== 'enabled'))
-        edits.push({ op: 'repo', itemKey: key, auto: false, edit: { kind: 'toml', file, keys: ['plugins', p.id], value: Object.keys(rest).length ? rest : undefined }, detail: `Togli l'eccezione per ${p.id} da ${c.short(file)}: per Codex torna il default (${word(p.codex)})` })
+        edits.push({ op: 'repo', itemKey: key, auto: false, edit: { kind: 'toml', file, keys: ['plugins', p.id], value: Object.keys(rest).length ? rest : undefined }, detail: tr(`Togli l'eccezione per ${p.id} da ${c.short(file)}: per Codex torna il default (${word(p.codex)})`, `Remove the exception for ${p.id} from ${c.short(file)}: Codex goes back to the default (${word(p.codex)})`)
+        })
       } else {
         needTrust = true
         if (v.enabled === want) continue
@@ -180,7 +187,9 @@ export async function pluginEdits(c: ScopeCtx, layout: GitLayout, p: InstalledPl
           itemKey: key,
           auto: false,
           edit: { kind: 'toml', file, keys: ['plugins', p.id], value: { ...(v.table ?? {}), enabled: want }, exclude: created ? excludeRef(layout, dir, file) : undefined },
-          detail: `${want ? 'Accendi' : 'Spegni'} il plugin ${p.id} per Codex in ${c.short(file)} (enabled = ${want})${created ? ', file nuovo escluso da git' : ''}`
+          detail: want
+            ? tr(`Accendi il plugin ${p.id} per Codex in ${c.short(file)} (enabled = ${want})${created ? ', file nuovo escluso da git' : ''}`, `Turn on the ${p.id} plugin for Codex in ${c.short(file)} (enabled = ${want})${created ? ', new file excluded from git' : ''}`)
+            : tr(`Spegni il plugin ${p.id} per Codex in ${c.short(file)} (enabled = ${want})${created ? ', file nuovo escluso da git' : ''}`, `Turn off the ${p.id} plugin for Codex in ${c.short(file)} (enabled = ${want})${created ? ', new file excluded from git' : ''}`)
         })
       }
     }

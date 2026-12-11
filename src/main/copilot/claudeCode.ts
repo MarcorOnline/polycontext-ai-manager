@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { tr } from '@shared/i18n'
 
 /**
  * Il Claude Code installato sul PC, con il login dell'utente.
@@ -139,7 +140,7 @@ export function loginClaude(bin: string, env: Record<string, string>, onUrl: (ur
  */
 export async function runClaudeCommand(args: string[], cwd: string, env = claudeEnv()): Promise<{ ok: boolean; out: string }> {
   const bin = findClaude(env)
-  if (!bin) throw new Error('Claude Code non trovato: installalo dal pannello dell’assistente AI')
+  if (!bin) throw new Error(tr('Claude Code non trovato: installalo dal pannello dell’assistente AI', 'Claude Code not found: install it from the AI assistant panel'))
   const [cmd, a] = command(bin, args)
   return run(cmd, a, env, 2 * 60_000, undefined, cwd).done
 }

@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState } from 'react'
+import { tr } from '@shared/i18n'
 import { APP_LABELS, type AppId, type Instance, type Inventory, type McpProfileResult } from '@shared/types'
 import type { Ctx } from '../App'
 import { fmtTokens, locMap, relTime } from '../lib/model'
@@ -16,11 +17,11 @@ interface Server {
 }
 
 const ERR_LABEL: Record<string, string> = {
-  auth: 'credenziali mancanti',
+  auth: tr('credenziali mancanti', 'missing credentials'),
   timeout: 'timeout',
-  spawn: 'avvio fallito',
-  protocol: 'errore di protocollo',
-  unsupported: 'non supportato'
+  spawn: tr('avvio fallito', 'failed to start'),
+  protocol: tr('errore di protocollo', 'protocol error'),
+  unsupported: tr('non supportato', 'not supported')
 }
 
 export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
@@ -39,7 +40,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
       s.insts.push(i)
       s.enabled ||= i.enabled
       const l = locs.get(i.locationId)
-      const w = l?.level === 'project' ? (l.project?.split(/[\\/]/).pop() ?? 'progetto') : l?.level === 'machine' ? 'macchina' : 'utente'
+      const w = l?.level === 'project' ? (l.project?.split(/[\\/]/).pop() ?? tr('progetto', 'project')) : l?.level === 'machine' ? tr('macchina', 'machine') : tr('utente', 'user')
       if (!s.where.includes(w)) s.where.push(w)
       if (i.enabled) for (const a of locs.get(i.locationId)?.consumers ?? []) if (!s.apps.includes(a)) s.apps.push(a)
       m.set(i.mcpConfigHash, s)
@@ -72,16 +73,18 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
     <div className="stack">
       <section className="callout neutral">
         <div>
-          <b>Profiler MCP.</b> Avvia ogni server, esegue <code>initialize → tools/list</code>, misura lo schema dei tool e chiude subito l’intero albero
-          processi (timeout {ctx.settings.mcpTimeoutSec} s). I risultati restano in cache finché la configurazione non cambia. I segreti in env e
-          header sono mascherati in log e UI.
+          <b>{tr('Profiler MCP.', 'MCP Profiler.')}</b> {tr('Avvia ogni server, esegue', 'Starts each server, runs')} <code>initialize → tools/list</code>
+          {tr(
+            `, misura lo schema dei tool e chiude subito l’intero albero processi (timeout ${ctx.settings.mcpTimeoutSec} s). I risultati restano in cache finché la configurazione non cambia. I segreti in env e header sono mascherati in log e UI.`,
+            `, measures the tool schemas and closes the whole process tree right away (timeout ${ctx.settings.mcpTimeoutSec} s). Results stay cached until the configuration changes. Secrets in env and headers are masked in logs and UI.`
+          )}
         </div>
         <div className="row">
           <button className="btn primary" onClick={() => askRun(shown.filter((s) => !ctx.profiles.has(s.hash)).map((s) => s.hash))}>
-            Calcola Token MCP
+            {tr('Calcola Token MCP', 'Measure MCP tokens')}
           </button>
-          <button className="btn ghost" onClick={() => askRun(shown.map((s) => s.hash))} title="Ignora la cache e rimisura tutto">
-            Rimisura tutti
+          <button className="btn ghost" onClick={() => askRun(shown.map((s) => s.hash))} title={tr('Ignora la cache e rimisura tutto', 'Ignore the cache and measure everything again')}>
+            {tr('Rimisura tutti', 'Measure all again')}
           </button>
         </div>
       </section>
@@ -95,14 +98,14 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
       )}
 
       <div className="filters">
-        <input placeholder="Cerca server o tool…" title="Cerca per nome, progetto, comando, URL o nome di un tool misurato" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input placeholder={tr('Cerca server o tool…', 'Search servers or tools…')} title={tr('Cerca per nome, progetto, comando, URL o nome di un tool misurato', 'Search by name, project, command, URL or name of a measured tool')} value={q} onChange={(e) => setQ(e.target.value)} />
         <select value={scope} onChange={(e) => setScope(e.target.value as 'active' | 'all')}>
-          <option value="active">Solo server attivi</option>
-          <option value="all">Tutti (anche disattivati)</option>
+          <option value="active">{tr('Solo server attivi', 'Active servers only')}</option>
+          <option value="all">{tr('Tutti (anche disattivati)', 'All (including disabled)')}</option>
         </select>
         <span className="muted small">
-          {measured.length}/{shown.length} misurati · Codex {fmtTokens(totalOpenai)} · Claude {allExact ? '' : '≈'}
-          {fmtTokens(totalClaude)} token
+          {measured.length}/{shown.length} {tr('misurati', 'measured')} · Codex {fmtTokens(totalOpenai)} · Claude {allExact ? '' : '≈'}
+          {fmtTokens(totalClaude)} {tr('token', 'tokens')}
         </span>
       </div>
 
@@ -110,9 +113,9 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
         <thead>
           <tr>
             <th>Server</th>
-            <th>Trasporto</th>
+            <th>{tr('Trasporto', 'Transport')}</th>
             <th>App</th>
-            <th>Stato</th>
+            <th>{tr('Stato', 'Status')}</th>
             <th className="num">Tool</th>
             <th className="num">Codex</th>
             <th className="num">Claude</th>
@@ -130,7 +133,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                 <tr className={isOpen ? 'trow open' : 'trow'} onClick={() => setOpen(isOpen ? undefined : s.hash)}>
                   <td className="name">
                     <span className="caret">{isOpen ? '▾' : '▸'}</span> {s.name}
-                    {!s.enabled && <span className="tag ro">disattivato</span>}
+                    {!s.enabled && <span className="tag ro">{tr('disattivato', 'disabled')}</span>}
                     <div className="muted small">{s.where.slice(0, 3).join(', ') + (s.where.length > 3 ? ` +${s.where.length - 3}` : '')}</div>
                   </td>
                   <td>
@@ -139,11 +142,11 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                   <td className="small">{s.apps.map((a) => APP_LABELS[a]).join(', ') || '—'}</td>
                   <td>
                     {running ? (
-                      <span className="pill run">in corso…</span>
+                      <span className="pill run">{tr('in corso…', 'running…')}</span>
                     ) : !p ? (
-                      <span className="muted">da misurare</span>
+                      <span className="muted">{tr('da misurare', 'to measure')}</span>
                     ) : p.ok ? (
-                      <span className="status ok" title={`misurato ${relTime(p.profiledAt)} in ${p.durationMs} ms`}>
+                      <span className="status ok" title={tr(`misurato ${relTime(p.profiledAt)} in ${p.durationMs} ms`, `measured ${relTime(p.profiledAt)} in ${p.durationMs} ms`)}>
                         ok · {relTime(p.profiledAt)}
                       </span>
                     ) : (
@@ -164,7 +167,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                         askRun([s.hash])
                       }}
                     >
-                      {p ? 'Rimisura' : 'Calcola'}
+                      {p ? tr('Rimisura', 'Remeasure') : tr('Calcola', 'Measure')}
                     </button>
                   </td>
                 </tr>
@@ -179,7 +182,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                         {def.envPassthrough?.length ? <div className="muted">env_vars: {def.envPassthrough.join(', ')}</div> : null}
                       </div>
                       <div className="muted small">
-                        Definito in:{' '}
+                        {tr('Definito in:', 'Defined in:')}{' '}
                         {s.insts.map((i) => (
                           <button key={i.id} className="pathlink" onClick={() => void window.api.reveal(i.path)}>
                             {locs.get(i.locationId)?.label} ({shortPath(i.path)})
@@ -190,7 +193,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                         <div className="note err">
                           <b>{ERR_LABEL[p.errorKind ?? 'protocol']}:</b> {p.error}
                           {p.errorKind === 'auth' && def.transport !== 'stdio' && (
-                            <div className="small">Server remoto con OAuth o token: PolyContext non riusa le sessioni di login di Claude o Codex.</div>
+                            <div className="small">{tr('Server remoto con OAuth o token: PolyContext non riusa le sessioni di login di Claude o Codex.', "Remote server with OAuth or token: PolyContext doesn't reuse Claude or Codex login sessions.")}</div>
                           )}
                           {p.stderrTail && <pre className="stderr">{p.stderrTail}</pre>}
                         </div>
@@ -244,7 +247,7 @@ function ToolTable({ p }: { p: McpProfileResult }) {
         <tfoot>
           <tr>
             <td colSpan={4} className="muted small">
-              {p.serverInfo.name} {p.serverInfo.version} · {p.durationMs} ms{p.promptsCount ? ` · ${p.promptsCount} prompt` : ''}
+              {p.serverInfo.name} {p.serverInfo.version} · {p.durationMs} ms{p.promptsCount ? ` · ${p.promptsCount} ${tr('prompt', p.promptsCount === 1 ? 'prompt' : 'prompts')}` : ''}
             </td>
           </tr>
         </tfoot>
@@ -259,18 +262,19 @@ function ConfirmRun({ servers, onCancel, onRun }: { servers: Server[]; onCancel:
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3>Misurare {servers.length} server MCP?</h3>
+        <h3>{tr(`Misurare ${servers.length} server MCP?`, `Measure ${servers.length} MCP ${servers.length === 1 ? 'server' : 'servers'}?`)}</h3>
         {servers.length === 0 ? (
-          <p>Sono già tutti in cache. Usa «Rimisura tutti» per forzare.</p>
+          <p>{tr('Sono già tutti in cache. Usa «Rimisura tutti» per forzare.', 'They are all cached already. Use “Measure all again” to force it.')}</p>
         ) : (
           <>
             <p>
               {local.length > 0 && (
                 <>
-                  Verranno <b>avviati {local.length} processi locali</b> con il loro command, args ed env, ciascuno chiuso entro il timeout.{' '}
+                  {tr('Verranno', 'This will')} <b>{tr(`avviati ${local.length} processi locali`, `start ${local.length} local ${local.length === 1 ? 'process' : 'processes'}`)}</b>{' '}
+                  {tr('con il loro command, args ed env, ciascuno chiuso entro il timeout.', 'with their command, args and env, each closed within the timeout.')}{' '}
                 </>
               )}
-              {remote > 0 && <>Verranno contattati {remote} server remoti.</>}
+              {remote > 0 && <>{tr(`Verranno contattati ${remote} server remoti.`, `${remote} remote ${remote === 1 ? 'server' : 'servers'} will be contacted.`)}</>}
             </p>
             <ul className="small mono confirm-list">
               {servers.map((s) => (
@@ -283,11 +287,11 @@ function ConfirmRun({ servers, onCancel, onRun }: { servers: Server[]; onCancel:
         )}
         <div className="row end">
           <button className="btn ghost" onClick={onCancel}>
-            Annulla
+            {tr('Annulla', 'Cancel')}
           </button>
           {servers.length > 0 && (
             <button className="btn primary" onClick={() => onRun(true)}>
-              Avvia misurazione
+              {tr('Avvia misurazione', 'Start measuring')}
             </button>
           )}
         </div>

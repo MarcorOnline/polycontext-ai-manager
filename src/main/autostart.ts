@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { app } from 'electron'
+import { tr } from '@shared/i18n'
 
 export const AUTOSTART_ARG = '--autostart'
 
@@ -19,7 +20,7 @@ const linuxDesktopFile = () => path.join(process.env.XDG_CONFIG_HOME ?? path.joi
  * (si avvierebbe electron.exe nudo, senza l'app).
  */
 export async function applyAutostart(enabled: boolean): Promise<{ applied: boolean; reason?: string }> {
-  if (!app.isPackaged) return { applied: false, reason: 'non applicato in modalità sviluppo' }
+  if (!app.isPackaged) return { applied: false, reason: tr('non applicato in modalità sviluppo', 'not applied in development mode') }
   if (process.platform === 'linux') {
     const file = linuxDesktopFile()
     if (enabled) {

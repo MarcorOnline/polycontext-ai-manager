@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { parse as parseToml } from 'smol-toml'
+import { tr } from '@shared/i18n'
 import type { ItemDefault, McpTargetId, RepoScopeApp, RepoScopeItem, RepoScopeStatus } from '@shared/types'
 import { exists, normalize, readText } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
@@ -50,7 +51,11 @@ export function isUserFile(paths: ResolvedPaths, p: string): boolean {
 }
 
 export const editPath = (e: RepoEdit): string => (e.kind === 'link' || e.kind === 'unlink' ? e.path : e.file)
-const HOME_NOTE = "È la cartella home: qui i file del progetto (.claude, .codex, .agents) sono quelli utente, quindi valgono solo le eccezioni MCP di Claude (voce del progetto in ~/.claude.json)"
+const homeNote = (): string =>
+  tr(
+    "È la cartella home: qui i file del progetto (.claude, .codex, .agents) sono quelli utente, quindi valgono solo le eccezioni MCP di Claude (voce del progetto in ~/.claude.json)",
+    'This is the home folder: here the project files (.claude, .codex, .agents) are the user files, so only Claude MCP exceptions apply (project entry in ~/.claude.json)'
+  )
 
 
 export type RepoEdit =
@@ -77,7 +82,7 @@ const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && 
 export function splitKey(key: string): { kind: 'skill' | 'mcp'; name: string } {
   const i = key.indexOf(':')
   const kind = key.slice(0, i)
-  if (kind !== 'skill' && kind !== 'mcp') throw new Error(`chiave non valida: ${key}`)
+  if (kind !== 'skill' && kind !== 'mcp') throw new Error(tr(`chiave non valida: ${key}`, `invalid key: ${key}`))
   return { kind, name: key.slice(i + 1) }
 }
 
@@ -153,7 +158,7 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest):
     return ks.length ? ks : [claudeProjectKey(dir)]
   }
   const atHome = layout.dirs.some((d) => samePath(d, c.paths.home))
-  if (!layout.isGit && !atHome) notes.push('Non è un repo git: i collegamenti creati qui non vengono esclusi dal controllo versione')
+  if (!layout.isGit && !atHome) notes.push(tr('Non è un repo git: i collegamenti creati qui non vengono esclusi dal controllo versione', 'Not a git repo: links created here are not excluded from version control'))
 
   // ---- Skill
   for (const [name, e] of Object.entries(m.skills)) {
@@ -180,11 +185,15 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest):
         if (wantLink && !ours) {
           // Un collegamento al posto di una cartella versionata: git lo attraverserebbe e vedrebbe la versione dell'archivio come modifica.
           if (o.kind === 'missing' && (await isTracked(p))) {
-            Object.assign(st, { state: 'conflict', detail: `${c.short(p)} è ancora versionata in git: committa la rimozione, poi il riallineamento crea il collegamento` })
+            Object.assign(st, { state: 'conflict', detail: tr(`${c.short(p)} è ancora versionata in git: committa la rimozione, poi il riallineamento crea il collegamento`, `${c.short(p)} is still tracked in git: commit the removal, then realignment creates the link`) })
             continue
           }
           if (o.kind !== 'missing') {
-            Object.assign(st, { state: 'conflict', detail: `in ${c.short(p)} c'è già ${o.kind === 'link' ? `un collegamento verso ${c.short(o.target)}` : 'una skill con lo stesso nome'}` })
+            Object.assign(st, { state: 'conflict', detail:
+                o.kind === 'link'
+                  ? tr(`in ${c.short(p)} c'è già un collegamento verso ${c.short(o.target)}`, `${c.short(p)} already has a link to ${c.short(o.target)}`)
+                  : tr(`in ${c.short(p)} c'è già una skill con lo stesso nome`, `${c.short(p)} already has a skill with the same name`)
+            })
             continue
           }
           // Un conflitto in un'altra cartella (worktree) resta visibile.
@@ -192,12 +201,12 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest):
           if (planned.has(norm(p))) continue
           planned.add(norm(p))
           const ex = excludeRef(layout, dir, p)
-          edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'link', path: p, ssot, exclude: ex }, detail: `Collega ${c.short(p)} alla skill ${name} dell'archivio${ex ? ', escluso da git' : ''}` })
+          edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'link', path: p, ssot, exclude: ex }, detail: tr(`Collega ${c.short(p)} alla skill ${name} dell'archivio${ex ? ', escluso da git' : ''}`, `Link ${c.short(p)} to the ${name} skill in the library${ex ? ', excluded from git' : ''}`) })
         } else if (!wantLink && ours) {
           st.state = 'align'
           if (planned.has(norm(p))) continue
           planned.add(norm(p))
-          edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'unlink', path: p, ssot, exclude: excludeRef(layout, dir, p) }, detail: `Togli il collegamento ${c.short(p)}: qui la skill ${name} è spenta` })
+          edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'unlink', path: p, ssot, exclude: excludeRef(layout, dir, p) }, detail: tr(`Togli il collegamento ${c.short(p)}: qui la skill ${name} è spenta`, `Remove the link ${c.short(p)}: the ${name} skill is off here`) })
         }
       }
       if (app === 'claude') {
@@ -215,11 +224,11 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest):
               edits.push(
                 ...(await claudeSettingEdits(c, layout, dir, { itemKey: key, keyPath: ['skillOverrides', name], pick: pickString, want: undefined, removeOnly: (x) => x === 'off', auto: true, text: skillText(name) }))
               )
-            } else Object.assign(st, { state: 'conflict', detail: `spenta a mano in ${c.short(v.local !== undefined ? claudeFiles(dir).local : claudeFiles(dir).shared)}` })
+            } else Object.assign(st, { state: 'conflict', detail: tr(`spenta a mano in ${c.short(v.local !== undefined ? claudeFiles(dir).local : claudeFiles(dir).shared)}`, `turned off by hand in ${c.short(v.local !== undefined ? claudeFiles(dir).local : claudeFiles(dir).shared)}`) })
           }
         }
       } else if (dflt === 'on' && !active) {
-        Object.assign(st, { state: 'unsupported', detail: 'Codex non ha un interruttore per progetto per le skill: qui resta accesa' })
+        Object.assign(st, { state: 'unsupported', detail: tr('Codex non ha un interruttore per progetto per le skill: qui resta accesa', 'Codex has no per-project switch for skills: it stays on here') })
       }
       apps.push(st)
     }
@@ -251,27 +260,27 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest):
           const cur = servers[name]
           const keyPath = ['projects', pk, 'mcpServers', name]
           if (dflt === 'off' && active) {
-            if (!want) Object.assign(st, { state: 'conflict', detail: "la definizione manca nell'archivio" })
+            if (!want) Object.assign(st, { state: 'conflict', detail: tr("la definizione manca nell'archivio", 'the definition is missing from the library') })
             else if (cur === undefined) {
               st.state = 'align'
-              edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'json', file: claudeJson, keyPath, value: want }, detail: `Accendi ${name} per Claude in ${c.short(dir)} (voce del progetto in ~/.claude.json)` })
-            } else if (canonical(cur) !== canonical(want)) Object.assign(st, { state: 'conflict', detail: "qui c'è una definizione locale diversa da quella dell'archivio" })
+              edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'json', file: claudeJson, keyPath, value: want }, detail: tr(`Accendi ${name} per Claude in ${c.short(dir)} (voce del progetto in ~/.claude.json)`, `Turn on ${name} for Claude in ${c.short(dir)} (project entry in ~/.claude.json)`) })
+            } else if (canonical(cur) !== canonical(want)) Object.assign(st, { state: 'conflict', detail: tr("qui c'è una definizione locale diversa da quella dell'archivio", 'there is a local definition here that differs from the library one') })
           } else if (dflt === 'off' && cur !== undefined) {
             if (want && canonical(cur) === canonical(want)) {
               st.state = 'align'
-              edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'json', file: claudeJson, keyPath, value: undefined }, detail: `Togli ${name} dalla voce di ${c.short(dir)} in ~/.claude.json: qui è spento` })
-            } else Object.assign(st, { state: 'conflict', detail: 'qui resta acceso da una definizione locale, diversa da quella dell’archivio' })
+              edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'json', file: claudeJson, keyPath, value: undefined }, detail: tr(`Togli ${name} dalla voce di ${c.short(dir)} in ~/.claude.json: qui è spento`, `Remove ${name} from the ${c.short(dir)} entry in ~/.claude.json: it is off here`) })
+            } else Object.assign(st, { state: 'conflict', detail: tr('qui resta acceso da una definizione locale, diversa da quella dell’archivio', 'it stays on here through a local definition that differs from the library one') })
           }
           const disabled = Array.isArray(proj?.disabledMcpServers) ? (proj!.disabledMcpServers as unknown[]).map(String) : []
           const listPath = ['projects', pk, 'disabledMcpServers']
           if (wantDisabled && !disabled.includes(name)) {
             st.state = 'align'
-            edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'jsonList', file: claudeJson, keyPath: listPath, item: name, add: true }, detail: `Spegni ${name} per Claude in ${c.short(dir)} (disabledMcpServers in ~/.claude.json)` })
+            edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'jsonList', file: claudeJson, keyPath: listPath, item: name, add: true }, detail: tr(`Spegni ${name} per Claude in ${c.short(dir)} (disabledMcpServers in ~/.claude.json)`, `Turn off ${name} for Claude in ${c.short(dir)} (disabledMcpServers in ~/.claude.json)`) })
           } else if (!wantDisabled && disabled.includes(name)) {
             if (prevDisabled) {
               st.state = 'align'
-              edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'jsonList', file: claudeJson, keyPath: listPath, item: name, add: false }, detail: `Riaccendi ${name} per Claude in ${c.short(dir)}` })
-            } else if (active) Object.assign(st, { state: 'conflict', detail: 'spento a mano da /mcp per questo progetto' })
+              edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'jsonList', file: claudeJson, keyPath: listPath, item: name, add: false }, detail: tr(`Riaccendi ${name} per Claude in ${c.short(dir)}`, `Turn ${name} back on for Claude in ${c.short(dir)}`) })
+            } else if (active) Object.assign(st, { state: 'conflict', detail: tr('spento a mano da /mcp per questo progetto', 'turned off by hand from /mcp for this project') })
           }
         }
       }
@@ -283,9 +292,14 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest):
           const entries = Object.entries(op).filter(([k, v]) => samePath(k, repo) && isObj(v)).map(([, v]) => v as Json)
           if (wantDisabled) {
             const off = entries.some((v) => Array.isArray(v.disabledMcpServers) && (v.disabledMcpServers as unknown[]).map(String).includes(name))
-            if (!off) notes.push(`Orca·Claude non copia lo spento per repo (disabledMcpServers di ~/.claude.json): nelle sessioni Orca ${name} resta acceso qui finché non lo spegni dal pannello /mcp di Orca`)
+            if (!off) notes.push(
+                tr(
+                  `Orca·Claude non copia lo spento per repo (disabledMcpServers di ~/.claude.json): nelle sessioni Orca ${name} resta acceso qui finché non lo spegni dal pannello /mcp di Orca`,
+                  `Orca·Claude does not copy per-repo off settings (disabledMcpServers in ~/.claude.json): in Orca sessions ${name} stays on here until you turn it off from Orca's /mcp panel`
+                )
+              )
           } else if (!entries.some((v) => isObj(v.mcpServers) && name in (v.mcpServers as Json)))
-            notes.push(`Orca·Claude non ha ancora ${name} qui: lo copia da ~/.claude.json all'avvio della prossima sessione Orca`)
+            notes.push(tr(`Orca·Claude non ha ancora ${name} qui: lo copia da ~/.claude.json all'avvio della prossima sessione Orca`, `Orca·Claude does not have ${name} here yet: it copies it from ~/.claude.json when the next Orca session starts`))
         }
       }
       apps.push(st)
@@ -300,7 +314,7 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest):
         try {
           cur = await readTomlTable(file, ['mcp_servers', name])
         } catch (err) {
-          Object.assign(st, { state: 'conflict', detail: `${c.short(file)} non leggibile: ${(err as Error).message}` })
+          Object.assign(st, { state: 'conflict', detail: tr(`${c.short(file)} non leggibile: ${(err as Error).message}`, `${c.short(file)} is not readable: ${(err as Error).message}`) })
           continue
         }
         const curEnabled = typeof cur?.enabled === 'boolean' ? cur.enabled : undefined
@@ -314,7 +328,10 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest):
             itemKey: key,
             auto: created,
             edit: { kind: 'toml', file, keys: ['mcp_servers', name], value: { ...(cur ?? {}), enabled: want }, exclude: created ? excludeRef(layout, dir, file) : undefined },
-            detail: `${want ? 'Accendi' : 'Spegni'} ${name} per Codex in ${c.short(file)} (enabled = ${want})${created ? ', file nuovo escluso da git' : ''}`
+            detail: tr(
+              `${want ? 'Accendi' : 'Spegni'} ${name} per Codex in ${c.short(file)} (enabled = ${want})${created ? ', file nuovo escluso da git' : ''}`,
+              `Turn ${want ? 'on' : 'off'} ${name} for Codex in ${c.short(file)} (enabled = ${want})${created ? ', new file excluded from git' : ''}`
+            )
           })
         } else if (curEnabled !== undefined) {
           if (prevWant !== undefined && curEnabled === prevWant) {
@@ -325,9 +342,9 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest):
               itemKey: key,
               auto: false,
               edit: { kind: 'toml', file, keys: ['mcp_servers', name], value: Object.keys(rest).length ? rest : undefined },
-              detail: `Togli da ${c.short(file)} l'eccezione per ${name}: torna a valere il default`
+              detail: tr(`Togli da ${c.short(file)} l'eccezione per ${name}: torna a valere il default`, `Remove the exception for ${name} from ${c.short(file)}: the default applies again`)
             })
-          } else if (curEnabled !== (dflt === 'on')) Object.assign(st, { state: 'conflict', detail: `${curEnabled ? 'acceso' : 'spento'} a mano in ${c.short(file)}` })
+          } else if (curEnabled !== (dflt === 'on')) Object.assign(st, { state: 'conflict', detail: curEnabled ? tr(`acceso a mano in ${c.short(file)}`, `turned on by hand in ${c.short(file)}`) : tr(`spento a mano in ${c.short(file)}`, `turned off by hand in ${c.short(file)}`) })
         }
       }
       apps.push(st)
@@ -340,9 +357,9 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest):
     // Skill (collegamenti, skillOverrides) e MCP di Codex vivrebbero in ~/.claude, ~/.agents e ~/.codex: lo stato lì è il default, non un'eccezione.
     for (const it of items)
       for (const st of it.apps)
-        if (st.state !== 'ok' && (it.kind === 'skill' || st.app === 'codex')) Object.assign(st, { state: 'unsupported', detail: 'nella home i file del progetto sono quelli utente: qui niente eccezione' })
+        if (st.state !== 'ok' && (it.kind === 'skill' || st.app === 'codex')) Object.assign(st, { state: 'unsupported', detail: tr('nella home i file del progetto sono quelli utente: qui niente eccezione', 'in the home folder the project files are the user files: no exception here') })
     edits.splice(0, edits.length, ...edits.filter((x) => !(x.op === 'repo' && isUserFile(c.paths, editPath(x.edit)))))
-    notes.push(HOME_NOTE)
+    notes.push(homeNote())
     needTrust = false
   } else {
     // ---- Plugin: solo lettura qui, le scritture nascono da planScope (pluginEdits).
@@ -378,11 +395,19 @@ export async function codexTrust(c: ScopeCtx, layout: GitLayout): Promise<{ trus
         itemKey: `repo:${layout.project}`,
         auto: false,
         edit: { kind: 'toml', file: userCfg, keys: ['projects', trustDir], value: { trust_level: 'trusted' } },
-        detail: `Segna ${c.short(trustDir)} come fidato per Codex in ~/.codex/config.toml: senza fiducia Codex ignora .codex/config.toml del repo`
+        detail: tr(
+          `Segna ${c.short(trustDir)} come fidato per Codex in ~/.codex/config.toml: senza fiducia Codex ignora .codex/config.toml del repo`,
+          `Mark ${c.short(trustDir)} as trusted for Codex in ~/.codex/config.toml: without trust Codex ignores the repo's .codex/config.toml`
+        )
       }
   for (const h of c.paths.orca.codexHomes) {
     if (!(await isCodexTrusted(path.join(h, 'config.toml'), trustDir)))
-      notes.push(`Orca·Codex (account ${path.basename(path.dirname(h)).slice(0, 8)}): la fiducia per questo repo non c'è ancora. Orca la copia da ~/.codex/config.toml quando usi quell'account`)
+      notes.push(
+        tr(
+          `Orca·Codex (account ${path.basename(path.dirname(h)).slice(0, 8)}): la fiducia per questo repo non c'è ancora. Orca la copia da ~/.codex/config.toml quando usi quell'account`,
+          `Orca·Codex (account ${path.basename(path.dirname(h)).slice(0, 8)}): this repo is not trusted yet. Orca copies trust from ~/.codex/config.toml when you use that account`
+        )
+      )
   }
   return { trusted, edit, notes }
 }
@@ -409,7 +434,10 @@ export async function claudeResidues(c: ScopeCtx, coveredDirs: string[]): Promis
         itemKey: `mcp:${name}`,
         auto: false,
         edit: { kind: 'json', file: claudeJson, keyPath: ['projects', pk, 'mcpServers', name], value: undefined },
-        detail: `Togli ${name} dalla voce di ${c.short(pk)} in ~/.claude.json: è spento di default e lì non c'è un'eccezione`
+        detail: tr(
+          `Togli ${name} dalla voce di ${c.short(pk)} in ~/.claude.json: è spento di default e lì non c'è un'eccezione`,
+          `Remove ${name} from the ${c.short(pk)} entry in ~/.claude.json: it is off by default and there is no exception there`
+        )
       })
     }
   }

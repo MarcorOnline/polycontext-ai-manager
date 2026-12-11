@@ -1,4 +1,5 @@
 // Contratto condiviso main <-> renderer. Nessun import da Node o DOM qui.
+import type { Lang, LangSetting } from './i18n'
 
 export type AppId = 'claude' | 'codex' | 'orca-claude' | 'orca-codex'
 export const APP_LABELS: Record<AppId, string> = {
@@ -301,6 +302,8 @@ export interface Settings {
   copilot: CopilotOptions
   /** Poly, la mascotte: compare nell'angolo dello schermo durante le scansioni in background. */
   mascot: boolean
+  /** Lingua della UI: automatica (quella del sistema, se italiano, altrimenti inglese), italiano o inglese. */
+  language: LangSetting
 }
 
 export interface SyncSettings {
@@ -630,6 +633,8 @@ export interface AppInfo {
   suggestedRoots: string[]
   /** L'assistente AI si apre all'avvio. Falso solo negli screenshot di sviluppo senza il Claude Code finto: aprirlo avvierebbe quello vero. */
   assistantAtStart: boolean
+  /** Lingua in uso, risolta da `settings.language` e dalle lingue del sistema. */
+  lang: Lang
 }
 
 // ---------------- Copilota (M4) ----------------

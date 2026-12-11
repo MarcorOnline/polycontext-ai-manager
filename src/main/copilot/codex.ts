@@ -3,6 +3,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { COPILOT_EFFORTS, type CopilotContext, type CopilotEffort, type CopilotItem, type CopilotModel } from '@shared/types'
+import { tr } from '@shared/i18n'
 import { claudeEnv, command, run, type ClaudeBin, type SetupRun } from './claudeCode'
 import { MCP_NAME, type CopilotMcp } from './mcpServer'
 
@@ -223,23 +224,23 @@ class Rpc {
       if (!w) return
       this.wait.delete(id as number)
       const err = m.error as { message?: string } | undefined
-      if (err) w.ko(new Error(err.message ?? 'errore di Codex'))
+      if (err) w.ko(new Error(err.message ?? tr('errore di Codex', 'Codex error')))
       else w.ok((m.result ?? {}) as Json)
     })
     t.onExit((detail) => {
-      this.dead = detail.trim() || 'processo terminato'
-      for (const w of this.wait.values()) w.ko(new Error(`Codex si è fermato: ${this.dead}`))
+      this.dead = detail.trim() || tr('processo terminato', 'process ended')
+      for (const w of this.wait.values()) w.ko(new Error(tr(`Codex si è fermato: ${this.dead}`, `Codex stopped: ${this.dead}`)))
       this.wait.clear()
       onExit(this.dead)
     })
   }
   request(method: string, params: Json, timeoutMs = 60_000): Promise<Json> {
-    if (this.dead !== null) return Promise.reject(new Error(`Codex si è fermato: ${this.dead}`))
+    if (this.dead !== null) return Promise.reject(new Error(tr(`Codex si è fermato: ${this.dead}`, `Codex stopped: ${this.dead}`)))
     const id = ++this.next
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.wait.delete(id)
-        reject(new Error(`Codex non ha risposto a ${method}`))
+        reject(new Error(tr(`Codex non ha risposto a ${method}`, `Codex didn't respond to ${method}`)))
       }, timeoutMs)
       this.wait.set(id, {
         ok: (v) => (clearTimeout(timer), resolve(v)),
@@ -383,7 +384,7 @@ export function openCodex(o: CodexOpen): CodexDriver {
           ui.add({ id: item.id, kind: 'tool', name: 'WebSearch', summary: ui.toolSummary('WebSearch', { query: item.query }), result: null, error: false, at: new Date().toISOString() })
         } else if (item.type === 'commandExecution' || item.type === 'fileChange') {
           // Non dovrebbe succedere (shell spenta, sandbox in sola lettura): si mostra comunque.
-          const what = item.type === 'commandExecution' ? `Comando: ${String(item.command ?? '').slice(0, 80)}` : 'Modifica di file'
+          const what = item.type === 'commandExecution' ? tr(`Comando: ${String(item.command ?? '').slice(0, 80)}`, `Command: ${String(item.command ?? '').slice(0, 80)}`) : tr('Modifica di file', 'File change')
           ui.add({ id: item.id, kind: 'tool', name: item.type, summary: what, result: null, error: false, at: new Date().toISOString() })
         }
         return
@@ -403,11 +404,15 @@ export function openCodex(o: CodexOpen): CodexDriver {
         } else if (item.type === 'mcpToolCall') {
           ui.update(item.id, (i) => (i.kind === 'tool' ? { ...i, result: mcpResultText(item), error: item.status === 'failed' || !!item.error } : i))
         } else if (item.type === 'webSearch') {
-          ui.update(item.id, (i) => (i.kind === 'tool' ? { ...i, result: String(item.query ?? '') || 'fatto', error: false } : i))
+          ui.update(item.id, (i) => (i.kind === 'tool' ? { ...i, result: String(item.query ?? '') || tr('fatto', 'done'), error: false } : i))
         } else if (item.type === 'commandExecution' || item.type === 'fileChange') {
           ui.update(item.id, (i) => (i.kind === 'tool' ? { ...i, result: String(item.aggregatedOutput ?? item.status ?? ''), error: item.status !== 'completed' } : i))
         } else if (item.type === 'contextCompaction') {
-          ui.info(compacting ? 'Codex ha riassunto la conversazione per liberare contesto.' : 'La conversazione era lunga: Codex ne ha fatto un riassunto per fare spazio.')
+          ui.info(
+            compacting
+              ? tr('Codex ha riassunto la conversazione per liberare contesto.', 'Codex summarized the conversation to free up context.')
+              : tr('La conversazione era lunga: Codex ne ha fatto un riassunto per fare spazio.', 'The conversation was long: Codex summarized it to make room.')
+          )
         }
         return
       case 'thread/tokenUsage/updated': {
@@ -431,7 +436,7 @@ export function openCodex(o: CodexOpen): CodexDriver {
         return
       case 'turn/completed': {
         const turn = p.turn as { status?: string; error?: { message?: string } | null } | undefined
-        if (turn?.status === 'failed') ui.error(`Il turno si è fermato${turn.error?.message ? `: ${turn.error.message}` : ''}`)
+        if (turn?.status === 'failed') ui.error(tr(`Il turno si è fermato${turn.error?.message ? `: ${turn.error.message}` : ''}`, `The turn stopped${turn.error?.message ? `: ${turn.error.message}` : ''}`))
         turnId = null
         compacting = false
         ui.idle()
@@ -443,7 +448,7 @@ export function openCodex(o: CodexOpen): CodexDriver {
   const rpc = new Rpc(t, onNote, refuse, (detail) => {
     if (closed) return
     const tail = detail.split(/\r?\n/).filter((l) => l.trim()).slice(-6).join('\n')
-    ui.error(`Codex si è fermato${tail ? `:\n\n${tail}` : '.'}`)
+    ui.error(tr(`Codex si è fermato${tail ? `:\n\n${tail}` : '.'}`, `Codex stopped${tail ? `:\n\n${tail}` : '.'}`))
     ui.log(`copilota: codex app-server terminato`)
     finish()
   })
@@ -467,18 +472,23 @@ export function openCodex(o: CodexOpen): CodexDriver {
         r = await rpc.request('thread/resume', { ...params, threadId: o.threadId, excludeTurns: true })
       } catch (e) {
         if (!LOST.test((e as Error).message)) throw e
-        ui.info('Codex non trova più la sessione precedente: il messaggio riparte da una sessione vuota. Qui la conversazione resta da rileggere.')
+        ui.info(
+          tr(
+            'Codex non trova più la sessione precedente: il messaggio riparte da una sessione vuota. Qui la conversazione resta da rileggere.',
+            'Codex can no longer find the previous session: the message starts over in an empty session. The conversation stays here to read back.'
+          )
+        )
       }
     }
     r ??= await rpc.request('thread/start', params)
     threadId = ((r.thread as Json)?.id as string) ?? null
-    if (!threadId) throw new Error('Codex non ha aperto la sessione')
+    if (!threadId) throw new Error(tr('Codex non ha aperto la sessione', 'Codex didn\'t open the session'))
     ui.session(threadId, (r.model as string) ?? o.model)
     ui.log(`copilota: Codex ${o.bin.version ?? ''}${o.threadId === threadId ? ` (riprende ${threadId})` : ''}`)
   })()
   ready.then(
     () => queue.splice(0).forEach((f) => f()),
-    (e) => fail('Impossibile avviare Codex', e)
+    (e) => fail(tr('Impossibile avviare Codex', 'Could not start Codex'), e)
   )
   const whenReady = (f: () => void) => (threadId ? f() : queue.push(f))
 
@@ -495,7 +505,7 @@ export function openCodex(o: CodexOpen): CodexDriver {
           .then(
             (r) => void (turnId ??= ((r.turn as Json)?.id as string) ?? null),
             (e) => {
-              ui.error(`Codex non ha accettato il messaggio: ${(e as Error).message}`)
+              ui.error(tr(`Codex non ha accettato il messaggio: ${(e as Error).message}`, `Codex didn't accept the message: ${(e as Error).message}`))
               ui.idle()
             }
           )
@@ -510,7 +520,7 @@ export function openCodex(o: CodexOpen): CodexDriver {
         compacting = true
         rpc.request('thread/compact/start', { threadId }).catch((e) => {
           compacting = false
-          ui.error(`Impossibile compattare: ${(e as Error).message}`)
+          ui.error(tr(`Impossibile compattare: ${(e as Error).message}`, `Could not compact: ${(e as Error).message}`))
           ui.idle()
         })
       })

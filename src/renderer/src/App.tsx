@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { tr } from '@shared/i18n'
 import type { AppInfo, CopilotSignal, Inventory, McpProfileResult, ScanStatus, Settings, SkillUsage, SyncNotice } from '@shared/types'
 import { CopilotPanel } from './copilot/CopilotPanel'
 import { starters } from './copilot/prompts'
@@ -14,11 +15,11 @@ import { SyncView } from './views/SyncView'
 type Tab = 'dashboard' | 'inventory' | 'mcp' | 'projects' | 'sync' | 'settings'
 const TABS: { id: Tab; label: string }[] = [
   { id: 'dashboard', label: 'Dashboard' },
-  { id: 'inventory', label: 'Inventario' },
+  { id: 'inventory', label: tr('Inventario', 'Inventory') },
   { id: 'mcp', label: 'MCP Profiler' },
-  { id: 'projects', label: 'Progetti' },
-  { id: 'sync', label: 'Sincronizzazione' },
-  { id: 'settings', label: 'Impostazioni' }
+  { id: 'projects', label: tr('Progetti', 'Projects') },
+  { id: 'sync', label: tr('Sincronizzazione', 'Sync') },
+  { id: 'settings', label: tr('Impostazioni', 'Settings') }
 ]
 
 export interface Ctx {
@@ -128,7 +129,7 @@ export function App() {
     [info, settings, inventory, status, profiles, running, usage, saveSettings, profile, goto, filter, ask]
   )
 
-  if (!ctx) return <div className="boot">Caricamento…</div>
+  if (!ctx) return <div className="boot">{tr('Caricamento…', 'Loading…')}</div>
   if (!ctx.settings.onboarded) return <Onboarding ctx={ctx} />
 
   return (
@@ -155,24 +156,24 @@ export function App() {
         <header className="topbar">
           <div className="scanline">
             {status.running ? (
-              <span className="pill run">Scansione in corso…</span>
+              <span className="pill run">{tr('Scansione in corso…', 'Scanning…')}</span>
             ) : (
               <span className="muted">
-                Ultima scansione {relTime(status.lastScanAt)}
+                {tr('Ultima scansione', 'Last scan')} {relTime(status.lastScanAt)}
                 {inventory ? ` · ${inventory.durationMs} ms` : ''}
-                {status.nextScanAt ? ` · prossima ${relTime(status.nextScanAt)}` : ''}
+                {status.nextScanAt ? ` · ${tr('prossima', 'next')} ${relTime(status.nextScanAt)}` : ''}
               </span>
             )}
             {status.error && <span className="pill err">{status.error}</span>}
           </div>
           <div className="row">
             <button className="btn" disabled={status.running} onClick={() => void window.api.scanNow()}>
-              Scansiona ora
+              {tr('Scansiona ora', 'Scan now')}
             </button>
             {!open && (
-              <button className="btn" onClick={() => setCopilot(true)} title={signal?.level === 'worth' ? `Vale la pena un'analisi:\n${signal.reasons.join('\n')}` : undefined}>
-                Poly · Assistente AI
-                {signal?.level === 'worth' && <span className="signal-dot" aria-label="vale la pena un'analisi" />}
+              <button className="btn" onClick={() => setCopilot(true)} title={signal?.level === 'worth' ? `${tr("Vale la pena un'analisi", 'Worth an analysis')}:\n${signal.reasons.join('\n')}` : undefined}>
+                {tr('Poly · Assistente AI', 'Poly · AI Assistant')}
+                {signal?.level === 'worth' && <span className="signal-dot" aria-label={tr("vale la pena un'analisi", 'worth an analysis')} />}
               </button>
             )}
           </div>
@@ -183,7 +184,7 @@ export function App() {
           ) : tab === 'sync' ? (
             <SyncView ctx={ctx} />
           ) : !inventory ? (
-            <div className="empty">{status.running ? 'Prima scansione in corso…' : 'Nessuna scansione ancora disponibile. Avvia la prima con «Scansiona ora».'}</div>
+            <div className="empty">{status.running ? tr('Prima scansione in corso…', 'First scan in progress…') : tr('Nessuna scansione ancora disponibile. Avvia la prima con «Scansiona ora».', 'No scan available yet. Start the first one with “Scan now”.')}</div>
           ) : tab === 'dashboard' ? (
             <Dashboard ctx={ctx} inv={inventory} />
           ) : tab === 'inventory' ? (
@@ -197,7 +198,7 @@ export function App() {
       </main>
       {open && (
         <CopilotPanel
-          context={`Scheda aperta: ${TABS.find((t) => t.id === tab)?.label}${filter ? ` · filtro: ${filter}` : ''}${focus ? ` · ${focus}` : ''}`}
+          context={`${tr('Scheda aperta', 'Open tab')}: ${TABS.find((t) => t.id === tab)?.label}${filter ? ` · ${tr('filtro', 'filter')}: ${filter}` : ''}${focus ? ` · ${focus}` : ''}`}
           onClose={() => setCopilot(false)}
           signal={signal}
           onAnalyzed={refreshSignal}

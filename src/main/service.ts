@@ -20,6 +20,7 @@ import { scan } from './scanner'
 import { SyncEngine } from './sync/engine'
 import { loadManifest } from './sync/store'
 import { collectSkillUsage, emptyUsageCache, type UsageCache } from './usage/skillUsage'
+import { pickLang, setLang, tr } from '@shared/i18n'
 
 /** Finestra dell'uso delle skill. */
 const USAGE_DAYS = 30
@@ -55,7 +56,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
   /** copilot: in sviluppo, motore finto al posto di Claude Code (snapshot della UI). */
   constructor(
     private userData: string,
-    opts: { version: string; copilot?: Partial<CopilotDeps> } = { version: '0.0.0' }
+    private opts: { version: string; copilot?: Partial<CopilotDeps>; systemLanguages?: string[] } = { version: '0.0.0' }
   ) {
     super()
     this.settings = new SettingsStore(path.join(userData, 'settings.json'))
@@ -88,6 +89,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
 
   async init(): Promise<void> {
     const s = await this.settings.load()
+    setLang(pickLang(s.language, this.opts.systemLanguages ?? []))
     setClaudeEstimateFactor(s.claudeEstimateFactor)
     // Le chiavi API non servono più (copilota con il Claude Code installato): si cancella il vecchio file cifrato.
     await fs.rm(path.join(this.userData, 'keys.json'), { force: true }).catch(() => undefined)
@@ -165,10 +167,14 @@ export class AppService extends EventEmitter<ServiceEvents> {
   async updateSettings(patch: Partial<Settings>): Promise<Settings> {
     const { prev, next } = await this.settings.update(patch)
     setClaudeEstimateFactor(next.claudeEstimateFactor)
+    // Cambio di lingua: i testi calcolati dal main (note, suggerimenti, piani) si rifanno nella lingua nuova.
+    const langChanged = prev.language !== next.language
+    if (langChanged) setLang(pickLang(next.language, this.opts.systemLanguages ?? []))
     const rootsChanged = JSON.stringify(prev.projectRoots) !== JSON.stringify(next.projectRoots)
     const scanChanged = rootsChanged || prev.maxDepth !== next.maxDepth || JSON.stringify(prev.excludeDirs) !== JSON.stringify(next.excludeDirs)
-    if ((scanChanged || (!prev.onboarded && next.onboarded)) && next.onboarded) void this.scanNow()
+    if ((scanChanged || langChanged || (!prev.onboarded && next.onboarded)) && next.onboarded) void this.scanNow()
     else if (prev.scanIntervalMin !== next.scanIntervalMin) this.schedule()
+    if (langChanged) void this.sync.refresh()
     if (prev.ssotPath !== next.ssotPath || prev.sync.watch !== next.sync.watch) {
       await this.sync.restartWatcher()
       void this.sync.refresh()
@@ -244,7 +250,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
 
   /** Anteprima di un piano delle regole: quanti suggerimenti darebbero le regole proposte, rispetto a quelle di adesso. */
   private async rulesEffect(before: Rule[], after: Rule[], names: string[]): Promise<string[]> {
-    if (!this.inventory) return ['Nessuna scansione ancora: effetto sui suggerimenti non calcolato']
+    if (!this.inventory) return [tr('Nessuna scansione ancora: effetto sui suggerimenti non calcolato', 'No scan yet: effect on suggestions not computed')]
     const [a, b] = await Promise.all([this.getSuggestions(before), this.getSuggestions(after)])
     const count = (r: SuggestionsResult, rule?: string) => {
       const list = Object.values(r.byRepo)
@@ -255,14 +261,26 @@ export class AppService extends EventEmitter<ServiceEvents> {
     }
     const was = count(a)
     const now = count(b)
-    const notes = [`Suggerimenti per progetto con le regole proposte: ${now.n} in ${now.repos.length} progetti (ora ${was.n} in ${was.repos.length}); per l'utente ${now.user} (ora ${was.user})`]
+    const notes = [
+      tr(
+        `Suggerimenti per progetto con le regole proposte: ${now.n} in ${now.repos.length} progetti (ora ${was.n} in ${was.repos.length}); per l'utente ${now.user} (ora ${was.user})`,
+        `Per-project suggestions with the proposed rules: ${now.n} in ${now.repos.length} projects (now ${was.n} in ${was.repos.length}); for the user ${now.user} (now ${was.user})`
+      )
+    ]
     for (const n of names) {
       const r = count(b, n)
       const where = r.repos.slice(0, 4).map((x) => path.basename(x)).join(', ')
+      const at = where ? ` (${where}${r.repos.length > 4 ? '…' : ''})` : ''
       notes.push(
         r.n || r.user
-          ? `«${n}»: ${r.n} suggerimenti in ${r.repos.length} progetti${where ? ` (${where}${r.repos.length > 4 ? '…' : ''})` : ''}${r.user ? `, ${r.user} per l'utente` : ''}`
-          : `«${n}»: nessun suggerimento con i dati di adesso. Può darsi che un'altra regola prima di questa decida gli stessi elementi, o che condizioni e nomi non trovino nulla`
+          ? tr(
+              `«${n}»: ${r.n} suggerimenti in ${r.repos.length} progetti${at}${r.user ? `, ${r.user} per l'utente` : ''}`,
+              `«${n}»: ${r.n} suggestions in ${r.repos.length} projects${at}${r.user ? `, ${r.user} for the user` : ''}`
+            )
+          : tr(
+              `«${n}»: nessun suggerimento con i dati di adesso. Può darsi che un'altra regola prima di questa decida gli stessi elementi, o che condizioni e nomi non trovino nulla`,
+              `«${n}»: no suggestions with the current data. Maybe an earlier rule decides the same items, or the conditions and names match nothing`
+            )
       )
     }
     return notes

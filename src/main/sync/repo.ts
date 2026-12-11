@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { tr } from '@shared/i18n'
 import type { ScopeAppId } from '@shared/types'
 import { isDir, listDirs, readText } from '../core/fsutil'
 import { inspect, samePath } from './fsops'
@@ -122,12 +123,12 @@ export async function setExcluded(ref: ExcludeRef, on: boolean): Promise<void> {
 export async function repoSkillDir(dir: string, app: ScopeAppId): Promise<{ dir: string } | { error: string }> {
   const base = path.join(dir, app === 'claude' ? '.claude' : '.agents', 'skills')
   const o = await inspect(base)
-  if (o.kind === 'file') return { error: `${base} è un file, non una cartella` }
+  if (o.kind === 'file') return { error: tr(`${base} è un file, non una cartella`, `${base} is a file, not a folder`) }
   if (o.kind !== 'link') return { dir: base }
-  if (o.broken) return { error: `${base} è un collegamento rotto` }
+  if (o.broken) return { error: tr(`${base} è un collegamento rotto`, `${base} is a broken link`) }
   const [real, realDir] = await Promise.all([fs.realpath(base), fs.realpath(dir)])
   const rel = path.relative(realDir, real)
-  if (rel.startsWith('..') || path.isAbsolute(rel)) return { error: `${base} punta fuori dal progetto (${real})` }
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return { error: tr(`${base} punta fuori dal progetto (${real})`, `${base} points outside the project (${real})`) }
   return { dir: path.join(dir, rel) }
 }
 
