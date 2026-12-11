@@ -77,7 +77,7 @@ PolyContext tocca file che usi tutti i giorni, quindi segue regole rigide:
 
 - **Niente scritture senza un piano approvato.** Ogni modifica si vede prima in anteprima. Quello che verrebbe sovrascritto finisce in un backup, che si ripristina dalla UI.
 - **La scansione non avvia processi.** Li avviano solo il profiler MCP e l'assistente, e sempre su una tua azione.
-- **L'assistente è isolato.** Non vede i tuoi plugin, le tue skill o i tuoi server MCP, e non può modificare file: può solo proporre piani.
+- **L'assistente propone, PolyContext applica.** Poly gira isolato: non vede i tuoi plugin, le tue skill o i tuoi server MCP e non scrive file. Può solo proporre un piano, che compare nella chat in anteprima. Quando premi Applica, è PolyContext a eseguirlo, con il backup di ciò che cambia.
 - **I segreti non vengono salvati.** Valori di `env`, header e token sono mascherati nei log e nella UI. L'archivio contiene solo i nomi delle variabili d'ambiente.
 - **Le conversazioni non vengono lette.** Dalle cronologie delle chat prende solo i nomi delle skill, le cartelle e gli orari.
 - **I file di Orca sono in sola lettura.**
