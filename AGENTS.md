@@ -21,6 +21,11 @@ Solo in sviluppo (ignorate nell'app installata):
 - `POLYCONTEXT_CODEX=<percorso>` — il Codex da usare, al posto della ricerca (app Codex, `~/.local/bin`, PATH). Con `POLYCONTEXT_FAKE_COPILOT=1` Codex risulta non installato.
 - Se lanci da un terminale Orca, togli `CLAUDE_CONFIG_DIR` dall'ambiente: il resolver la ignora comunque, ma altri strumenti no.
 
+## Branch e release
+
+- Si sviluppa su `develop`; ogni push lì e ogni pull request passano da typecheck e test (`.github/workflows/ci.yml`).
+- `main` riceve solo i merge da `develop` pronti per uscire. Ogni push su `main` pubblica su GitHub la release con l'installer Windows per la versione di `package.json` (`.github/workflows/release.yml`), se il tag `v<versione>` non esiste già: per una release nuova alza prima la versione.
+
 ## Regole
 
 - Ogni percorso di sistema passa da `src/main/paths/resolver.ts`. Non scrivere `%APPDATA%` o `~/.claude` altrove: i percorsi reali variano (Claude Desktop MSIX usa `%LOCALAPPDATA%\Claude-Data\claude_*`, Orca usa `%APPDATA%\orca`).

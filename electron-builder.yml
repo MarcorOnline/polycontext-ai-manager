@@ -5,6 +5,6 @@ directories: { output: dist, buildResources: resources }
 files: ["out/**", "resources/**", "package.json", "!node_modules/@anthropic-ai/claude-agent-sdk-*{,/**}"]
 asarUnpack: ["resources/**"]
 win: { target: nsis }
-nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true }
+nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, artifactName: "${productName}-Setup-${version}.${ext}" }
 mac: { target: dmg, category: public.app-category.developer-tools }
 linux: { target: [AppImage, deb], category: Development }
