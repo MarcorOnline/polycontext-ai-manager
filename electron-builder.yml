@@ -6,5 +6,8 @@ files: ["out/**", "resources/**", "package.json", "!node_modules/@anthropic-ai/c
 asarUnpack: ["resources/**"]
 win: { target: nsis }
 nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, artifactName: "${productName}-Setup-${version}.${ext}" }
-mac: { target: dmg, category: public.app-category.developer-tools }
+# Un solo dmg per Intel e Apple Silicon. Senza certificato Apple la firma è ad-hoc ("-"): serve ad Apple Silicon
+# per avviare l'app; ad-hoc e hardened runtime insieme bloccano i framework di Electron, quindi hardenedRuntime è spento.
+# Con un Developer ID: togliere identity, riaccendere hardenedRuntime e aggiungere la notarizzazione.
+mac: { target: { target: dmg, arch: universal }, category: public.app-category.developer-tools, identity: "-", hardenedRuntime: false }
 linux: { target: [AppImage, deb], category: Development }

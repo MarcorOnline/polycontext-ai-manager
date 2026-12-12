@@ -61,6 +61,8 @@ Download the installer from the [**Releases**](https://github.com/MarcorOnline/p
 
 The app is developed and tested on **Windows**. macOS (`.dmg`) and Linux (`AppImage`, `.deb`) builds come from the same code but are less tested.
 
+On **macOS**, download `PolyContext-<version>-universal.dmg` (Intel and Apple Silicon) and drag the app to Applications. The app is not signed with an Apple Developer ID, so the first launch is blocked: right-click the app › **Open**, or in System Settings › Privacy & Security choose **Open Anyway**. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/PolyContext.app`.
+
 The AI assistant needs [Claude Code](https://docs.claude.com/en/docs/claude-code) or [Codex](https://github.com/openai/codex), installed and signed in to your account. The rest of the app works without them.
 
 ## How to use it

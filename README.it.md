@@ -61,6 +61,8 @@ Scarica l'installer dalla pagina delle [**Release**](https://github.com/MarcorOn
 
 L'app è sviluppata e provata su **Windows**. Le build per macOS (`.dmg`) e Linux (`AppImage`, `.deb`) si generano dallo stesso codice, ma sono provate meno.
 
+Su **macOS** scarica `PolyContext-<versione>-universal.dmg` (Intel e Apple Silicon) e trascina l'app in Applicazioni. L'app non è firmata con un Developer ID di Apple, quindi il primo avvio viene bloccato: tasto destro sull'app › **Apri**, oppure in Impostazioni di Sistema › Privacy e sicurezza scegli **Apri comunque**. Se macOS dice che l'app è danneggiata, esegui `xattr -dr com.apple.quarantine /Applications/PolyContext.app`.
+
 Per l'assistente AI serve [Claude Code](https://docs.claude.com/en/docs/claude-code) oppure [Codex](https://github.com/openai/codex), installato e collegato al tuo account. Il resto dell'app funziona anche senza.
 
 ## Come si usa
