@@ -103,7 +103,7 @@ function planReply(plan: SyncPlan) {
     nota: 'Non ripetere l\'elenco delle operazioni: l\'utente lo vede. Riassumi in una frase cosa fa il piano e perché, e segnala gli avvisi.'
   }
 }
-const APPS = ['claude', 'codex', 'orca-claude', 'orca-codex'] as const
+const APPS = ['claude', 'codex', 'orca-claude', 'orca-codex', 'opencode', 'cursor', 'copilot', 'antigravity'] as const
 
 const clip = (s: string | undefined, n: number) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s)
 const tokens = (w?: TokenWeight) => (w ? { codex: w.openai, claude: w.claude, claudeStimato: !w.claudeExact } : undefined)
@@ -209,7 +209,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         "Elenca skill, server MCP, istruzioni e plugin rilevati, con stato (ok, collegato, duplicato, divergente), app che li vedono, livello (macchina, utente, progetto) e peso in token. Filtri facoltativi; 'progetto' tiene solo gli elementi che stanno dentro quel progetto (per ciò che è acceso in un repo usa interruttori_progetto).",
       input: {
         tipo: z.enum(KINDS).optional(),
-        app: z.enum(APPS).optional().describe('claude, codex, orca-claude, orca-codex'),
+        app: z.enum(APPS).optional().describe('claude, codex, orca-claude, orca-codex; opencode, cursor, copilot, antigravity se installati (in sola lettura: PolyContext non ci scrive)'),
         progetto: z.string().optional().describe('percorso di un progetto, come in panoramica'),
         stato: z.enum(['ok', 'linked', 'duplicate', 'divergent']).optional(),
         cerca: z.string().optional().describe('testo nel nome o nella descrizione'),

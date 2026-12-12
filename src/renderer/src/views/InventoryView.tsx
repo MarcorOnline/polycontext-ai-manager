@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { tr } from '@shared/i18n'
-import { ALL_APPS, APP_LABELS, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location, type SyncApplyResult, type SyncPlan } from '@shared/types'
+import { APP_LABELS, presentApps, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location, type SyncApplyResult, type SyncPlan } from '@shared/types'
 import type { Ctx } from '../App'
 import { PlanModal, ResultNote } from './SyncView'
 import { entityWeight, fmtTokens, instanceWeight, instMap, KIND_LABEL, locMap, mcpUseCounts, mcpUseOf, reasonText, relTime, skillUseCounts, STATUS_LABEL, usageName } from '../lib/model'
@@ -10,6 +10,7 @@ import { askEntity } from '../copilot/prompts'
 const LEVEL_LABEL: Record<Level, string> = { machine: tr('macchina', 'machine'), user: tr('utente', 'user'), project: tr('progetto', 'project') }
 
 export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
+  const apps = presentApps(inv)
   const initStatus = ctx.filter?.startsWith('status:') ? ctx.filter.slice(7) : ''
   const [kind, setKind] = useState<ItemKind | ''>('')
   const [status, setStatus] = useState(initStatus)
@@ -64,7 +65,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
         </select>
         <select value={app} onChange={(e) => setApp(e.target.value as AppId | '')}>
           <option value="">{tr('Tutte le app', 'All apps')}</option>
-          {ALL_APPS.map((a) => (
+          {apps.map((a) => (
             <option key={a} value={a}>
               {APP_LABELS[a]}
             </option>
@@ -91,9 +92,9 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
             <th>{tr('Nome', 'Name')}</th>
             <th>{tr('Tipo', 'Type')}</th>
             <th>{tr('Stato', 'Status')}</th>
-            {ALL_APPS.map((a) => (
+            {apps.map((a) => (
               <th key={a} className="center" title={APP_LABELS[a]}>
-                {APP_LABELS[a].replace(' Desktop', '')}
+                {APP_LABELS[a].replace(' Desktop', '').replace('GitHub ', '')}
               </th>
             ))}
             <th className="num">{tr('Token', 'Tokens')}</th>
@@ -120,7 +121,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                   <td>
                     <span className={`status ${e.status}`}>{STATUS_LABEL[e.status]}</span>
                   </td>
-                  {ALL_APPS.map((a) => (
+                  {apps.map((a) => (
                     <td key={a} className="center">
                       {e.apps.includes(a) ? (
                         <span className="check" title={tr('accesa', 'on')}>●</span>
@@ -139,7 +140,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                 </tr>
                 {isOpen && (
                   <tr className="detail">
-                    <td colSpan={6 + ALL_APPS.length}>
+                    <td colSpan={6 + apps.length}>
                       <table className="table inner">
                         <thead>
                           <tr>

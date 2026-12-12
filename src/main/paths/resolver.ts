@@ -33,6 +33,20 @@ export interface ResolvedPaths {
     claudeManaged: string[]
     codex: string[]
   }
+  /**
+   * Altri strumenti di coding installati (sola lettura): presenti solo se esiste la loro cartella.
+   * Come CLAUDE_CONFIG_DIR, anche OPENCODE_CONFIG_DIR e COPILOT_HOME descrivono questo processo, non le app: si ignorano.
+   */
+  tools?: {
+    /** ~/.config/opencode (anche su Windows, verificato con OpenCode 2.4.1 il 12/12/2026). */
+    opencode?: string
+    /** ~/.cursor */
+    cursor?: string
+    /** ~/.copilot (Copilot CLI) */
+    copilot?: string
+    /** ~/.gemini: config/ per MCP e skill, GEMINI.md e AGENTS.md */
+    antigravity?: string
+  }
 }
 
 async function firstExisting(cands: string[]): Promise<string | undefined> {
@@ -111,6 +125,14 @@ export async function resolvePaths(env: NodeJS.ProcessEnv = process.env, platfor
     platform === 'win32' ? [path.join(programData, 'OpenAI', 'Codex'), path.join(programData, 'codex')] : ['/etc/codex']
   )
 
+  // ---- Altri strumenti di coding (sola lettura)
+  const tools: NonNullable<ResolvedPaths['tools']> = {}
+  const opencode = path.join(xdgConfig, 'opencode')
+  if (await isDir(opencode)) tools.opencode = opencode
+  if (await isDir(path.join(home, '.cursor'))) tools.cursor = path.join(home, '.cursor')
+  if (await isDir(path.join(home, '.copilot'))) tools.copilot = path.join(home, '.copilot')
+  if ((await isDir(path.join(home, '.gemini', 'config'))) || (await isDir(path.join(home, '.gemini', 'antigravity')))) tools.antigravity = path.join(home, '.gemini')
+
   // CLAUDE_CONFIG_DIR / CODEX_HOME volutamente ignorati: descrivono l'ambiente di *questo* processo
   // (es. lanciato da un terminale Orca), non quello delle app desktop, che usano sempre le home canoniche.
   return {
@@ -127,7 +149,8 @@ export async function resolvePaths(env: NodeJS.ProcessEnv = process.env, platfor
       agentsSkills: path.join(home, '.agents', 'skills')
     },
     orca: { root: orcaRoot, claudeHomes, codexHomes },
-    machine: { claudeManaged, codex: codexMachine }
+    machine: { claudeManaged, codex: codexMachine },
+    tools
   }
 }
 

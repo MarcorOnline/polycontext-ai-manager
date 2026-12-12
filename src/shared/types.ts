@@ -1,14 +1,28 @@
 // Contratto condiviso main <-> renderer. Nessun import da Node o DOM qui.
 import type { Lang, LangSetting } from './i18n'
 
-export type AppId = 'claude' | 'codex' | 'orca-claude' | 'orca-codex'
+export type AppId = 'claude' | 'codex' | 'orca-claude' | 'orca-codex' | ToolAppId
+/**
+ * Altri strumenti di coding, per ora in sola lettura: PolyContext legge le loro cartelle e i loro file, non ci scrive.
+ * Compaiono solo se installati (cartella di configurazione presente).
+ */
+export type ToolAppId = 'opencode' | 'cursor' | 'copilot' | 'antigravity'
 export const APP_LABELS: Record<AppId, string> = {
   claude: 'Claude Desktop',
   codex: 'Codex Desktop',
   'orca-claude': 'Orca · Claude',
-  'orca-codex': 'Orca · Codex'
+  'orca-codex': 'Orca · Codex',
+  opencode: 'OpenCode',
+  cursor: 'Cursor',
+  copilot: 'GitHub Copilot',
+  antigravity: 'Antigravity'
 }
-export const ALL_APPS: AppId[] = ['claude', 'codex', 'orca-claude', 'orca-codex']
+export const TOOL_APPS: ToolAppId[] = ['opencode', 'cursor', 'copilot', 'antigravity']
+export const ALL_APPS: AppId[] = ['claude', 'codex', 'orca-claude', 'orca-codex', ...TOOL_APPS]
+export const isToolApp = (a: AppId): a is ToolAppId => (TOOL_APPS as AppId[]).includes(a)
+/** Le app da mostrare: le quattro di sempre, più gli strumenti installati (con almeno una location nell'inventario). */
+export const presentApps = (inv: { locations: { consumers: AppId[] }[] }): AppId[] =>
+  ALL_APPS.filter((a) => !isToolApp(a) || inv.locations.some((l) => l.consumers.includes(a)))
 
 export type Level = 'machine' | 'user' | 'project'
 export type ItemKind = 'skill' | 'mcp' | 'instructions' | 'plugin'
@@ -614,7 +628,8 @@ export interface ScanStatus {
 
 /** Fase della scansione, per Poly: root solo per i progetti. */
 export interface ScanPhase {
-  step: 'claude' | 'orca' | 'codex' | 'projects'
+  /** tools: OpenCode, Cursor, Copilot e Antigravity, solo se almeno uno è installato. */
+  step: 'claude' | 'orca' | 'codex' | 'tools' | 'projects'
   root?: string
 }
 

@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  ALL_APPS,
   APP_LABELS,
+  presentApps,
   CODEX_BUNDLED_KEY,
   CODEX_BUNDLED_OFF,
   CODEX_SKILL_OFF,
@@ -27,6 +27,7 @@ import { shortPath } from './InventoryView'
 import { PlanModal, ResultNote } from './SyncView'
 
 export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
+  const apps = presentApps(inv)
   const [q, setQ] = useState('')
   const [onlyAgent, setOnlyAgent] = useState(true)
   const [open, setOpen] = useState<string>()
@@ -76,9 +77,9 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
             <th>{tr('Progetto', 'Project')}</th>
             <th>{tr('Marker', 'Markers')}</th>
             <th className="num">{tr('Elementi', 'Items')}</th>
-            {ALL_APPS.map((a) => (
+            {apps.map((a) => (
               <th key={a} className="num" title={tr('Contesto totale a inizio sessione in questa repo (utente + progetto)', 'Total context at session start in this repo (user + project)')}>
-                {APP_LABELS[a].replace(' Desktop', '')}
+                {APP_LABELS[a].replace(' Desktop', '').replace('GitHub ', '')}
               </th>
             ))}
           </tr>
@@ -86,7 +87,7 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
         <tbody>
           {rows.map(({ p, items }) => {
             const isOpen = open === p.path
-            const budgets = ALL_APPS.map((a) => appBudget(inv, ctx.profiles, a, p.path))
+            const budgets = apps.map((a) => appBudget(inv, ctx.profiles, a, p.path))
             const todo = (sugg?.byRepo[p.path] ?? []).filter((s) => !s.ignored)
             const save = todo.length ? saving(inv, ctx.profiles, p.path, todo.flatMap((s) => s.simulate)) : undefined
             return (
@@ -126,7 +127,7 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                 </tr>
                 {isOpen && (
                   <tr className="detail">
-                    <td colSpan={3 + ALL_APPS.length}>
+                    <td colSpan={3 + apps.length}>
                       <SuggestionsPanel ctx={ctx} inv={inv} repo={p.path} all={sugg?.byRepo[p.path] ?? []} sugg={sugg} reload={loadSugg} />
                       <RepoSwitches repo={p.path} />
                       <SkillUsePanel ctx={ctx} inv={inv} p={p} />

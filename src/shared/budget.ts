@@ -1,5 +1,5 @@
 // Conto del contesto e uso delle skill: funzioni pure, usate dal renderer (Progetti, Inventario) e dal motore delle regole nel main.
-import { USER_SKILL_OFF, type AppId, type Entity, type Instance, type Inventory, type Location, type McpProfileResult, type ProjectOverride, type SkillUsage, type SkillUse, type TokenWeight } from './types'
+import { CODEX_BUNDLED_OFF, CODEX_SKILL_OFF, USER_SKILL_OFF, isToolApp, type AppId, type ToolAppId, type Entity, type Instance, type Inventory, type Location, type McpProfileResult, type ProjectOverride, type SkillUsage, type SkillUse, type TokenWeight } from './types'
 import { tr } from './i18n'
 
 export type ProfileMap = Map<string, McpProfileResult>
@@ -15,6 +15,30 @@ export function tokensFor(w: TokenWeight | undefined, app: AppId): { n: number; 
   if (!w) return undefined
   return isClaudeApp(app) ? { n: w.claude, exact: w.claudeExact } : { n: w.openai, exact: true }
 }
+
+/**
+ * Strumenti in sola lettura (OpenCode, Cursor, Copilot, Antigravity): una skill o un server MCP con lo stesso nome si carica una volta sola.
+ * Vince la famiglia di cartelle che lo strumento preferisce, a prescindere dal livello: per OpenCode .opencode, poi .agents, poi .claude
+ * (verificato con OpenCode 2.4.1 il 12/12/2026; per gli altri l'ordine segue la loro documentazione). A parità vince il progetto.
+ */
+const TOOL_FAMILIES: Record<ToolAppId, string[][]> = {
+  opencode: [['opencode', '.opencode'], ['.agents'], ['.claude']],
+  cursor: [['.cursor'], ['.agents'], ['.claude'], ['.codex']],
+  copilot: [['.github', '.copilot'], ['.agents'], ['.claude']],
+  antigravity: [['.gemini'], ['.agents']]
+}
+
+function toolRank(app: ToolAppId, loc: Location | undefined): number {
+  if (!loc) return 99
+  const segs = loc.path.split(/[\\/]+/).map((x) => x.toLowerCase()).reverse()
+  const fams = TOOL_FAMILIES[app]
+  const seg = segs.find((x) => fams.some((f) => f.includes(x)))
+  const fam = seg ? fams.findIndex((f) => f.includes(seg)) : fams.length
+  return fam * 2 + (loc.level === 'project' ? 0 : 1)
+}
+
+/** Spenti per un'app sola (skillOverrides di Claude, [[skills.config]] di Codex, approvazioni di .mcp.json): gli altri strumenti li caricano. */
+const APP_ONLY_OFF = new Set([USER_SKILL_OFF, CODEX_SKILL_OFF, CODEX_BUNDLED_OFF, 'deniedMcpServers in settings.json', 'disabledMcpjsonServers in ~/.claude.json'])
 
 export function locMap(inv: Inventory): Map<string, Location> {
   return new Map(inv.locations.map((l) => [l.id, l]))
@@ -53,7 +77,7 @@ export interface AppBudget {
   mcpUnprofiled: number
   /** Elementi utente accesi, spenti o ridotti dalle eccezioni del repo. */
   overridesApplied: number
-  /** Skill caricate due volte dalla stessa app (stesso nome da location diverse). */
+  /** Skill caricate due volte dalla stessa app (stesso nome da location diverse). Sempre vuoto per gli strumenti in sola lettura, che tengono la prima. */
   doubleLoaded: string[]
   items: { inst: Instance; weight?: TokenWeight; loc: Location }[]
 }
@@ -89,15 +113,20 @@ function sessionBudget(inv: Inventory, profiles: ProfileMap, app: AppId, project
   const project = proj ? inv.projects.find((p) => p.path.toLowerCase() === proj) : undefined
   const ov = new Map<string, ProjectOverride['value']>()
   for (const o of [...(project?.overrides ?? []), ...extra]) if (o.apps.includes(app)) ov.set(`${o.kind}|${o.name.toLowerCase()}`, o.value)
-  for (const inst of inv.instances) {
+  const tool = isToolApp(app) ? app : undefined
+  const byName = new Set<string>()
+  const ordered = tool ? [...inv.instances].sort((a, b) => toolRank(tool, locs.get(a.locationId)) - toolRank(tool, locs.get(b.locationId))) : inv.instances
+  for (const inst of ordered) {
     if (inst.kind === 'plugin') continue
+    // Le skill incluse con Codex (.system) le carica solo Codex.
+    if (tool && inst.source === 'system') continue
     const loc = locs.get(inst.locationId)
     if (!loc || !loc.consumers.includes(app)) continue
     if (account && loc.account && loc.account !== account) continue
     if (loc.level === 'project' && (!proj || loc.project?.toLowerCase() !== proj)) continue
     // Eccezioni del repo: plugin (e quindi le sue skill e i suoi MCP), skill, MCP.
     // skillOverrides vale anche per le skill del progetto (verificato il 10/12/2026); per gli MCP solo quelli utente.
-    let enabled = inst.enabled
+    let enabled = inst.enabled || (!!tool && APP_ONLY_OFF.has(inst.disabledReason ?? ''))
     let nameOnly = false
     if ((loc.level !== 'project' || inst.kind === 'skill') && ov.size) {
       const plugin = inst.source?.startsWith('plugin:') ? ov.get(`plugin|${inst.source.slice(7).toLowerCase()}`) : undefined
@@ -117,6 +146,11 @@ function sessionBudget(inv: Inventory, profiles: ProfileMap, app: AppId, project
     const dedupe = `${inst.kind}|${inst.name.toLowerCase()}|${(inst.kind === 'mcp' ? inst.mcpConfigHash : inst.realPath)?.toLowerCase()}`
     if (seen.has(dedupe)) continue
     seen.add(dedupe)
+    if (tool && inst.kind !== 'instructions') {
+      const k = `${inst.kind}|${inst.name.toLowerCase()}`
+      if (byName.has(k)) continue
+      byName.add(k)
+    }
     if (inst.kind === 'skill') names.set(inst.name.toLowerCase(), (names.get(inst.name.toLowerCase()) ?? 0) + 1)
     let w = instanceWeight(inst, profiles)
     if (w && nameOnly) {

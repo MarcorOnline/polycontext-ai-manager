@@ -46,6 +46,7 @@ I token sono contati con `o200k_base` (formato function di Codex). Per Claude si
 | Orca → Codex | `%APPDATA%\orca\codex-accounts\<id>\home\` (un account per cartella: `config.toml`, `skills/`, `AGENTS.md` propri, resto in junction verso `~/.codex`); `%APPDATA%\orca\codex-runtime-home\home\config.toml` contiene solo voci di fiducia. Il resolver legge tutte le home in `codex-accounts` (`codex-runtime-home` solo se non ce ne sono). Orca riporta in `config.toml` dell'account le voci aggiunte a `~/.codex/config.toml` ma non toglie quelle rimosse |
 | Progetto | `.claude/`, `.agents/skills/`, `.codex/config.toml`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md`, `.orca/` |
 | Macchina | `C:\Program Files\ClaudeCode\managed-*.json`, `C:\ProgramData\ClaudeCode\`, `/etc/codex/` |
+| Altri strumenti (sola lettura) | OpenCode `~/.config/opencode/` (anche su Windows), Cursor `~/.cursor/`, GitHub Copilot `~/.copilot/`, Antigravity `~/.gemini/`: vedi "Altri strumenti di coding" |
 
 ### macOS (prova del 12/12/2026)
 
@@ -57,6 +58,23 @@ VM VMware con macOS 14.8 (Intel), raggiunta con `ssh mac-sonoma`, con Claude Cod
 - un clic sull'icona nel Dock riapre la finestra chiusa (`app.on('activate')`).
 
 Da provare con una sessione grafica: il copilota vero (via ssh il portachiavi è bloccato, Claude Code risulta non collegato), gli account di Orca (`claude-profiles/` e `codex-accounts/` nascono solo aggiungendoli dall'interfaccia; finché mancano Orca · Claude conta 0 token) e l'avvio all'accesso su un'app installata.
+
+## Altri strumenti di coding (sola lettura, dal 12/12/2026)
+
+OpenCode, Cursor, GitHub Copilot (CLI) e Antigravity compaiono come app solo se esiste la loro cartella (`ResolvedPaths.tools`, `TOOL_APPS` in `src/shared/types.ts`). PolyContext legge le loro cartelle e conta cosa caricano; non ci scrive, non ci sono piani per loro e le loro cartelle nella home sono segnate "sola lettura". Come per `CLAUDE_CONFIG_DIR`, `OPENCODE_CONFIG_DIR` e `COPILOT_HOME` si ignorano. Senza nessuno di questi strumenti l'inventario e la UI restano quelli di prima.
+
+| Strumento | Cartelle proprie | Cartelle condivise che legge |
+|---|---|---|
+| OpenCode | `~/.config/opencode/` (`AGENTS.md`, `skills/`, `opencode.json(c)`), nel progetto `.opencode/skills/`, `opencode.json(c)`, `.opencode/opencode.json(c)` | `~/.agents/skills`, `~/.claude/skills` (anche `synced/`), `.agents/skills`, `.claude/skills`, `AGENTS.md`; `CLAUDE.md` solo se manca `AGENTS.md`, nella home e nel progetto |
+| Cursor | `~/.cursor/` (`skills/`, `mcp.json`), nel progetto `.cursor/skills/`, `.cursor/mcp.json` | `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills` e le stesse nel progetto, `AGENTS.md` |
+| GitHub Copilot | `~/.copilot/` (`skills/`, `mcp-config.json`, `copilot-instructions.md`), nel progetto `.github/skills/`, `.github/copilot-instructions.md`, `.github/mcp.json` | `~/.agents/skills`, `.agents/skills`, `.claude/skills`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md` |
+| Antigravity | `~/.gemini/` (`GEMINI.md`, `AGENTS.md`, `config/skills/`, `config/mcp_config.json`), nel progetto `GEMINI.md`, `.agents/mcp_config.json` | `.agents/skills`, `AGENTS.md` |
+
+- **OpenCode verificato** con la versione 2.4.1 su questo PC (`opencode debug paths`, `opencode api skill.list`, `mcp.list`, `config.get`): le skill che PolyContext conta sono quelle che elenca OpenCode, tranne le tre incluse nell'app (OpenCode, Report, Browser). Una skill con lo stesso nome si carica una volta sola, e vince la famiglia di cartelle, a prescindere dal livello: `.opencode`, poi `.agents`, poi `.claude` (una skill utente in `~/.agents/skills` vince su quella del progetto in `.claude/skills`). I server MCP stanno solo in `opencode.json(c)`: forma 1 `mcp.<nome>` con `enabled: false`, forma 2 `mcp.servers.<nome>` con `disabled: true`; `command` è un array, le variabili sono in `environment` e `{env:X}` si espande al caricamento. Non legge `.mcp.json` né `~/.claude.json`. Il ripiego su `CLAUDE.md` viene dalla documentazione, non è verificato.
+- **Cursor, Copilot e Antigravity** seguono la loro documentazione: senza l'app installata (Cursor) o senza un accesso (Copilot, Antigravity) non si è potuto vedere cosa caricano davvero. Antigravity accetta nei suoi `mcp_config.json` solo valori letterali, quindi più avanti riceverà al massimo skill e istruzioni.
+- **Conto del contesto** (`src/shared/budget.ts`): per questi strumenti una skill o un server MCP con lo stesso nome conta una volta sola, nell'ordine di famiglia di ogni strumento e, a parità, prima il progetto; per loro non ci sono mai "skill caricate due volte". Valgono anche le skill spente solo per Claude (`skillOverrides`) o solo per Codex (`[[skills.config]]`) e i server di `.mcp.json` non approvati in Claude; le skill incluse con Codex (`.system`) le carica solo Codex. I token sono o200k.
+- Nello scanner la fase si chiama `tools`; i segni di progetto `.opencode`, `opencode.json(c)`, `.cursor` e `GEMINI.md` contano solo se lo strumento è installato. Test: `test/tools.test.ts`.
+- **Prossimi passi** (decisione di Marco del 12/12/2026): OpenCode come primo strumento in scrittura (server MCP tradotti in `opencode.json`; skill e istruzioni gli arrivano già da `~/.agents/skills` e `~/.claude/skills`), poi Cursor e Copilot, Antigravity solo per skill e istruzioni. Gemini CLI, Roo Code e Devin Desktop restano fuori; Zed, Kiro, Junie, Amp, Factory e Warp al più in sola lettura.
 
 ## Profiler MCP
 

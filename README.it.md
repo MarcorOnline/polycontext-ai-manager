@@ -52,6 +52,7 @@ PolyContext legge tutto questo, te lo mostra in un unico posto e ti propone le c
 | **Claude** (Desktop e Claude Code) | `~/.claude/`, `~/.claude.json`, `claude_desktop_config.json`, impostazioni gestite |
 | **Codex** (Desktop e CLI) | `~/.codex/`, `~/.agents/skills/` |
 | **Orca** | profili Claude e account Codex di ogni utente, in sola lettura |
+| **OpenCode, Cursor, GitHub Copilot, Antigravity** | le loro cartelle e quelle condivise che caricano anche loro, in sola lettura e solo se installati: cosa carica ognuno e quanto pesa |
 | **I tuoi progetti** | `.claude/`, `.agents/skills/`, `.codex/config.toml`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md` |
 
 ## Installazione
@@ -84,7 +85,7 @@ PolyContext tocca file che usi tutti i giorni, quindi segue regole rigide:
 - **L'assistente propone, PolyContext applica.** Poly gira isolato: non vede i tuoi plugin, le tue skill o i tuoi server MCP e non scrive file. Può solo proporre un piano, che compare nella chat in anteprima. Quando premi Applica, è PolyContext a eseguirlo, con il backup di ciò che cambia.
 - **I segreti non vengono salvati.** Valori di `env`, header e token sono mascherati nei log e nella UI. L'archivio contiene solo i nomi delle variabili d'ambiente.
 - **Le conversazioni non vengono lette.** Dalle cronologie delle chat prende solo i nomi delle skill, le cartelle e gli orari.
-- **I file di Orca sono in sola lettura.**
+- **I file di Orca sono in sola lettura**, come quelli di OpenCode, Cursor, GitHub Copilot e Antigravity.
 
 ## Sviluppo
 

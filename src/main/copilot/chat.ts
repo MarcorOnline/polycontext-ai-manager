@@ -72,7 +72,8 @@ export function copilotHint(engine: CopilotEngine): string {
     `Non hai accesso ai file del PC (${claude ? 'niente Read, Bash, Edit' : 'niente shell, la sandbox è in sola lettura'}) e non scrivi mai nulla da te. Per una modifica usa gli strumenti proponi_*: creano un piano che l’utente vede nella chat in anteprima, con le operazioni da spuntare, e applica lui con il backup. Proponi solo quando l’utente lo chiede o è d’accordo; un piano per richiesta, con un titolo che dica cosa fa. Per ciò che non ha uno strumento proponi_*, di’ cosa cambiare e dove si fa nell’app.`,
     'Un messaggio può iniziare con <esito dei piani>: è quello che l’utente ha deciso dei tuoi piani (applicato, con quante operazioni ed errori, o scartato).',
     `Puoi cercare sul web (${claude ? 'WebSearch, WebFetch' : 'ricerca web'}), per esempio la documentazione di una skill, di un plugin o di un server MCP.`,
-    'I token sono stime: o200k per Codex, o200k per un fattore per Claude.',
+    'Se installati, OpenCode, Cursor, GitHub Copilot e Antigravity compaiono come app in sola lettura: PolyContext legge le loro cartelle e conta cosa caricano (una skill o un server con lo stesso nome una volta sola), ma non ci scrive e non ci sono piani per loro.',
+    'I token sono stime: o200k per Codex e per gli altri strumenti, o200k per un fattore per Claude.',
     'Un messaggio può iniziare con <contesto dell’app>: è la schermata che l’utente sta guardando.',
     ...(claude
       ? []

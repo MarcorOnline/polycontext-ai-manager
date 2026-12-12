@@ -27,6 +27,54 @@ export async function readText(p: string): Promise<string | undefined> {
   }
 }
 
+/** JSON con commenti e virgole finali (opencode.jsonc, config.json di Copilot, mcp.json di VS Code). */
+export function parseJsonc(text: string): unknown {
+  // Due passaggi che saltano le stringhe: via i commenti, poi via le virgole prima di } e ].
+  const walk = (src: string, onCode: (i: number, emit: (t: string) => void) => number): string => {
+    let out = ''
+    const emit = (t: string) => (out += t)
+    for (let i = 0; i < src.length; i++) {
+      if (src[i] === '"') {
+        let j = i + 1
+        while (j < src.length && src[j] !== '"') j += src[j] === '\\' ? 2 : 1
+        out += src.slice(i, j + 1)
+        i = j
+      } else i = onCode(i, emit)
+    }
+    return out
+  }
+  const src = text.replace(/^\uFEFF/, '')
+  const noComments = walk(src, (i, emit) => {
+    if (src[i] === '/' && src[i + 1] === '/') {
+      while (i < src.length && src[i] !== '\n') i++
+      emit('\n')
+      return i
+    }
+    if (src[i] === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2)
+      return end < 0 ? src.length : end + 1
+    }
+    emit(src[i])
+    return i
+  })
+  const clean = walk(noComments, (i, emit) => {
+    if (noComments[i] === ',' && /^\s*[}\]]/.test(noComments.slice(i + 1))) return i
+    emit(noComments[i])
+    return i
+  })
+  return JSON.parse(clean)
+}
+
+export async function readJsonc<T = unknown>(p: string): Promise<T | undefined> {
+  const t = await readText(p)
+  if (t === undefined) return undefined
+  try {
+    return parseJsonc(t) as T
+  } catch {
+    return undefined
+  }
+}
+
 export async function readJson<T = unknown>(p: string): Promise<T | undefined> {
   const t = await readText(p)
   if (t === undefined) return undefined

@@ -1,12 +1,12 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { USER_SKILL_OFF, type AppId, type DriftNote, type Instance, type Inventory, type Location, type McpServerDef, type ProjectInfo, type ProjectOverride, type ScanPhase } from '@shared/types'
-import { exists, isDir, listDirs, normalize, readJson, readText, realPath } from '../core/fsutil'
+import { USER_SKILL_OFF, type AppId, type ToolAppId, type DriftNote, type Instance, type Inventory, type Location, type McpServerDef, type ProjectInfo, type ProjectOverride, type ScanPhase } from '@shared/types'
+import { exists, isDir, listDirs, normalize, readJson, readJsonc, readText, realPath } from '../core/fsutil'
 import { resolvePaths, type ResolvedPaths } from '../paths/resolver'
 import { pluginOffReason } from '@shared/budget'
 import { tr } from '@shared/i18n'
 import { Collector } from './collector'
-import { parseClaudeMcpMap, parseCodexToml, type CodexConfig } from './parsers'
+import { parseClaudeMcpMap, parseCodexToml, parseMcpServersFile, parseOpenCodeMcp, type CodexConfig } from './parsers'
 
 export interface ScanOptions {
   roots: string[]
@@ -95,7 +95,15 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     const state = await readJson<ClaudeStateJson>(file)
     if (state) orcaStates.push({ file, state })
   }
-  const mainClaude = await scanClaudeHome(c, P.claude.home, P.claude.stateJson, 'claude', 'Claude', false)
+  // Altri strumenti installati che leggono le cartelle di Claude e Codex (sola lettura, vedi scanTools).
+  const T = P.tools ?? {}
+  const tools = (...ids: ToolAppId[]): AppId[] => ids.filter((t) => T[t])
+  // OpenCode legge ~/.claude/CLAUDE.md solo se manca il suo AGENTS.md globale (documentazione di OpenCode, non verificato).
+  const opencodeAgents = T.opencode ? await exists(path.join(T.opencode, 'AGENTS.md')) : true
+  const mainClaude = await scanClaudeHome(c, P.claude.home, P.claude.stateJson, 'claude', 'Claude', false, undefined, {
+    skills: tools('opencode', 'cursor'),
+    instructions: opencodeAgents ? [] : tools('opencode')
+  })
   if (P.orca.claudeHomes.length || P.orca.codexHomes.length) phase({ step: 'orca' })
   for (const h of P.orca.claudeHomes) {
     const id = orcaAccount(h)
@@ -105,13 +113,18 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
 
   // Codex (~/.codex) e le home Codex di Orca (una per account)
   phase({ step: 'codex' })
-  const mainCodex = await scanCodexHome(c, P.codex.home, 'codex', 'Codex', false)
-  const agentsLoc = c.location('user:agents:skills', '~/.agents/skills', 'user', P.codex.agentsSkills, ['codex', 'orca-codex'])
+  const mainCodex = await scanCodexHome(c, P.codex.home, 'codex', 'Codex', false, undefined, tools('cursor'))
+  const agentsLoc = c.location('user:agents:skills', '~/.agents/skills', 'user', P.codex.agentsSkills, ['codex', 'orca-codex', ...tools('opencode', 'cursor', 'copilot')])
   await c.skillsDir(P.codex.agentsSkills, agentsLoc, { toggles: mainCodex.cfg?.skillToggles })
   for (const h of P.orca.codexHomes) {
     const id = orcaAccount(h)
     const orcaCodex = await scanCodexHome(c, h, 'orca-codex', `Orca · Codex (account ${id.slice(0, 8)})`, true, id)
     drift.push(...compareCodexHomes(mainCodex, orcaCodex))
+  }
+
+  if (Object.keys(T).length) {
+    phase({ step: 'tools' })
+    await scanTools(c, T)
   }
 
   // MCP "local scope" di Claude: definiti in ~/.claude.json per singolo progetto
@@ -125,6 +138,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
 
   // ---------------- Livello progetti ----------------
   const trusted = new Set((mainCodex.cfg?.trustedProjects ?? []).map((p) => normalize(p)))
+  const projectMarkers = [...PROJECT_MARKERS, ...TOOL_MARKERS.filter(([t]) => T[t]).map(([, m]) => m)]
   const projects: ProjectInfo[] = []
   const exclude = new Set(opts.excludeDirs.map((d) => d.toLowerCase()))
   let visited = 0
@@ -144,8 +158,8 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
         return
       }
       const names = new Set(ents.map((e) => e.name))
-      const markers = PROJECT_MARKERS.filter((m) => names.has(m))
-      if (markers.length) projects.push(await scanProject(c, dir, root, markers, claudeState, orcaStates, trusted))
+      const markers = projectMarkers.filter((m) => names.has(m))
+      if (markers.length) projects.push(await scanProject(c, dir, root, markers, claudeState, orcaStates, trusted, T))
       if (depth >= opts.maxDepth) return
       for (const e of ents) {
         // Niente link (evita cicli e doppioni), niente cartelle nascoste o escluse.
@@ -180,6 +194,57 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
 }
 
 export const PROJECT_MARKERS = ['.git', 'AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md', '.mcp.json', '.claude', '.codex', '.agents', '.orca']
+/** Segni di progetto degli altri strumenti: contano solo se lo strumento è installato. */
+const TOOL_MARKERS: [ToolAppId, string][] = [
+  ['opencode', '.opencode'],
+  ['opencode', 'opencode.json'],
+  ['opencode', 'opencode.jsonc'],
+  ['cursor', '.cursor'],
+  ['antigravity', 'GEMINI.md']
+]
+
+type ToolDirs = NonNullable<ResolvedPaths['tools']>
+
+/**
+ * Le cartelle proprie degli altri strumenti di coding, in sola lettura: PolyContext non ci scrive.
+ * OpenCode verificato con la versione 2.4.1 (12/12/2026); Cursor, Copilot e Antigravity dalla loro documentazione.
+ */
+async function scanTools(c: Collector, T: ToolDirs): Promise<void> {
+  const own = (t: ToolAppId, id: string, label: string, p: string) => c.location(`user:${t}:${id}:${p}`, label, 'user', p, [t], true)
+  const mcpFile = async (t: ToolAppId, file: string, label: string, parse: (json: unknown) => ReturnType<typeof parseMcpServersFile>) => {
+    if (!(await exists(file))) return
+    const json = await readJsonc(file)
+    if (json === undefined && (await readText(file))?.trim()) c.issue(file, tr(`${label}: file non valido`, `${label}: file is not valid`))
+    c.mcp(parse(json), own(t, 'mcp', label, file))
+  }
+  if (T.opencode) {
+    const d = T.opencode
+    await c.instructions(path.join(d, 'AGENTS.md'), own('opencode', 'base', `OpenCode · ${shortHome(d)}`, d))
+    await c.skillsDir(path.join(d, 'skills'), own('opencode', 'skills', 'OpenCode · skills/', path.join(d, 'skills')))
+    // skill/ al singolare: il nome di prima, ancora letto da OpenCode.
+    if (await isDir(path.join(d, 'skill'))) await c.skillsDir(path.join(d, 'skill'), own('opencode', 'skill', 'OpenCode · skill/', path.join(d, 'skill')))
+    for (const f of ['opencode.json', 'opencode.jsonc', 'config.json']) await mcpFile('opencode', path.join(d, f), `OpenCode · ${f}`, parseOpenCodeMcp)
+  }
+  if (T.cursor) {
+    const d = T.cursor
+    own('cursor', 'base', `Cursor · ${shortHome(d)}`, d)
+    await c.skillsDir(path.join(d, 'skills'), own('cursor', 'skills', 'Cursor · skills/', path.join(d, 'skills')))
+    await mcpFile('cursor', path.join(d, 'mcp.json'), 'Cursor · mcp.json', parseMcpServersFile)
+  }
+  if (T.copilot) {
+    const d = T.copilot
+    await c.instructions(path.join(d, 'copilot-instructions.md'), own('copilot', 'base', `GitHub Copilot · ${shortHome(d)}`, d))
+    await c.skillsDir(path.join(d, 'skills'), own('copilot', 'skills', 'GitHub Copilot · skills/', path.join(d, 'skills')))
+    await mcpFile('copilot', path.join(d, 'mcp-config.json'), 'GitHub Copilot · mcp-config.json', parseMcpServersFile)
+  }
+  if (T.antigravity) {
+    const d = T.antigravity
+    const base = own('antigravity', 'base', `Antigravity · ${shortHome(d)}`, d)
+    for (const f of ['GEMINI.md', 'AGENTS.md', path.join('config', 'GEMINI.md'), path.join('config', 'AGENTS.md')]) await c.instructions(path.join(d, f), base, f.replace(/\\/g, '/'))
+    await c.skillsDir(path.join(d, 'config', 'skills'), own('antigravity', 'skills', 'Antigravity · skills/', path.join(d, 'config', 'skills')))
+    await mcpFile('antigravity', path.join(d, 'config', 'mcp_config.json'), 'Antigravity · mcp_config.json', parseMcpServersFile)
+  }
+}
 
 // ---------------- Claude Desktop: estensioni (.mcpb / DXT) ----------------
 
@@ -220,12 +285,22 @@ interface ClaudeHomeScan {
   instructionsHash?: string
 }
 
-async function scanClaudeHome(c: Collector, home: string, stateJson: string, app: AppId, label: string, readonly: boolean, account?: string): Promise<ClaudeHomeScan> {
+async function scanClaudeHome(
+  c: Collector,
+  home: string,
+  stateJson: string,
+  app: AppId,
+  label: string,
+  readonly: boolean,
+  account?: string,
+  /** Altri strumenti che leggono anche skills/ e CLAUDE.md di questa home. */
+  extra: { skills?: AppId[]; instructions?: AppId[] } = {}
+): Promise<ClaudeHomeScan> {
   const res: ClaudeHomeScan = { home, userMcp: [], pluginIds: new Map() }
   if (!(await isDir(home))) return res
   const consumers: AppId[] = [app]
-  const base = c.location(`user:${app}:${home}`, `${label} · ${shortHome(home)}`, 'user', home, consumers, readonly, undefined, account)
-  const skillsLoc = c.location(`user:${app}:skills:${home}`, `${label} · skills/`, 'user', path.join(home, 'skills'), consumers, readonly, undefined, account)
+  const base = c.location(`user:${app}:${home}`, `${label} · ${shortHome(home)}`, 'user', home, [app, ...(extra.instructions ?? [])], readonly, undefined, account)
+  const skillsLoc = c.location(`user:${app}:skills:${home}`, `${label} · skills/`, 'user', path.join(home, 'skills'), [app, ...(extra.skills ?? [])], readonly, undefined, account)
 
   res.settings = await readJson<ClaudeSettings>(path.join(home, 'settings.json'))
   const denied = new Set((res.settings?.deniedMcpServers ?? []).map((d) => d.serverName).filter(Boolean) as string[])
@@ -290,7 +365,7 @@ interface CodexHomeScan {
   instructionsText?: string
 }
 
-async function scanCodexHome(c: Collector, home: string, app: AppId, label: string, readonly: boolean, account?: string): Promise<CodexHomeScan> {
+async function scanCodexHome(c: Collector, home: string, app: AppId, label: string, readonly: boolean, account?: string, extraSkills: AppId[] = []): Promise<CodexHomeScan> {
   const res: CodexHomeScan = { home }
   if (!(await isDir(home))) return res
   const consumers: AppId[] = [app]
@@ -307,7 +382,7 @@ async function scanCodexHome(c: Collector, home: string, app: AppId, label: stri
   res.instructionsHash = instr?.contentHash
   if (instr) res.instructionsText = (await readText(override)) ?? (await readText(path.join(home, 'AGENTS.md')))
 
-  const skillsLoc = c.location(`user:${app}:skills:${home}`, `${label} · skills/`, 'user', path.join(home, 'skills'), consumers, readonly, undefined, account)
+  const skillsLoc = c.location(`user:${app}:skills:${home}`, `${label} · skills/`, 'user', path.join(home, 'skills'), [...consumers, ...extraSkills], readonly, undefined, account)
   await c.skillsDir(path.join(home, 'skills'), skillsLoc, { toggles: res.cfg?.skillToggles, bundledOff: res.cfg?.bundledSkills === false })
 
   // Plugin: cache/<marketplace>/<nome>/<versione>/
@@ -346,7 +421,8 @@ async function scanProject(
   markers: string[],
   claudeState: ClaudeStateJson,
   orcaStates: OrcaState[],
-  trusted: Set<string>
+  trusted: Set<string>,
+  T: ToolDirs = {}
 ): Promise<ProjectInfo> {
   const key = normalize(dir)
   const locIds: string[] = []
@@ -357,16 +433,31 @@ async function scanProject(
   }
   const claudeApps: AppId[] = ['claude', 'orca-claude']
   const codexApps: AppId[] = ['codex', 'orca-codex']
+  const tools = (...ids: ToolAppId[]): AppId[] => ids.filter((t) => T[t])
 
-  // Istruzioni
-  const claudeInstr = loc('claude-instr', 'CLAUDE.md di progetto', dir, claudeApps)
-  for (const f of ['CLAUDE.md', 'CLAUDE.local.md', path.join('.claude', 'CLAUDE.md')]) await c.instructions(path.join(dir, f), claudeInstr, f.replace(/\\/g, '/'))
-  await c.instructions(path.join(dir, 'AGENTS.md'), loc('codex-instr', 'AGENTS.md di progetto', dir, codexApps), 'AGENTS.md')
+  // Istruzioni. Copilot legge anche il CLAUDE.md alla radice; OpenCode solo se manca AGENTS.md (documentazione, non verificato).
+  const hasAgents = await exists(path.join(dir, 'AGENTS.md'))
+  const claudeMdTools = [...tools('copilot'), ...(hasAgents ? [] : tools('opencode'))]
+  const claudeInstr = loc('claude-instr', 'CLAUDE.md di progetto', dir, [...claudeApps, ...claudeMdTools])
+  const claudeOnly = claudeMdTools.length ? loc('claude-instr-local', 'CLAUDE.local.md · .claude/CLAUDE.md', dir, claudeApps) : claudeInstr
+  await c.instructions(path.join(dir, 'CLAUDE.md'), claudeInstr, 'CLAUDE.md')
+  for (const f of ['CLAUDE.local.md', path.join('.claude', 'CLAUDE.md')]) await c.instructions(path.join(dir, f), claudeOnly, f.replace(/\\/g, '/'))
+  await c.instructions(path.join(dir, 'AGENTS.md'), loc('codex-instr', 'AGENTS.md di progetto', dir, [...codexApps, ...tools('opencode', 'cursor', 'copilot', 'antigravity')]), 'AGENTS.md')
+  if (T.copilot) await c.instructions(path.join(dir, '.github', 'copilot-instructions.md'), loc('copilot-instr', '.github/copilot-instructions.md', dir, ['copilot']), '.github/copilot-instructions.md')
+  if (T.antigravity) await c.instructions(path.join(dir, 'GEMINI.md'), loc('gemini-instr', 'GEMINI.md di progetto', dir, ['antigravity']), 'GEMINI.md')
 
   // Skill
-  if (await isDir(path.join(dir, '.claude', 'skills'))) await c.skillsDir(path.join(dir, '.claude', 'skills'), loc('claude-skills', '.claude/skills', path.join(dir, '.claude', 'skills'), claudeApps))
-  if (await isDir(path.join(dir, '.agents', 'skills'))) await c.skillsDir(path.join(dir, '.agents', 'skills'), loc('agents-skills', '.agents/skills', path.join(dir, '.agents', 'skills'), codexApps))
-  if (await isDir(path.join(dir, '.codex', 'skills'))) await c.skillsDir(path.join(dir, '.codex', 'skills'), loc('codex-skills', '.codex/skills', path.join(dir, '.codex', 'skills'), ['codex']))
+  const skills = async (rel: string, suffix: string, consumers: AppId[]) => {
+    const d = path.join(dir, ...rel.split('/'))
+    if (consumers.length && (await isDir(d))) await c.skillsDir(d, loc(suffix, rel, d, consumers))
+  }
+  await skills('.claude/skills', 'claude-skills', [...claudeApps, ...tools('opencode', 'cursor', 'copilot')])
+  await skills('.agents/skills', 'agents-skills', [...codexApps, ...tools('opencode', 'cursor', 'copilot', 'antigravity')])
+  await skills('.codex/skills', 'codex-skills', ['codex', ...tools('cursor')])
+  await skills('.opencode/skills', 'opencode-skills', tools('opencode'))
+  await skills('.opencode/skill', 'opencode-skill', tools('opencode'))
+  await skills('.cursor/skills', 'cursor-skills', tools('cursor'))
+  await skills('.github/skills', 'github-skills', tools('copilot'))
 
   // MCP di progetto (Claude): .mcp.json, con approvazioni registrate in ~/.claude.json
   const mcpJson = path.join(dir, '.mcp.json')
@@ -378,8 +469,21 @@ async function scanProject(
       p.enabled = false
       p.disabledReason = 'disabledMcpjsonServers in ~/.claude.json'
     }
-    c.mcp(parsed, loc('mcp-json', '.mcp.json', mcpJson, claudeApps))
+    c.mcp(parsed, loc('mcp-json', '.mcp.json', mcpJson, [...claudeApps, ...tools('copilot')]))
   }
+  // MCP di progetto degli altri strumenti
+  const toolMcp = async (t: ToolAppId, rel: string, suffix: string, parse: (json: unknown) => ReturnType<typeof parseMcpServersFile>) => {
+    const f = path.join(dir, ...rel.split('/'))
+    if (!T[t] || !(await exists(f))) return
+    c.mcp(parse(await readJsonc(f)), loc(suffix, rel, f, [t]))
+  }
+  await toolMcp('opencode', 'opencode.json', 'opencode-json', parseOpenCodeMcp)
+  await toolMcp('opencode', 'opencode.jsonc', 'opencode-jsonc', parseOpenCodeMcp)
+  await toolMcp('opencode', '.opencode/opencode.json', 'opencode-dir-json', parseOpenCodeMcp)
+  await toolMcp('opencode', '.opencode/opencode.jsonc', 'opencode-dir-jsonc', parseOpenCodeMcp)
+  await toolMcp('cursor', '.cursor/mcp.json', 'cursor-mcp', parseMcpServersFile)
+  await toolMcp('copilot', '.github/mcp.json', 'github-mcp', parseMcpServersFile)
+  await toolMcp('antigravity', '.agents/mcp_config.json', 'antigravity-mcp', parseMcpServersFile)
   // MCP di progetto (Codex): .codex/config.toml, letto solo se il progetto è trusted
   const codexToml = path.join(dir, '.codex', 'config.toml')
   const t = await readText(codexToml)

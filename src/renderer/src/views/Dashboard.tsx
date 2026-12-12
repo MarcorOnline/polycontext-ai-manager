@@ -1,5 +1,5 @@
 import { tr } from '@shared/i18n'
-import { ALL_APPS, APP_LABELS, type AppId, type Inventory } from '@shared/types'
+import { APP_LABELS, presentApps, type AppId, type Inventory } from '@shared/types'
 import type { Ctx } from '../App'
 import { AskButton } from '../copilot/AskButton'
 import { askDoubleLoaded, askDrift, askEntity, askIssues, askStatus } from '../copilot/prompts'
@@ -9,11 +9,15 @@ const APP_COLOR: Record<AppId, string> = {
   claude: 'var(--claude)',
   'orca-claude': 'var(--claude)',
   codex: 'var(--codex)',
-  'orca-codex': 'var(--codex)'
+  'orca-codex': 'var(--codex)',
+  opencode: 'var(--tool)',
+  cursor: 'var(--tool)',
+  copilot: 'var(--tool)',
+  antigravity: 'var(--tool)'
 }
 
 export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
-  const budgets = ALL_APPS.map((a) => appBudget(inv, ctx.profiles, a))
+  const budgets = presentApps(inv).map((a) => appBudget(inv, ctx.profiles, a))
   const maxTotal = Math.max(1, ...budgets.map((b) => (isClaudeApp(b.app) ? b.total.claude : b.total.openai)))
   const count = (pred: (s: string) => boolean) => inv.entities.filter((e) => pred(e.status)).length
   const divergent = count((s) => s === 'divergent')

@@ -1,0 +1,177 @@
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { isToolApp, presentApps } from '@shared/types'
+import { appBudget } from '@shared/budget'
+import { parseJsonc } from '../src/main/core/fsutil'
+import { parseMcpServersFile, parseOpenCodeMcp } from '../src/main/scanner/parsers'
+import { scan } from '../src/main/scanner'
+import type { ResolvedPaths } from '../src/main/paths/resolver'
+
+async function skill(dir: string, name: string, desc: string) {
+  await fs.mkdir(dir, { recursive: true })
+  await fs.writeFile(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${desc}\n---\ncorpo\n`)
+}
+async function write(file: string, text: string) {
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(file, text)
+}
+
+function fakePaths(home: string, tools: ResolvedPaths['tools']): ResolvedPaths {
+  return {
+    platform: process.platform,
+    home,
+    claude: { home: path.join(home, '.claude'), stateJson: path.join(home, '.claude.json'), desktopConfigs: [], desktopDataDirs: [] },
+    codex: { home: path.join(home, '.codex'), agentsSkills: path.join(home, '.agents', 'skills') },
+    orca: { claudeHomes: [], codexHomes: [] },
+    machine: { claudeManaged: [], codex: [] },
+    tools
+  }
+}
+
+describe('parser degli altri strumenti', () => {
+  it('JSONC: commenti, virgole finali, // dentro le stringhe', () => {
+    const v = parseJsonc('{\n  // commento\n  "url": "https://x/y", /* blocco */\n  "a": [1, 2,],\n}') as Record<string, unknown>
+    expect(v).toEqual({ url: 'https://x/y', a: [1, 2] })
+    // Virgole e commenti dentro le stringhe restano; il BOM iniziale si toglie.
+    expect(parseJsonc('\uFEFF{"t": "a, }", "c": "/* no */ // no",}')).toEqual({ t: 'a, }', c: '/* no */ // no' })
+    expect(parseJsonc('{"q": "x\\"y", /* fine */ }')).toEqual({ q: 'x"y' })
+  })
+
+  it('OpenCode: forma 1 con enabled e forma 2 con servers e disabled', () => {
+    const v1 = parseOpenCodeMcp({
+      mcp: {
+        loc: { type: 'local', command: ['npx', '-y', 'pkg'], environment: { KEY: '{env:KEY}' }, enabled: false },
+        rem: { type: 'remote', url: 'https://r/mcp', headers: { Authorization: 'Bearer {env:TOK}' } }
+      }
+    })
+    expect(v1.map((m) => [m.name, m.def.transport, m.def.command, m.def.args, m.enabled])).toEqual([
+      ['loc', 'stdio', 'npx', ['-y', 'pkg'], false],
+      ['rem', 'http', undefined, undefined, true]
+    ])
+    expect(v1[0].def.env).toEqual({ KEY: '{env:KEY}' })
+    const v2 = parseOpenCodeMcp({ mcp: { servers: { s: { type: 'local', command: ['node', '-e', '0'], disabled: true } } } })
+    expect(v2.map((m) => [m.name, m.def.command, m.enabled])).toEqual([['s', 'node', false]])
+  })
+
+  it('mcpServers: type local di Copilot e serverUrl di Antigravity; un file senza mcpServers non dà server', () => {
+    const m = parseMcpServersFile({ mcpServers: { a: { type: 'local', command: 'node', args: ['x'] }, b: { serverUrl: 'https://b/mcp' } } })
+    expect(m.map((x) => [x.name, x.def.transport, x.def.command ?? x.def.url])).toEqual([
+      ['a', 'stdio', 'node'],
+      ['b', 'http', 'https://b/mcp']
+    ])
+    expect(parseMcpServersFile({ model: 'x' })).toEqual([])
+  })
+})
+
+describe('altri strumenti di coding, in sola lettura', () => {
+  it('senza strumenti installati non cambia nulla', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    await skill(path.join(home, '.agents', 'skills', 'a'), 'a', 'A')
+    const { inventory } = await scan({ roots: [], excludeDirs: [], maxDepth: 1 }, fakePaths(home, {}))
+    expect(presentApps(inventory)).toEqual(['claude', 'codex', 'orca-claude', 'orca-codex'])
+    expect(inventory.locations.find((l) => l.id === 'user:agents:skills')?.consumers).toEqual(['codex', 'orca-codex'])
+  })
+
+  it('consumatori, cartelle proprie, conto per nome e progetto', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    const oc = path.join(home, '.config', 'opencode')
+    const tools = { opencode: oc, cursor: path.join(home, '.cursor'), copilot: path.join(home, '.copilot'), antigravity: path.join(home, '.gemini') }
+
+    // Stessa skill in ~/.agents e ~/.claude, con descrizioni diverse: Codex la vede una volta, Claude una, OpenCode una (vince .agents).
+    await skill(path.join(home, '.agents', 'skills', 'shared'), 'shared', 'dalla cartella agents, più lunga')
+    await skill(path.join(home, '.claude', 'skills', 'shared'), 'shared', 'claude')
+    // Spenta per Claude con skillOverrides: OpenCode la carica lo stesso.
+    await skill(path.join(home, '.claude', 'skills', 'solo-claude'), 'solo-claude', 'spenta per Claude')
+    await write(path.join(home, '.claude', 'settings.json'), JSON.stringify({ skillOverrides: { 'solo-claude': 'off' } }))
+    await write(path.join(home, '.claude', 'CLAUDE.md'), '# istruzioni Claude')
+    await skill(path.join(home, '.codex', 'skills', 'codex-own'), 'codex-own', 'codex')
+    await skill(path.join(home, '.codex', 'skills', '.system', 'bundled'), 'bundled', 'inclusa con Codex')
+
+    await skill(path.join(oc, 'skills', 'oc-own'), 'oc-own', 'opencode')
+    await write(path.join(oc, 'opencode.jsonc'), '{\n  // server\n  "mcp": { "oc-mcp": { "type": "local", "command": ["node", "x.js"], "enabled": false }, },\n}')
+    await write(path.join(home, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { 'cur-mcp': { command: 'node' } } }))
+    await write(path.join(home, '.copilot', 'mcp-config.json'), JSON.stringify({ mcpServers: { 'cop-mcp': { type: 'local', command: 'node' } } }))
+    await write(path.join(home, '.copilot', 'copilot-instructions.md'), 'istruzioni copilot')
+    await write(path.join(home, '.gemini', 'config', 'mcp_config.json'), '')
+    await write(path.join(home, '.gemini', 'GEMINI.md'), 'istruzioni gemini')
+
+    const repo = path.join(home, 'repos', 'p')
+    await fs.mkdir(path.join(repo, '.git'), { recursive: true })
+    await write(path.join(repo, 'CLAUDE.md'), 'claude del progetto')
+    await write(path.join(repo, 'CLAUDE.local.md'), 'locale')
+    await skill(path.join(repo, '.opencode', 'skills', 'shared'), 'shared', 'versione opencode del progetto')
+    await skill(path.join(repo, '.github', 'skills', 'gh'), 'gh', 'copilot')
+    await write(path.join(repo, '.mcp.json'), JSON.stringify({ mcpServers: { proj: { command: 'node' } } }))
+    await write(path.join(repo, 'opencode.json'), JSON.stringify({ mcp: { servers: { 'oc-proj': { type: 'remote', url: 'https://p/mcp' } } } }))
+    // Una cartella con il solo .cursor diventa un progetto perché Cursor è installato.
+    await fs.mkdir(path.join(home, 'repos', 'solo-cursor', '.cursor'), { recursive: true })
+
+    const phases: string[] = []
+    const { inventory: inv } = await scan({ roots: [path.join(home, 'repos')], excludeDirs: [], maxDepth: 2, onPhase: (p) => phases.push(p.step) }, fakePaths(home, tools))
+    expect(phases).toEqual(['claude', 'codex', 'tools', 'projects'])
+    expect(presentApps(inv)).toEqual(['claude', 'codex', 'orca-claude', 'orca-codex', 'opencode', 'cursor', 'copilot', 'antigravity'])
+    expect(inv.issues).toEqual([])
+    expect(inv.projects.map((p) => p.name).sort()).toEqual(['p', 'solo-cursor'])
+
+    const cons = (id: string) => inv.locations.find((l) => l.id === id)?.consumers
+    expect(cons('user:agents:skills')).toEqual(['codex', 'orca-codex', 'opencode', 'cursor', 'copilot'])
+    expect(cons(`user:claude:skills:${path.join(home, '.claude')}`)).toEqual(['claude', 'opencode', 'cursor'])
+    expect(cons(`user:codex:skills:${path.join(home, '.codex')}`)).toEqual(['codex', 'cursor'])
+    // Senza AGENTS.md globale di OpenCode, ~/.claude/CLAUDE.md vale anche per OpenCode.
+    expect(cons(`user:claude:${path.join(home, '.claude')}`)).toEqual(['claude', 'opencode'])
+    // Le cartelle proprie degli strumenti nella home sono in sola lettura.
+    const own = inv.locations.filter((l) => l.level === 'user' && l.consumers.length === 1 && isToolApp(l.consumers[0]))
+    expect(own.length).toBeGreaterThan(8)
+    expect(own.every((l) => l.readonly)).toBe(true)
+
+    const names = (app: Parameters<typeof appBudget>[2], kind: string, project?: string) =>
+      appBudget(inv, new Map(), app, project)
+        .items.filter((x) => x.inst.kind === kind)
+        .map((x) => x.inst.name)
+        .sort()
+
+    // OpenCode a livello utente: shared una volta (da .agents), solo-claude acceso, niente skill incluse con Codex.
+    const oc0 = appBudget(inv, new Map(), 'opencode')
+    expect(names('opencode', 'skill')).toEqual(['oc-own', 'shared', 'solo-claude'])
+    expect(oc0.items.find((x) => x.inst.name === 'shared')?.inst.path).toContain('.agents')
+    expect(oc0.doubleLoaded).toEqual([])
+    expect(names('opencode', 'mcp')).toEqual([])
+    expect(names('opencode', 'instructions')).toEqual(['CLAUDE.md'])
+    // Claude: solo-claude resta spenta, shared una volta da ~/.claude.
+    expect(names('claude', 'skill')).toEqual(['shared'])
+    expect(names('cursor', 'skill')).toEqual(['codex-own', 'shared', 'solo-claude'])
+    expect(names('cursor', 'mcp')).toEqual(['cur-mcp'])
+    expect(names('copilot', 'mcp')).toEqual(['cop-mcp'])
+    expect(names('copilot', 'instructions')).toEqual(['copilot-instructions.md'])
+    expect(names('antigravity', 'skill')).toEqual([])
+    expect(names('antigravity', 'instructions')).toEqual(['GEMINI.md'])
+
+    // Nel progetto: la shared di .opencode vince su .agents, il CLAUDE.md alla radice vale per Copilot e OpenCode (manca AGENTS.md),
+    // CLAUDE.local.md solo per Claude; .mcp.json vale anche per Copilot.
+    const ocp = appBudget(inv, new Map(), 'opencode', repo)
+    expect(ocp.items.find((x) => x.inst.name === 'shared')?.inst.path).toContain('.opencode')
+    expect(names('opencode', 'mcp', repo)).toEqual(['oc-proj'])
+    expect(names('opencode', 'instructions', repo)).toEqual(['CLAUDE.md', 'CLAUDE.md'])
+    expect(names('copilot', 'skill', repo)).toEqual(['gh', 'shared'])
+    expect(names('copilot', 'mcp', repo)).toEqual(['cop-mcp', 'proj'])
+    expect(names('copilot', 'instructions', repo)).toEqual(['CLAUDE.md', 'copilot-instructions.md'])
+    expect(names('claude', 'instructions', repo)).toEqual(['CLAUDE.local.md', 'CLAUDE.md', 'CLAUDE.md'])
+    // Claude conta ancora la shared due volte nel progetto? No: .opencode non è una sua cartella.
+    expect(appBudget(inv, new Map(), 'claude', repo).doubleLoaded).toEqual([])
+  })
+
+  it('AGENTS.md di progetto e AGENTS.md globale di OpenCode tolgono il ripiego su CLAUDE.md', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    const oc = path.join(home, '.config', 'opencode')
+    await write(path.join(oc, 'AGENTS.md'), 'globale opencode')
+    await write(path.join(home, '.claude', 'CLAUDE.md'), 'claude')
+    const repo = path.join(home, 'repos', 'p')
+    await write(path.join(repo, 'AGENTS.md'), 'agents')
+    await write(path.join(repo, 'CLAUDE.md'), 'claude progetto')
+    const { inventory: inv } = await scan({ roots: [path.join(home, 'repos')], excludeDirs: [], maxDepth: 2 }, fakePaths(home, { opencode: oc }))
+    const inst = appBudget(inv, new Map(), 'opencode', repo).items.filter((x) => x.inst.kind === 'instructions').map((x) => path.relative(home, x.inst.path).replace(/\\/g, '/'))
+    expect(inst.sort()).toEqual(['.config/opencode/AGENTS.md', 'repos/p/AGENTS.md'])
+  })
+})

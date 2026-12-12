@@ -24,6 +24,8 @@ export function phaseText(p: ScanPhase, home?: string): string {
       return tr('dà un’occhiata alle home di Orca', 'takes a peek at Orca’s homes')
     case 'codex':
       return tr('controlla la configurazione di Codex', 'checks Codex’s configuration')
+    case 'tools':
+      return tr('passa dagli altri strumenti di coding', 'drops by the other coding tools')
     case 'projects': {
       if (!p.root) return tr('cerca nei tuoi progetti', 'searches your projects')
       if (isHome(p.root, home)) return tr('cerca nei progetti nella home', 'searches the projects in the home folder')

@@ -89,6 +89,49 @@ export function parseClaudeMcpMap(json: unknown, vars: Record<string, string> = 
 
 // ---------------- Codex: config.toml ----------------
 
+/**
+ * OpenCode, `opencode.json(c)`: `mcp.<nome>` (forma 1, `enabled: false`) o `mcp.servers.<nome>` (forma 2, `disabled: true`).
+ * `type: local` con `command` array ed `environment`; `type: remote` con `url` e `headers`.
+ */
+export function parseOpenCodeMcp(json: unknown): ParsedMcp[] {
+  const mcp = json && typeof json === 'object' ? (json as Record<string, unknown>).mcp : undefined
+  if (!mcp || typeof mcp !== 'object') return []
+  const m = mcp as Record<string, unknown>
+  const map = (m.servers && typeof m.servers === 'object' ? m.servers : m) as Record<string, unknown>
+  const out: ParsedMcp[] = []
+  for (const [name, v] of Object.entries(map)) {
+    if (!v || typeof v !== 'object') continue
+    const e = v as Record<string, unknown>
+    const cmd = Array.isArray(e.command) ? e.command.map(String) : typeof e.command === 'string' ? [e.command] : []
+    const url = typeof e.url === 'string' ? e.url : undefined
+    if (!cmd.length && !url) continue
+    const def: McpServerDef = url && e.type !== 'local'
+      ? { name, transport: 'http', url, headers: strRecord(e.headers) }
+      : { name, transport: 'stdio', command: cmd[0], args: cmd.length > 1 ? cmd.slice(1) : undefined, env: strRecord(e.environment ?? e.env) }
+    const disabled = e.disabled === true || e.enabled === false
+    out.push({ name, def, enabled: !disabled, disabledReason: disabled ? tr('spento nella config di OpenCode', 'disabled in the OpenCode config') : undefined })
+  }
+  return out
+}
+
+/**
+ * `mcpServers` di Cursor, Copilot e Antigravity: la forma di Claude, con `type: local` (Copilot) e `serverUrl` (Antigravity) in più.
+ * Solo `mcpServers`: senza quella chiave il file non è una mappa di server.
+ */
+export function parseMcpServersFile(json: unknown): ParsedMcp[] {
+  const servers = json && typeof json === 'object' ? (json as Record<string, unknown>).mcpServers : undefined
+  if (!servers || typeof servers !== 'object') return []
+  const map: Record<string, unknown> = {}
+  for (const [name, v] of Object.entries(servers as Record<string, unknown>)) {
+    if (!v || typeof v !== 'object') continue
+    const e = { ...(v as Record<string, unknown>) }
+    if (typeof e.serverUrl === 'string' && !e.url) e.url = e.serverUrl
+    if (e.type === 'local' || e.type === 'stdio') delete e.type
+    map[name] = e
+  }
+  return parseClaudeMcpMap({ mcpServers: map })
+}
+
 export interface CodexConfig {
   mcp: ParsedMcp[]
   plugins: { id: string; enabled: boolean; explicit: boolean }[]
