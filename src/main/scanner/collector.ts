@@ -13,6 +13,14 @@ import { mcpConfigHash, mcpShapeHash, parseFrontmatter, resolveInstructions, typ
 const SKILL_CONTAINERS = new Set(['synced', '.system'])
 const SKIP_IN_SKILLS = new Set(['.trash', '.staging', 'node_modules', '.git'])
 
+/** Percorso con la sola cartella dell'account di Orca (…/codex-accounts/<id>/…) al posto dell'id: uguale per le copie di account diversi. */
+function withoutAccount(p: string, account: string): string {
+  const n = normalize(p).toLowerCase()
+  const seg = `${path.sep}${account.toLowerCase()}${path.sep}`
+  const at = n.lastIndexOf(seg)
+  return at < 0 ? n : `${n.slice(0, at)}${path.sep}*${path.sep}${n.slice(at + seg.length)}`
+}
+
 export interface SkillToggle {
   name?: string
   path?: string
@@ -212,7 +220,7 @@ export class Collector {
       const distinct = new Map<string, Instance>()
       for (const i of insts) {
         const loc = this.locations.get(i.locationId)
-        const k = loc?.account ? `${loc.consumers.join(',')}|${normalize(i.path).toLowerCase().split(loc.account.toLowerCase()).join('*')}|${i.contentHash}` : i.id
+        const k = loc?.account ? `${loc.consumers.join(',')}|${withoutAccount(i.path, loc.account)}|${i.contentHash}` : i.id
         if (!distinct.has(k)) distinct.set(k, i)
       }
       const copies = [...distinct.values()]

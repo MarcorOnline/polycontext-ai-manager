@@ -22,7 +22,8 @@ describe('account e profili di Orca', () => {
   const status = (name: string) => inv.entities.find((e) => e.kind === 'skill' && e.name === name)?.status
 
   beforeAll(async () => {
-    home = await fs.mkdtemp(path.join(os.tmpdir(), 'polyctx-orca-'))
+    // Gli id degli account compaiono anche nel nome della home: conta solo la cartella dell'account.
+    home = await fs.mkdtemp(path.join(os.tmpdir(), 'polyctx-orca-a1a2-'))
     for (const acc of ['a1', 'a2']) {
       const sys = path.join(codexAcc(acc), 'skills', '.system')
       await skill(sys, 'skill-installer')
