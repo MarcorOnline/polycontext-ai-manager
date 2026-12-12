@@ -367,6 +367,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
         return this.sync.planAdopt(req.requests)
       case 'unmanage':
         return this.sync.planUnmanage(req.keys)
+      case 'remove':
+        return this.sync.planRemove(req.keys)
       case 'realign':
         return this.sync.planRealign()
       case 'uninstall':

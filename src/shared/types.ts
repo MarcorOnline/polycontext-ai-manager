@@ -408,7 +408,7 @@ export interface SyncStatus {
   reinstalled?: string[]
 }
 
-export type SyncOp = 'adopt' | 'link' | 'replace' | 'pull' | 'push' | 'stub' | 'retire' | 'unmanage' | 'restore' | 'scope' | 'unlink' | 'repo' | 'trust' | 'user' | 'uninstall' | 'rules'
+export type SyncOp = 'adopt' | 'link' | 'replace' | 'pull' | 'push' | 'stub' | 'retire' | 'unmanage' | 'restore' | 'scope' | 'unlink' | 'repo' | 'trust' | 'user' | 'uninstall' | 'rules' | 'remove'
 
 export interface SyncAction {
   id: string
@@ -428,7 +428,7 @@ export interface SyncAction {
 
 export interface SyncPlan {
   id: string
-  kind: 'adopt' | 'realign' | 'unmanage' | 'restore' | 'scope' | 'uninstall' | 'rules'
+  kind: 'adopt' | 'realign' | 'unmanage' | 'restore' | 'scope' | 'uninstall' | 'rules' | 'remove'
   createdAt: string
   actions: SyncAction[]
   warnings: string[]
@@ -679,6 +679,7 @@ export type CopilotPlanRequest =
   | { kind: 'scope'; changes: ScopeChange[] }
   | { kind: 'adopt'; requests: AdoptRequest[] }
   | { kind: 'unmanage'; keys: string[] }
+  | { kind: 'remove'; keys: string[] }
   | { kind: 'realign' }
   | { kind: 'uninstall'; requests: UninstallRequest[] }
   | { kind: 'rules'; change: RulesChange }

@@ -444,6 +444,123 @@ export async function claudeResidues(c: ScopeCtx, coveredDirs: string[]): Promis
   return out
 }
 
+/**
+ * Rimozione di un server MCP dell'archivio: quello che PolyContext ha scritto fuori dalle voci utente.
+ * - Claude: le voci per progetto in ~/.claude.json uguali all'archivio (le eccezioni "on" e i residui) e,
+ *   nei repo con l'eccezione "off", il nome in disabledMcpServers;
+ * - Codex: nei .codex/config.toml dei repo, la tabella che contiene solo enabled. Senza la definizione utente
+ *   resterebbe un server senza comando né url.
+ * Le definizioni locali diverse dall'archivio sono del progetto: restano, con un avviso.
+ * repos: cartelle da controllare per Codex oltre ai repo con eccezioni (es. i progetti dell'ultima scansione).
+ */
+export async function mcpRemovalEdits(c: ScopeCtx, name: string, def: McpDef | undefined, repos: string[] = []): Promise<{ edits: PlannedEdit[]; warnings: string[] }> {
+  const key = `mcp:${name}`
+  const edits: PlannedEdit[] = []
+  const warnings: string[] = []
+  const claudeJson = c.paths.claude.stateJson
+  const projects = ((await readJsonPath(claudeJson, ['projects']).catch(() => undefined)) ?? {}) as Json
+  const want = def ? canonical(toClaude(def)) : undefined
+  // Repo con un'eccezione per il server, con i loro worktree.
+  const offDirs: string[] = []
+  const dirs: string[] = []
+  const addDir = (list: string[], d: string) => {
+    if (!list.some((x) => samePath(x, d))) list.push(d)
+  }
+  for (const [repo, r] of Object.entries(c.manifest.repos ?? {})) {
+    if (!r.on?.includes(key) && !r.off?.includes(key)) continue
+    const layout = await gitLayout(repo)
+    for (const d of layout.dirs) {
+      addDir(dirs, d)
+      if (r.off?.includes(key)) addDir(offDirs, d)
+    }
+  }
+  for (const d of repos) addDir(dirs, d)
+
+  for (const [pk, v] of Object.entries(projects)) {
+    if (!isObj(v)) continue
+    const cur = isObj(v.mcpServers) ? (v.mcpServers as Json)[name] : undefined
+    if (cur !== undefined) {
+      if (want !== undefined && canonical(cur) === want)
+        edits.push({
+          op: 'repo',
+          itemKey: key,
+          auto: false,
+          edit: { kind: 'json', file: claudeJson, keyPath: ['projects', pk, 'mcpServers', name], value: undefined },
+          detail: tr(`Togli ${name} dalla voce di ${c.short(pk)} in ~/.claude.json`, `Remove ${name} from the ${c.short(pk)} entry in ~/.claude.json`)
+        })
+      else
+        warnings.push(
+          tr(
+            `${name}: resta la definizione per ${c.short(pk)} in ~/.claude.json, diversa da quella dell'archivio (è del progetto)`,
+            `${name}: the definition for ${c.short(pk)} in ~/.claude.json stays, because it differs from the library one (it belongs to the project)`
+          )
+        )
+    }
+    const disabled = Array.isArray(v.disabledMcpServers) ? (v.disabledMcpServers as unknown[]).map(String) : []
+    if (disabled.includes(name) && offDirs.some((d) => samePath(d, pk)))
+      edits.push({
+        op: 'repo',
+        itemKey: key,
+        auto: false,
+        edit: { kind: 'jsonList', file: claudeJson, keyPath: ['projects', pk, 'disabledMcpServers'], item: name, add: false },
+        detail: tr(`Togli ${name} da disabledMcpServers di ${c.short(pk)} in ~/.claude.json`, `Remove ${name} from disabledMcpServers of ${c.short(pk)} in ~/.claude.json`)
+      })
+  }
+
+  for (const dir of dirs) {
+    const file = path.join(dir, '.codex', 'config.toml')
+    if (isUserFile(c.paths, file)) continue
+    let cur: Json | undefined
+    try {
+      cur = await readTomlTable(file, ['mcp_servers', name])
+    } catch (err) {
+      warnings.push(tr(`${c.short(file)} non leggibile: ${(err as Error).message}`, `${c.short(file)} is not readable: ${(err as Error).message}`))
+      continue
+    }
+    if (!cur) continue
+    if (Object.keys(cur).every((k) => k === 'enabled')) {
+      const tracked = await isTracked(file)
+      edits.push({
+        op: 'repo',
+        itemKey: key,
+        auto: false,
+        edit: { kind: 'toml', file, keys: ['mcp_servers', name], value: undefined },
+        detail: tr(
+          `Togli da ${c.short(file)} l'eccezione per ${name}${tracked ? ' (file versionato: modifica da committare)' : ''}`,
+          `Remove the exception for ${name} from ${c.short(file)}${tracked ? ' (file tracked in git: change to commit)' : ''}`
+        )
+      })
+    } else
+      warnings.push(tr(`${name}: resta la definizione in ${c.short(file)}, che è del repo`, `${name}: the definition in ${c.short(file)} stays, because it belongs to the repo`))
+  }
+
+  // Orca non toglie le voci che spariscono a monte: le sue copie restano finché non le togli lì (i suoi file sono in sola lettura).
+  for (const h of c.paths.orca.claudeHomes) {
+    const file = path.join(h, '.claude.json')
+    const servers = await readJsonPath(file, ['mcpServers']).catch(() => undefined)
+    if (isObj(servers) && name in servers)
+      warnings.push(
+        tr(
+          `${name}: Orca·Claude (profilo ${path.basename(path.dirname(h)).slice(0, 8)}) lo tiene fra i server utente del suo profilo, e Orca non toglie le voci: nelle sessioni Orca resta finché non lo togli da ${c.short(file)}`,
+          `${name}: Orca·Claude (profile ${path.basename(path.dirname(h)).slice(0, 8)}) keeps it among its profile's user servers, and Orca doesn't remove entries: in Orca sessions it stays until you remove it from ${c.short(file)}`
+        )
+      )
+  }
+  for (const h of c.paths.orca.codexHomes) {
+    const file = path.join(h, 'config.toml')
+    if (await readTomlTable(file, ['mcp_servers', name]).catch(() => undefined))
+      warnings.push(
+        tr(
+          `${name}: Orca·Codex (account ${path.basename(path.dirname(h)).slice(0, 8)}) lo tiene nel suo config.toml, e Orca non toglie le voci tolte da ~/.codex/config.toml: nelle sessioni Orca resta finché non lo togli da ${c.short(file)}`,
+          `${name}: Orca·Codex (account ${path.basename(path.dirname(h)).slice(0, 8)}) keeps it in its config.toml, and Orca doesn't remove entries removed from ~/.codex/config.toml: in Orca sessions it stays until you remove it from ${c.short(file)}`
+        )
+      )
+  }
+  if (c.paths.orca.claudeHomes.length && edits.some((e) => e.edit.kind === 'json'))
+    warnings.push(tr(`${name}: le voci per progetto spariscono anche da Orca·Claude all'avvio della prossima sessione Orca`, `${name}: the per-project entries also disappear from Orca·Claude when the next Orca session starts`))
+  return { edits, warnings }
+}
+
 /** Progetti in ~/.claude.json che definiscono già il server: diventano eccezioni "on" quando lo si spegne di default. */
 export async function claudeProjectsWith(c: ScopeCtx, name: string): Promise<string[]> {
   const projects = ((await readJsonPath(c.paths.claude.stateJson, ['projects']).catch(() => undefined)) ?? {}) as Json

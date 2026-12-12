@@ -41,7 +41,7 @@ PolyContext reads all of this, shows it in one place and suggests fixes. **It ne
 | 🔍 **Inventory** | Skills, plugins, instructions and MCP servers at machine, user and project level. Each item is marked *linked*, *duplicate* or *diverged*, with the apps that load it. |
 | 📊 **Context weight** | Tokens per app and per repo: what is always in context and what loads only on demand. |
 | 🧪 **MCP Profiler** | Starts an MCP server only when you ask, reads its tools and measures how much their schemas weigh. It uses a timeout and closes all the server's processes at the end. |
-| 🔗 **Sync** | A single library (`~/polycontext`, tracked with git) from which skills, instructions and MCP servers are linked or translated for each app. Secrets stay in environment variables. |
+| 🔗 **Sync** | A single library (`~/polycontext`, tracked with git) from which skills, instructions and MCP servers are linked or translated for each app. Secrets stay in environment variables. An MCP server you no longer need comes out of every app in one plan. |
 | 🎚️ **Per-project switches** | Turn each item on or off repo by repo. Suggestions come from rules (`rules.yaml`) and from real usage read from chat histories. |
 | 🤖 **Poly · AI Assistant** | An assistant inside the app that uses the Claude Code or Codex you already have, with your subscription and **no API keys**. It answers questions about your setup and proposes plans: you apply them. |
 

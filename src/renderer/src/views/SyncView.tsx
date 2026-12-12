@@ -61,6 +61,7 @@ const OP_LABEL: Record<string, string> = {
   user: tr('utente', 'user'),
   uninstall: tr('disinstallazione', 'uninstall'),
   rules: tr('regole', 'rules'),
+  remove: tr('rimozione', 'removal'),
   commit: 'commit',
   conflict: tr('conflitto', 'conflict')
 }
@@ -71,7 +72,8 @@ const PLAN_TITLE: Record<SyncPlan['kind'], string> = {
   restore: tr('Ripristino backup', 'Restore backup'),
   scope: tr('Anteprima interruttori', 'Switches preview'),
   uninstall: tr('Disinstalla plugin', 'Uninstall plugin'),
-  rules: tr('Regole dei suggerimenti', 'Suggestion rules')
+  rules: tr('Regole dei suggerimenti', 'Suggestion rules'),
+  remove: tr('Rimuovi dalle app', 'Remove from the apps')
 }
 
 interface Draft {
@@ -323,6 +325,16 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                     <button className="btn small ghost" disabled={busy} onClick={() => void openPlan(window.api.planUnmanage([i.key]))}>
                       {tr('Smetti di gestire…', 'Stop managing…')}
                     </button>
+                    {i.kind === 'mcp' && (
+                      <button
+                        className="btn small ghost"
+                        disabled={busy}
+                        title={tr("Toglie il server dall'archivio e da Claude, Codex e dai repo, con il backup", 'Removes the server from the library, Claude, Codex and the repos, with a backup')}
+                        onClick={() => void openPlan(window.api.planRemove([i.key]))}
+                      >
+                        {tr('Rimuovi dalle app…', 'Remove from the apps…')}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

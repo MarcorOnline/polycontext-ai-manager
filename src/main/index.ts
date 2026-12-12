@@ -237,6 +237,7 @@ function registerIpc(): void {
   )
   ipcMain.handle('sync:planRealign', () => service.sync.planRealign())
   ipcMain.handle('sync:planUnmanage', (_e, keys: unknown) => service.sync.planUnmanage(strings(keys)))
+  ipcMain.handle('sync:planRemove', (_e, keys: unknown) => service.sync.planRemove(strings(keys)))
   ipcMain.handle('sync:planRestore', (_e, id: unknown) => service.sync.planRestore(String(id)))
   ipcMain.handle('sync:planScope', (_e, changes: unknown) =>
     service.sync.planScope(

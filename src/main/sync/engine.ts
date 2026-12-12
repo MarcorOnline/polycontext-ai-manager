@@ -81,7 +81,7 @@ import { editRules, loadRules, parseRules, RULES_FILE, rulesYaml } from '../rule
 import { gitLayout, setExcluded } from './repo'
 import { claudeSettingEdits, pickString, skillText } from './claudeSettings'
 import { claudeInstallations, installedPlugins, installedPluginsFile, pluginEdits, scopeSettingsFile, type ClaudeInstallation } from './plugins'
-import { analyzeRepo, claudeProjectsWith, claudeResidues, codexTrust, editPath, isActive, isUserFile, overrideOf, repoRulesKey, splitKey, withDefault, type PlannedEdit, type RepoEdit, type ScopeCtx } from './scope'
+import { analyzeRepo, claudeProjectsWith, claudeResidues, codexTrust, editPath, isActive, isUserFile, mcpRemovalEdits, overrideOf, repoRulesKey, splitKey, withDefault, type PlannedEdit, type RepoEdit, type ScopeCtx } from './scope'
 import { bundledSkillsEdits, orcaWarnings, pluginDefaultEdits, readSkillToggle, userSkillEdits, writeSkillToggle, type OrcaNote } from './userDefaults'
 import {
   BackupSession,
@@ -104,7 +104,7 @@ const INSTR_TARGETS: InstructionsTargetId[] = ['codex-agents', 'claude-md']
 const MCP_TARGETS: McpTargetId[] = ['mcp-claude', 'mcp-codex']
 const SKIP_SKILL_DIRS = new Set(['synced', '.system', '.trash', '.staging'])
 const INSTR_FILE = 'instructions/AGENTS.md'
-const OP_ORDER: Record<SyncOp, number> = { scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: 5, rules: 0 }
+const OP_ORDER: Record<SyncOp, number> = { scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: 5, rules: 0, remove: 0 }
 
 type Source = SyncLogEntry['source']
 
@@ -1631,6 +1631,75 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   }
 
   /**
+   * Rimozione di server MCP dell'archivio da tutte le app: il file dell'archivio e le eccezioni nel manifest,
+   * le voci utente di Claude e Codex, le voci per progetto e le eccezioni nei repo scritte da PolyContext.
+   * Tutto va nel backup. Le copie di Orca (sola lettura) e le definizioni locali diverse restano, con un avviso.
+   */
+  planRemove(keys: string[]): Promise<SyncPlan> {
+    return this.exclusive(async () => {
+      const c = await this.ctx()
+      const home = c.paths.home
+      const rec = this.newPlan('remove')
+      const projects = (await this.opts.getProjects?.()) ?? []
+      for (const key of keys) {
+        let kind: SyncItemKind
+        let name: string
+        try {
+          ;({ kind, name } = parseKey(key))
+        } catch {
+          rec.plan.warnings.push(tr(`${key}: chiave non valida`, `${key}: invalid key`))
+          continue
+        }
+        if (kind !== 'mcp') {
+          rec.plan.warnings.push(tr(`${name}: si rimuovono dalle app solo i server MCP; per skill e istruzioni c'è Smetti di gestire`, `${name}: only MCP servers can be removed from the apps; for skills and instructions use Stop managing`))
+          continue
+        }
+        const m = c.manifest.mcp[name]
+        if (!m) {
+          rec.plan.warnings.push(tr(`${name}: non è gestito dall'archivio`, `${name}: not managed by the library`))
+          continue
+        }
+        const ssot = mcpFile(c.root, name)
+        const def = await readDef(ssot).catch(() => undefined)
+        const fp = await fingerprint(ssot)
+        this.push(
+          rec,
+          {
+            op: 'remove',
+            itemKey: key,
+            path: ssot,
+            detail: tr(`Togli il server MCP ${name} dall'archivio, con le sue eccezioni per repo`, `Remove the MCP server ${name} from the library, with its per-repo exceptions`),
+            auto: false,
+            backup: fp !== 'missing'
+          },
+          { fp }
+        )
+        for (const t of MCP_TARGETS) {
+          const file = targetPath(c.paths, t, name)
+          const short = this.tilde(file, home)
+          let cur: Record<string, unknown> | undefined
+          try {
+            cur = await readEntry(t, file, name)
+          } catch (e) {
+            rec.plan.warnings.push(tr(`${short} non leggibile: ${(e as Error).message}`, `${short} unreadable: ${(e as Error).message}`))
+            continue
+          }
+          if (!cur) continue
+          if (!m.targets.includes(t)) {
+            rec.plan.warnings.push(tr(`${name}: resta in ${short}, dove l'archivio non lo gestisce`, `${name}: stays in ${short}, where the library doesn't manage it`))
+            continue
+          }
+          this.push(rec, { op: 'unlink', itemKey: key, target: t, path: file, detail: tr(`Togli ${name} da ${short}`, `Remove ${name} from ${short}`), auto: false, backup: true }, { fp: entryFp(cur), mcp: { t, name } })
+        }
+        const r = await mcpRemovalEdits(this.scopeCtx(c), name, def, projects)
+        for (const e of r.edits) await this.pushEdit(rec, e)
+        rec.plan.warnings.push(...r.warnings)
+      }
+      return rec.plan
+    })
+  }
+
+  /**
    * Disinstallazione di plugin di Claude Code, una operazione per installazione (scope e progetto).
    * Applicarla avvia `claude plugin uninstall <id> --scope <scope> --keep-data`: è l'unico piano che avvia un processo.
    * Prima i file che il comando cambia (settings dello scope, installed_plugins.json) vanno copiati nel backup;
@@ -1888,7 +1957,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       restore: tr('ripristino backup', 'backup restore'),
       scope: tr('interruttori per repo', 'per-repo switches'),
       uninstall: tr('disinstallazione plugin', 'plugin uninstall'),
-      rules: tr('regole dei suggerimenti', 'suggestion rules')
+      rules: tr('regole dei suggerimenti', 'suggestion rules'),
+      remove: tr('rimozione dalle app', 'removal from the apps')
     }[rec.plan.kind]
     if (rec.plan.kind === 'scope' && rec.plan.actions.some((a) => a.op === 'scope') && !rec.plan.actions.some((a) => a.op === 'scope' && ids.has(a.id)))
       throw new Error(tr("Serve anche la modifica dell'archivio: senza, il riallineamento annullerebbe le altre", "The library change is needed too: without it, the realignment would undo the others"))
@@ -1919,6 +1989,14 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             const ok = (x: SyncAction) => x.op === 'adopt' && !result.failed.some((f) => f.id === x.id) && !result.skipped.some((k) => k.id === x.id)
             if (!actions.some((x) => ok(x) && (x.itemKey === a.itemKey || (a.op === 'trust' && !!rec.internals.get(x.id)?.repos?.length)))) {
               result.skipped.push({ id: a.id, reason: tr("serve anche l'adozione nell'archivio", 'adoption into the library is needed too') })
+              continue
+            }
+          }
+          // Rimozione: le voci nelle app si tolgono solo se il server esce davvero dall'archivio, che altrimenti le rimetterebbe.
+          if (rec.plan.kind === 'remove' && a.op !== 'remove') {
+            const ok = (x: SyncAction) => x.op === 'remove' && x.itemKey === a.itemKey && !result.failed.some((f) => f.id === x.id) && !result.skipped.some((k) => k.id === x.id)
+            if (!actions.some(ok)) {
+              result.skipped.push({ id: a.id, reason: tr("serve anche la rimozione dall'archivio: senza, il riallineamento rimetterebbe la voce", 'removal from the library is needed too: without it, realignment would put the entry back') })
               continue
             }
           }
@@ -1965,7 +2043,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       }
       // Senza archivio (piani di soli plugin o default per l'utente, e il loro ripristino) non c'è un manifest da salvare.
       if (
-        actions.some((a) => a.op === 'adopt' || a.op === 'unmanage' || a.op === 'restore' || (a.op === 'scope' && !result.failed.some((f) => f.id === a.id) && !result.skipped.some((x) => x.id === a.id))) &&
+        actions.some((a) => a.op === 'adopt' || a.op === 'unmanage' || a.op === 'remove' || a.op === 'restore' || (a.op === 'scope' && !result.failed.some((f) => f.id === a.id) && !result.skipped.some((x) => x.id === a.id))) &&
         (await isDir(c.root))
       )
         await saveManifest(c.root, c.manifest)
@@ -2268,6 +2346,16 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         delete c.manifest.mcp[name]
         delete this.state.items[a.itemKey]
         return
+      case 'remove': {
+        if ((await inspect(ssot)).kind !== 'missing') await session.stash(ssot)
+        delete c.manifest.mcp[name]
+        for (const r of Object.values(c.manifest.repos ?? {})) {
+          r.on = r.on?.filter((x) => x !== a.itemKey)
+          r.off = r.off?.filter((x) => x !== a.itemKey)
+        }
+        delete this.state.items[a.itemKey]
+        return
+      }
       default:
         throw new Error(tr(`operazione ${a.op} non prevista per un server MCP`, `operation ${a.op} not supported for an MCP server`))
     }

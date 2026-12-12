@@ -44,6 +44,7 @@ const api: PolyApi = {
   planAdopt: (reqs) => ipcRenderer.invoke('sync:planAdopt', reqs),
   planRealign: () => ipcRenderer.invoke('sync:planRealign'),
   planUnmanage: (keys) => ipcRenderer.invoke('sync:planUnmanage', keys),
+  planRemove: (keys) => ipcRenderer.invoke('sync:planRemove', keys),
   planRestore: (id) => ipcRenderer.invoke('sync:planRestore', id),
   planUninstall: (reqs) => ipcRenderer.invoke('sync:planUninstall', reqs),
   planScope: (changes) => ipcRenderer.invoke('sync:planScope', changes),

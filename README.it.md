@@ -41,7 +41,7 @@ PolyContext legge tutto questo, te lo mostra in un unico posto e ti propone le c
 | 🔍 **Inventario** | Skill, plugin, istruzioni e server MCP a livello di macchina, utente e progetto. Ogni elemento è segnato come *collegato*, *duplicato* o *divergente*, con le app che lo caricano. |
 | 📊 **Peso sul contesto** | Token per app e per repo: cosa è sempre in contesto e cosa si carica solo su richiesta. |
 | 🧪 **MCP Profiler** | Avvia un server MCP solo quando lo chiedi, legge i suoi strumenti e misura quanto pesano gli schemi. Usa un timeout e chiude tutti i processi del server alla fine. |
-| 🔗 **Sincronizzazione** | Un archivio unico (`~/polycontext`, versionato con git) da cui skill, istruzioni e server MCP vengono collegati o tradotti per ogni app. I segreti restano nelle variabili d'ambiente. |
+| 🔗 **Sincronizzazione** | Un archivio unico (`~/polycontext`, versionato con git) da cui skill, istruzioni e server MCP vengono collegati o tradotti per ogni app. I segreti restano nelle variabili d'ambiente. Un server MCP che non serve più esce da tutte le app con un piano solo. |
 | 🎚️ **Interruttori per progetto** | Ogni elemento si accende o si spegne repo per repo. I suggerimenti arrivano da regole (`rules.yaml`) e dall'uso reale letto dalle cronologie. |
 | 🤖 **Poly · Assistente AI** | Un assistente dentro l'app, che usa il Claude Code o il Codex già installato, con il tuo abbonamento e **senza chiavi API**. Risponde a domande sulla tua configurazione e propone piani: li applichi tu. |
 

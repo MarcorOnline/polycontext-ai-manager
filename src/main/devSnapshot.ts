@@ -120,6 +120,15 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await click('.btn', tr('Anteprima adozione', 'Adoption preview'))
     await wait(1500)
     await shot('18-sync-adozione-spenta-anteprima')
+    await click('.modal .btn', tr('Annulla', 'Cancel'))
+    await wait(300)
+  }
+  // Server MCP dell'archivio: anteprima della rimozione dalle app, chiusa con Annulla (nessun piano applicato).
+  if (await click('.btn', tr('Rimuovi dalle app', 'Remove from the apps'))) {
+    await wait(1200)
+    await shot('18c-sync-rimozione-anteprima')
+    await click('.modal .btn', tr('Annulla', 'Cancel'))
+    await wait(300)
   }
   // Assistente AI, solo con il motore finto (POLYCONTEXT_FAKE_COPILOT=1): con quello vero partirebbe Claude Code.
   // Con il finto il pannello è aperto dall'avvio, con Opus preselezionato e le domande calcolate dall'inventario.

@@ -85,6 +85,8 @@ export interface PolyApi {
   planAdopt(reqs: AdoptRequest[]): Promise<SyncPlan>
   planRealign(): Promise<SyncPlan>
   planUnmanage(keys: string[]): Promise<SyncPlan>
+  /** Server MCP dell'archivio da togliere da tutte le app (voci utente, voci per progetto, eccezioni nei repo). */
+  planRemove(keys: string[]): Promise<SyncPlan>
   planRestore(backupId: string): Promise<SyncPlan>
   /** Disinstallazione di plugin di Claude: applicarla avvia `claude plugin uninstall`, solo con il clic su Applica. */
   planUninstall(reqs: UninstallRequest[]): Promise<SyncPlan>

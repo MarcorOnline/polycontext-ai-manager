@@ -474,10 +474,19 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'proponi_fine_gestione',
       description:
-        "Prepara un piano per smettere di gestire elementi dell'archivio: ogni destinazione torna una copia normale, l'archivio non li sincronizza più. Non cancella l'elemento dalle app.",
+        "Prepara un piano per smettere di gestire elementi dell'archivio: ogni destinazione torna una copia normale, l'archivio non li sincronizza più. Non cancella l'elemento dalle app: per togliere un server MCP da tutte le app usa proponi_rimozione.",
       input: { titolo: title, chiavi: z.array(z.string()).min(1).max(50).describe('chiavi di elementi gestiti, come in stato_sincronizzazione') },
       async run(a) {
         return planReply(await src.propose(String(a.titolo), { kind: 'unmanage', keys: a.chiavi as string[] }))
+      }
+    },
+    {
+      name: 'proponi_rimozione',
+      description:
+        "Prepara un piano per togliere server MCP dell'archivio da tutte le app: il file dell'archivio e le eccezioni per repo, le voci utente in ~/.claude.json e ~/.codex/config.toml, le voci per progetto in ~/.claude.json e le eccezioni nei .codex/config.toml dei repo, tutto con il backup. Solo server MCP gestiti (chiavi mcp:<nome> di stato_sincronizzazione). Le copie nei profili di Orca e le definizioni locali diverse dall'archivio restano: il piano lo dice negli avvisi. Per smettere di sincronizzarlo lasciandolo nelle app usa proponi_fine_gestione; per non caricarlo in un repo basta spegnerlo (proponi_interruttori).",
+      input: { titolo: title, chiavi: z.array(z.string()).min(1).max(20).describe('chiavi mcp:<nome> di server gestiti, come in stato_sincronizzazione') },
+      async run(a) {
+        return planReply(await src.propose(String(a.titolo), { kind: 'remove', keys: a.chiavi as string[] }))
       }
     },
     {
