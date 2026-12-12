@@ -117,8 +117,9 @@ export function parseOpenCodeMcp(json: unknown): ParsedMcp[] {
 /**
  * `mcpServers` di Cursor, Copilot e Antigravity: la forma di Claude, con `type: local` (Copilot) e `serverUrl` (Antigravity) in più.
  * Solo `mcpServers`: senza quella chiave il file non è una mappa di server.
+ * ignoreDisabled: Cursor non guarda `disabled` nel file (verificato con la CLI il 12/12/2026), spegne i server per progetto in mcp-disabled.json.
  */
-export function parseMcpServersFile(json: unknown): ParsedMcp[] {
+export function parseMcpServersFile(json: unknown, opts: { ignoreDisabled?: boolean } = {}): ParsedMcp[] {
   const servers = json && typeof json === 'object' ? (json as Record<string, unknown>).mcpServers : undefined
   if (!servers || typeof servers !== 'object') return []
   const map: Record<string, unknown> = {}
@@ -127,6 +128,10 @@ export function parseMcpServersFile(json: unknown): ParsedMcp[] {
     const e = { ...(v as Record<string, unknown>) }
     if (typeof e.serverUrl === 'string' && !e.url) e.url = e.serverUrl
     if (e.type === 'local' || e.type === 'stdio') delete e.type
+    if (opts.ignoreDisabled) {
+      delete e.disabled
+      delete e.enabled
+    }
     map[name] = e
   }
   return parseClaudeMcpMap({ mcpServers: map })

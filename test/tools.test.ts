@@ -6,7 +6,7 @@ import { isToolApp, presentApps } from '@shared/types'
 import { appBudget } from '@shared/budget'
 import { parseJsonc } from '../src/main/core/fsutil'
 import { parseMcpServersFile, parseOpenCodeMcp } from '../src/main/scanner/parsers'
-import { scan } from '../src/main/scanner'
+import { cursorProjectSlug, scan } from '../src/main/scanner'
 import type { ResolvedPaths } from '../src/main/paths/resolver'
 
 async function skill(dir: string, name: string, desc: string) {
@@ -91,7 +91,8 @@ describe('altri strumenti di coding, in sola lettura', () => {
 
     await skill(path.join(oc, 'skills', 'oc-own'), 'oc-own', 'opencode')
     await write(path.join(oc, 'opencode.jsonc'), '{\n  // server\n  "mcp": { "oc-mcp": { "type": "local", "command": ["node", "x.js"], "enabled": false }, },\n}')
-    await write(path.join(home, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { 'cur-mcp': { command: 'node' } } }))
+    // Cursor non guarda disabled nel file: cur-off si carica lo stesso.
+    await write(path.join(home, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { 'cur-mcp': { command: 'node' }, 'cur-off': { command: 'node', disabled: true } } }))
     await write(path.join(home, '.copilot', 'mcp-config.json'), JSON.stringify({ mcpServers: { 'cop-mcp': { type: 'local', command: 'node' } } }))
     await write(path.join(home, '.copilot', 'copilot-instructions.md'), 'istruzioni copilot')
     await write(path.join(home, '.gemini', 'config', 'mcp_config.json'), '')
@@ -107,6 +108,9 @@ describe('altri strumenti di coding, in sola lettura', () => {
     await write(path.join(repo, 'opencode.json'), JSON.stringify({ mcp: { servers: { 'oc-proj': { type: 'remote', url: 'https://p/mcp' } } } }))
     // Una cartella con il solo .cursor diventa un progetto perché Cursor è installato.
     await fs.mkdir(path.join(home, 'repos', 'solo-cursor', '.cursor'), { recursive: true })
+    // Nel progetto p, Cursor spegne cur-mcp (utente) e cur-proj-off (del progetto); cur-proj resta acceso.
+    await write(path.join(repo, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { 'cur-proj': { url: 'https://c/mcp' }, 'cur-proj-off': { command: 'node' } } }))
+    await write(path.join(home, '.cursor', 'projects', cursorProjectSlug(repo), 'mcp-disabled.json'), JSON.stringify(['cur-mcp', 'cur-proj-off']))
 
     const phases: string[] = []
     const { inventory: inv } = await scan({ roots: [path.join(home, 'repos')], excludeDirs: [], maxDepth: 2, onPhase: (p) => phases.push(p.step) }, fakePaths(home, tools))
@@ -142,7 +146,10 @@ describe('altri strumenti di coding, in sola lettura', () => {
     // Claude: solo-claude resta spenta, shared una volta da ~/.claude.
     expect(names('claude', 'skill')).toEqual(['shared'])
     expect(names('cursor', 'skill')).toEqual(['codex-own', 'shared', 'solo-claude'])
-    expect(names('cursor', 'mcp')).toEqual(['cur-mcp'])
+    expect(names('cursor', 'mcp')).toEqual(['cur-mcp', 'cur-off'])
+    expect(names('cursor', 'mcp', repo)).toEqual(['cur-off', 'cur-proj'])
+    expect(cursorProjectSlug('C:\\Users\\x\\Mio Prog.v2_a')).toBe('C-Users-x-Mio-Prog-v2-a')
+    expect(cursorProjectSlug('/Users/x/proj')).toBe('Users-x-proj')
     expect(names('copilot', 'mcp')).toEqual(['cop-mcp'])
     expect(names('copilot', 'instructions')).toEqual(['copilot-instructions.md'])
     expect(names('antigravity', 'skill')).toEqual([])
@@ -160,6 +167,21 @@ describe('altri strumenti di coding, in sola lettura', () => {
     expect(names('claude', 'instructions', repo)).toEqual(['CLAUDE.local.md', 'CLAUDE.md', 'CLAUDE.md'])
     // Claude conta ancora la shared due volte nel progetto? No: .opencode non è una sua cartella.
     expect(appBudget(inv, new Map(), 'claude', repo).doubleLoaded).toEqual([])
+  })
+
+  it('Cursor: spegnimenti per progetto trovati anche col percorso reale (progetto raggiunto da un link)', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    const cursor = path.join(home, '.cursor')
+    await write(path.join(cursor, 'mcp.json'), JSON.stringify({ mcpServers: { a: { command: 'node' }, b: { command: 'node' } } }))
+    const real = path.join(home, 'real', 'p')
+    await fs.mkdir(path.join(real, '.git'), { recursive: true })
+    await fs.symlink(path.join(home, 'real'), path.join(home, 'link'), 'junction')
+    // Su macOS Cursor usa il percorso reale come cartella di lavoro.
+    await write(path.join(cursor, 'projects', cursorProjectSlug(real), 'mcp-disabled.json'), JSON.stringify(['b']))
+    const { inventory: inv } = await scan({ roots: [path.join(home, 'link')], excludeDirs: [], maxDepth: 2 }, fakePaths(home, { cursor }))
+    const proj = inv.projects.find((p) => p.name === 'p')!
+    expect((proj.overrides ?? []).filter((o) => o.apps.includes('cursor')).map((o) => [o.name, o.value])).toEqual([['b', 'off']])
+    expect(appBudget(inv, new Map(), 'cursor', proj.path).items.map((x) => x.inst.name)).toEqual(['a'])
   })
 
   it('AGENTS.md di progetto e AGENTS.md globale di OpenCode tolgono il ripiego su CLAUDE.md', async () => {

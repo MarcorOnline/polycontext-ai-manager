@@ -205,6 +205,13 @@ const TOOL_MARKERS: [ToolAppId, string][] = [
 
 type ToolDirs = NonNullable<ResolvedPaths['tools']>
 
+const parseCursorMcp = (json: unknown) => parseMcpServersFile(json, { ignoreDisabled: true })
+
+/** Nome della cartella di un progetto in ~/.cursor/projects: il percorso con ogni gruppo di caratteri non alfanumerici diventato "-" (verificato con la CLI il 12/12/2026). */
+export function cursorProjectSlug(dir: string): string {
+  return dir.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+}
+
 /**
  * Le cartelle proprie degli altri strumenti di coding, in sola lettura: PolyContext non ci scrive.
  * OpenCode verificato con la versione 2.4.1 (12/12/2026); Cursor, Copilot e Antigravity dalla loro documentazione.
@@ -229,7 +236,7 @@ async function scanTools(c: Collector, T: ToolDirs): Promise<void> {
     const d = T.cursor
     own('cursor', 'base', `Cursor · ${shortHome(d)}`, d)
     await c.skillsDir(path.join(d, 'skills'), own('cursor', 'skills', 'Cursor · skills/', path.join(d, 'skills')))
-    await mcpFile('cursor', path.join(d, 'mcp.json'), 'Cursor · mcp.json', parseMcpServersFile)
+    await mcpFile('cursor', path.join(d, 'mcp.json'), 'Cursor · mcp.json', parseCursorMcp)
   }
   if (T.copilot) {
     const d = T.copilot
@@ -481,7 +488,18 @@ async function scanProject(
   await toolMcp('opencode', 'opencode.jsonc', 'opencode-jsonc', parseOpenCodeMcp)
   await toolMcp('opencode', '.opencode/opencode.json', 'opencode-dir-json', parseOpenCodeMcp)
   await toolMcp('opencode', '.opencode/opencode.jsonc', 'opencode-dir-jsonc', parseOpenCodeMcp)
-  await toolMcp('cursor', '.cursor/mcp.json', 'cursor-mcp', parseMcpServersFile)
+  // Cursor spegne i server (anche quelli utente) progetto per progetto, in ~/.cursor/projects/<cartella>/mcp-disabled.json.
+  // Il nome viene dalla cartella di lavoro di Cursor: su macOS è il percorso reale (/tmp → /private/tmp), su Windows quello usato.
+  let cursorOffFile = ''
+  if (T.cursor) {
+    const cands = [...new Set([cursorProjectSlug(dir), cursorProjectSlug(await realPath(dir))])].map((s) => path.join(T.cursor!, 'projects', s, 'mcp-disabled.json'))
+    for (const f of cands) if (!cursorOffFile && (await exists(f))) cursorOffFile = f
+  }
+  const cursorOffList = cursorOffFile ? await readJson<unknown>(cursorOffFile) : undefined
+  const cursorOff = new Set(Array.isArray(cursorOffList) ? cursorOffList.filter((x): x is string => typeof x === 'string') : [])
+  await toolMcp('cursor', '.cursor/mcp.json', 'cursor-mcp', (json) =>
+    parseCursorMcp(json).map((m) => (cursorOff.has(m.name) ? { ...m, enabled: false, disabledReason: tr('spento per il progetto in Cursor', 'disabled for the project in Cursor') } : m))
+  )
   await toolMcp('copilot', '.github/mcp.json', 'github-mcp', parseMcpServersFile)
   await toolMcp('antigravity', '.agents/mcp_config.json', 'antigravity-mcp', parseMcpServersFile)
   // MCP di progetto (Codex): .codex/config.toml, letto solo se il progetto è trusted
@@ -504,7 +522,10 @@ async function scanProject(
     isGit: markers.includes('.git'),
     markers,
     locationIds: [...new Set(locIds)].filter((id) => c.instances.some((i) => i.locationId === id)),
-    overrides: await projectOverrides(dir, claudeState, orcaStates, trusted.has(key))
+    overrides: [
+      ...(await projectOverrides(dir, claudeState, orcaStates, trusted.has(key))),
+      ...[...cursorOff].map((name): ProjectOverride => ({ apps: ['cursor'], kind: 'mcp', name, value: 'off', file: cursorOffFile }))
+    ]
   }
 }
 
