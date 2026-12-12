@@ -1066,8 +1066,12 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         }
         // Copie nei progetti: vanno nel backup. Quelle versionate restano come modifica da committare.
         const retiring: string[] = []
+        // Gli interruttori dei repo partono dal percorso del progetto, non risolto: per un progetto raggiunto
+        // attraverso un link (junction, /var su macOS) il percorso reale della copia non basta.
+        const gone: string[] = []
         for (const x of local) {
           const p = x.linked ? x.path : x.realPath
+          for (const q of [p, x.path]) if (!gone.some((r) => samePath(r, q))) gone.push(q)
           if (retiring.some((r) => samePath(r, p))) continue
           retiring.push(p)
           this.push(
@@ -1088,7 +1092,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           rec.plan.warnings.push(
             tr(`${cand.name}: ${tracked.length > 1 ? `${tracked.length} copie sono versionate` : `la copia in ${this.tilde(tracked[0].project!, home)} è versionata`} in git. Dopo l'applicazione git le vede come eliminate: committa la rimozione. I colleghi che usano quel repo avranno bisogno dell'installazione generale${offSkill ? ". Il collegamento che la accende in quel repo si crea dopo il commit, dal riallineamento" : ''}`, `${cand.name}: ${tracked.length > 1 ? `${tracked.length} copies are tracked` : `the copy in ${this.tilde(tracked[0].project!, home)} is tracked`} in git. After applying, git sees them as deleted: commit the removal. Teammates who use that repo will need the general installation${offSkill ? '. The link that turns it on in that repo is created after the commit, by the realignment' : ''}`)
           )
-        if (offSkill) offs.push({ kind: 'skill', name, targets: targets as SkillTargetId[], repos, retiring })
+        if (offSkill) offs.push({ kind: 'skill', name, targets: targets as SkillTargetId[], repos, retiring: gone })
       }
       if (offs.length) await this.planAdoptRepos(c, rec, offs)
       return rec.plan

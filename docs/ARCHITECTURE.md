@@ -47,6 +47,17 @@ I token sono contati con `o200k_base` (formato function di Codex). Per Claude si
 | Progetto | `.claude/`, `.agents/skills/`, `.codex/config.toml`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md`, `.orca/` |
 | Macchina | `C:\Program Files\ClaudeCode\managed-*.json`, `C:\ProgramData\ClaudeCode\`, `/etc/codex/` |
 
+### macOS (prova del 12/12/2026)
+
+VM VMware con macOS 14.8 (Intel), raggiunta con `ssh mac-sonoma`, con Claude Code, Codex 0.177 (npm), Node 24 e Orca 1.4.278. Typecheck e test passano (uno saltato, solo Windows); scansione e `sync:dry` senza errori; resolver con i percorsi giusti (`~/Library/Application Support/Claude`, `~/Library/Application Support/orca`); l'app parte anche da ssh e produce gli screenshot. Corretti quel giorno:
+
+- `test/setup.ts` fissa anche `TMPDIR`: su macOS `os.tmpdir()` è sotto `/var`, che è un link a `/private/var`;
+- adozione di una skill spenta di default in un progetto raggiunto attraverso un link (junction su Windows, `/var` o una cartella di sviluppo collegata su macOS): il controllo dei repo confrontava il percorso non risolto con quello reale della copia e dava un falso conflitto "skill con lo stesso nome" (`test/linked-project.test.ts`);
+- un'app avviata da Finder o dal Dock riceve un PATH minimo: all'avvio, su macOS e Linux, si aggiungono in fondo le cartelle note che esistono (`~/.local/bin`, Homebrew, `/usr/local/bin`, `prefix` di `~/.npmrc`, `~/.npm-global/bin`, l'ultima versione di nvm, Volta, Bun, Cargo), senza avviare la shell dell'utente (`src/main/core/toolPath.ts`). Serve a copilota e profiler (Codex installato con npm, `node` degli script, `npx` e `uvx`). Provato sulla VM con il PATH del Dock: Codex trovato e versione letta; con Node in una cartella fuori da queste serve `prefix` in `~/.npmrc`;
+- un clic sull'icona nel Dock riapre la finestra chiusa (`app.on('activate')`).
+
+Da provare con una sessione grafica: il copilota vero (via ssh il portachiavi è bloccato, Claude Code risulta non collegato), gli account di Orca (`claude-profiles/` e `codex-accounts/` nascono solo aggiungendoli dall'interfaccia; finché mancano Orca · Claude conta 0 token) e l'avvio all'accesso su un'app installata.
+
 ## Profiler MCP
 
 1. Solo su azione esplicita (pulsante globale o per singolo server).

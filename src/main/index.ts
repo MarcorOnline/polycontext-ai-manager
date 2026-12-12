@@ -6,6 +6,7 @@ import trayIconPath from '../../resources/tray.png?asset'
 import appIconPath from '../../resources/icon.png?asset'
 import { applyAutostart, launchedAtLogin } from './autostart'
 import { exists } from './core/fsutil'
+import { withToolDirs } from './core/toolPath'
 import { suggestProjectRoots } from './paths/resolver'
 import { CopilotError } from './copilot/chat'
 import { AppService } from './service'
@@ -17,6 +18,10 @@ let tray: Tray | null = null
 let quitting = false
 let service: AppService
 let mascot: Mascot | null = null
+
+// macOS e Linux: avviata da Finder o dal Dock l'app riceve un PATH minimo. Servono le cartelle dove stanno
+// Codex, node, npx e uvx per il copilota e il profiler MCP (src/main/core/toolPath.ts).
+if (process.platform !== 'win32') process.env.PATH = withToolDirs(process.env.PATH)
 
 // Solo sviluppo: cartella dati separata (test, snapshot) senza toccare quella reale.
 if (!app.isPackaged && process.env.POLYCONTEXT_USERDATA) app.setPath('userData', process.env.POLYCONTEXT_USERDATA)
@@ -65,6 +70,11 @@ async function start(): Promise<void> {
       else service.schedule()
     }
   }
+  // macOS: un clic sull'icona nel Dock riapre la finestra chiusa (resta in tray). Registrato qui,
+  // dopo l'avvio, perché all'accesso al sistema l'app parte senza finestra.
+  app.on('activate', (_e, hasVisibleWindows) => {
+    if (!hasVisibleWindows) showWindow()
+  })
 }
 
 // La finestra chiusa resta in tray: il monitoraggio continua in background.
