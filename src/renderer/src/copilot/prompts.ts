@@ -313,3 +313,45 @@ export function scoutPrompt(material: string, project?: { path: string; name: st
       : tr('Valutale in generale, per tutti i miei progetti.', 'Evaluate them in general, for all my projects.')
   ].join('\n')
 }
+
+/** Il segnaposto fra parentesi quadre di un esempio: si seleziona nella casella, così si incolla sopra. */
+export const PLACEHOLDER = /\[[^\]\n]+\]/
+
+/**
+ * Esempi di richieste per la scheda del valutatore di skill, dal progetto più usato e dalla skill più usata.
+ * Vanno nella casella della chat, con il segnaposto selezionato: li completa e li manda l'utente.
+ */
+export function scoutExamples({ inv, usage }: Pick<PromptData, 'inv' | 'usage'>): string[] {
+  const project = topProject(inv, usage)
+  // Solo skill che PolyContext vede installate: nelle cronologie ci sono anche comandi come /compact.
+  const mine = new Set(inv.entities.filter((e) => e.kind === 'skill').map((e) => usageName(e.name)))
+  const top = [...skillUseCounts(usage)].filter(([k]) => mine.has(k)).sort((a, b) => b[1].n - a[1].n)[0]?.[0]
+  return [
+    tr(
+      'Ho visto questo video che consiglia delle skill: [incolla il link di Instagram, TikTok o YouTube]. Quali mi servono davvero, e si sovrappongono a quelle che ho già?',
+      'I saw this video recommending some skills: [paste the Instagram, TikTok or YouTube link]. Which ones do I really need, and do they overlap with the ones I already have?'
+    ),
+    project
+      ? tr(
+          `Valuta questo repo di skill per il progetto ${project}: [incolla il link GitHub o skills.sh]. Se lo consigli, accendilo solo lì.`,
+          `Evaluate this skill repo for the project ${project}: [paste the GitHub or skills.sh link]. If you recommend it, turn it on only there.`
+        )
+      : tr(
+          'Valuta questo repo di skill: [incolla il link GitHub o skills.sh]. Vale la pena installarlo per tutti i progetti?',
+          'Evaluate this skill repo: [paste the GitHub or skills.sh link]. Is it worth installing for all projects?'
+        ),
+    top
+      ? tr(
+          `Uso spesso la skill «${top}». Cerca sul web se c’è qualcosa di meglio o di più leggero che fa la stessa cosa, e valutalo prima di propormelo.`,
+          `I often use the skill “${top}”. Search the web for something better or lighter that does the same thing, and evaluate it before proposing it.`
+        )
+      : tr(
+          'Cerca sul web una skill per [cosa ti serve, per esempio scrivere test end-to-end] e valutala prima di propormela.',
+          'Search the web for a skill to [what you need, for example write end-to-end tests] and evaluate it before proposing it.'
+        ),
+    tr(
+      'Ti incollo lo screenshot di un post che consiglia delle skill: leggi i nomi, trovale e dimmi quali valgono la pena.',
+      'Here is a screenshot of a post recommending some skills: read the names, find them and tell me which are worth it.'
+    )
+  ]
+}

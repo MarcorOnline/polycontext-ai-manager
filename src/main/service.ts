@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import fsSync, { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { AdoptCandidate, CopilotEvent, CopilotPlanRequest, CopilotSignal, InstallRequest, ScoutRisk, ScoutSkill, SyncApplyResult, SyncPlan, Inventory, McpProfileResult, McpServerDef, ProfileProgress, Rule, ScanPhase, ScanStatus, Settings, SkillUsage, SuggestionsResult } from '@shared/types'
+import type { ScoutTools, AdoptCandidate, CopilotEvent, CopilotPlanRequest, CopilotSignal, InstallRequest, ScoutRisk, ScoutSkill, SyncApplyResult, SyncPlan, Inventory, McpProfileResult, McpServerDef, ProfileProgress, Rule, ScanPhase, ScanStatus, Settings, SkillUsage, SuggestionsResult } from '@shared/types'
 import { copilotWorkDir, createCopilot, type Copilot, type CopilotDeps } from './copilot/chat'
 import { claudeEnv, findClaude, runClaudeCommand } from './copilot/claudeCode'
 import { startCopilotMcp, type CopilotMcp } from './copilot/mcpServer'
@@ -20,7 +20,7 @@ import { scan } from './scanner'
 import { AGENT_SKILL, agentSkillText, inboxDir, parseInbox, stageAgentSkill } from './scout/agentSkill'
 import { Scout } from './scout/scout'
 import { findSpector, installSpector, runSpector } from './scout/spector'
-import { analyzeVideo } from './scout/video'
+import { analyzeVideo, findFfmpeg, findYtDlp } from './scout/video'
 import { findWhisper, installWhisper } from './scout/whisper'
 import { SyncEngine, type InstallItem } from './sync/engine'
 import { loadManifest } from './sync/store'
@@ -490,6 +490,12 @@ export class AppService extends EventEmitter<ServiceEvents> {
   async agentSkillState(): Promise<{ state: 'missing' | 'current' | 'outdated'; enabled: boolean }> {
     const cur = await readText(path.join(this.settings.get().ssotPath, 'skills', AGENT_SKILL, 'SKILL.md'))
     return { state: cur === undefined ? 'missing' : cur.replace(/\r\n/g, '\n') === agentSkillText() ? 'current' : 'outdated', enabled: this.settings.get().scout.agentSkill }
+  }
+
+  /** Quali programmi del valutatore ci sono: cerca solo i file, non avvia nulla. */
+  scoutTools(): ScoutTools {
+    const env = claudeEnv()
+    return { ytdlp: !!findYtDlp(env), ffmpeg: !!findFfmpeg(env), whisper: !!findWhisper(env), skillspector: !!findSpector(env) }
   }
 
   /** Il piano che installa (o aggiorna) valuta-skill per Claude e Codex: come l'installazione di una skill valutata. */

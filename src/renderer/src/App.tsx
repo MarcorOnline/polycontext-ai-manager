@@ -2,19 +2,22 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { tr } from '@shared/i18n'
 import type { AppInfo, CopilotSignal, Inventory, McpProfileResult, ScanStatus, Settings, SkillUsage, SyncNotice } from '@shared/types'
 import { CopilotPanel } from './copilot/CopilotPanel'
-import { starters } from './copilot/prompts'
+import { scoutExamples, starters } from './copilot/prompts'
 import { relTime, type ProfileMap } from './lib/model'
+import { AgentSkillOffer } from './views/AgentSkill'
 import { Dashboard } from './views/Dashboard'
 import { InventoryView } from './views/InventoryView'
 import { McpView } from './views/McpView'
 import { Onboarding } from './views/Onboarding'
 import { Projects } from './views/Projects'
+import { ScoutView } from './views/ScoutView'
 import { SettingsView } from './views/SettingsView'
 import { SyncView } from './views/SyncView'
 
-type Tab = 'dashboard' | 'inventory' | 'mcp' | 'projects' | 'sync' | 'settings'
+type Tab = 'dashboard' | 'scout' | 'inventory' | 'mcp' | 'projects' | 'sync' | 'settings'
 const TABS: { id: Tab; label: string }[] = [
   { id: 'dashboard', label: 'Dashboard' },
+  { id: 'scout', label: tr('Valutatore di skill', 'Skill evaluator') },
   { id: 'inventory', label: tr('Inventario', 'Inventory') },
   { id: 'mcp', label: 'MCP Profiler' },
   { id: 'projects', label: tr('Progetti', 'Projects') },
@@ -57,6 +60,8 @@ export function App() {
   const [copilot, setCopilot] = useState<boolean>()
   const [draft, setDraft] = useState<{ text: string; n: number }>()
   const [signal, setSignal] = useState<CopilotSignal>()
+  // valuta-skill installata ma con una versione nuova in questa app: un punto sulla voce del valutatore.
+  const [skillOutdated, setSkillOutdated] = useState(false)
 
   useEffect(() => {
     void (async () => {
@@ -99,11 +104,18 @@ export function App() {
     setRunning((prev) => new Set([...prev, ...hashes]))
     void window.api.profileMcp(hashes, force)
   }, [])
+  const atStart = info?.assistantAtStart ?? false
   const goto = useCallback((t: Tab, f?: string) => {
     setFilter(f)
     setFocus(undefined)
     setTab(t)
-  }, [])
+    // Il valutatore si usa dalla chat di Poly: la scheda la apre, con gli esempi (non negli screenshot senza il copilota finto).
+    if (t === 'scout' && atStart) setCopilot(true)
+  }, [atStart])
+
+  useEffect(() => {
+    if (settings?.onboarded) void window.api.agentSkillState().then((s) => setSkillOutdated(s.enabled && s.state === 'outdated'), () => undefined)
+  }, [settings?.onboarded, settings?.scout.agentSkill, tab])
 
   // Segnale locale dell'assistente AI, senza agente: si ricalcola con ogni scansione e con l'uso delle skill aggiornato.
   const refreshSignal = useCallback(() => void window.api.copilotSignal().then(setSignal, () => undefined), [])
@@ -126,6 +138,7 @@ export function App() {
   }, [])
   const open = copilot ?? info?.assistantAtStart ?? false
   const starts = useMemo(() => (inventory ? starters({ inv: inventory, profiles, usage }) : []), [inventory, profiles, usage])
+  const examples = useMemo(() => (inventory ? scoutExamples({ inv: inventory, usage }) : undefined), [inventory, usage])
   const projects = useMemo(() => (inventory?.projects ?? []).map((p) => ({ path: p.path, name: p.name })).sort((a, b) => a.name.localeCompare(b.name)), [inventory])
 
   useEffect(() => {
@@ -141,6 +154,8 @@ export function App() {
 
   if (!ctx) return <div className="boot">{tr('Caricamento…', 'Loading…')}</div>
   if (!ctx.settings.onboarded) return <Onboarding ctx={ctx} />
+  // valuta-skill si propone una volta, al primo avvio dopo l'onboarding: in Impostazioni nessuno la cercherebbe.
+  const offer = ctx.settings.scout.agentSkill && !ctx.settings.scout.agentSkillOffered
 
   return (
     <div className={open ? 'shell with-copilot' : 'shell'}>
@@ -156,6 +171,7 @@ export function App() {
         {TABS.map((t) => (
           <button key={t.id} className={tab === t.id ? 'nav active' : 'nav'} onClick={() => goto(t.id)}>
             {t.label}
+            {t.id === 'scout' && skillOutdated && <span className="signal-dot" title={tr('C’è una versione nuova di valuta-skill', 'A new version of valuta-skill is available')} />}
           </button>
         ))}
         <div className="side-foot">
@@ -191,6 +207,8 @@ export function App() {
         <div className="page">
           {tab === 'settings' ? (
             <SettingsView ctx={ctx} />
+          ) : tab === 'scout' ? (
+            <ScoutView ctx={ctx} />
           ) : tab === 'sync' ? (
             <SyncView ctx={ctx} />
           ) : !inventory ? (
@@ -215,8 +233,10 @@ export function App() {
           starters={starts}
           draft={draft}
           projects={projects}
+          examples={tab === 'scout' ? examples : undefined}
         />
       )}
+      {offer && <AgentSkillOffer onDone={() => void saveSettings({ scout: { ...ctx.settings.scout, agentSkillOffered: true } })} />}
       {notice && (
         <button className={`toast ${notice.level}`} onClick={() => goto('sync')}>
           <b>{notice.title}</b>

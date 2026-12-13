@@ -330,6 +330,16 @@ export interface ScoutSettings {
   videoCookies: VideoCookieBrowser
   /** La skill valuta-skill negli agenti (Claude e Codex), proposta con un piano. */
   agentSkill: boolean
+  /** La proposta di installarla, all'avvio, ha già avuto una risposta (installata, rifiutata o annullata): non si ripete. */
+  agentSkillOffered: boolean
+}
+
+/** I programmi del valutatore di skill trovati su questo computer: solo una ricerca di file, nessun processo. */
+export interface ScoutTools {
+  ytdlp: boolean
+  ffmpeg: boolean
+  whisper: boolean
+  skillspector: boolean
 }
 
 export interface SyncSettings {

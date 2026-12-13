@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { tr, type LangSetting } from '@shared/i18n'
-import { VIDEO_COOKIE_BROWSERS, type CopilotState, type Settings, type SyncPlan, type VideoCookieBrowser } from '@shared/types'
-import { PlanModal } from './SyncView'
+import { VIDEO_COOKIE_BROWSERS, type CopilotState, type Settings, type VideoCookieBrowser } from '@shared/types'
+import { agentSkillLabel, useAgentSkill } from './AgentSkill'
 import type { Ctx } from '../App'
 
 export function SettingsView({ ctx }: { ctx: Ctx }) {
@@ -9,10 +9,16 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
   const [copilot, setCopilot] = useState<CopilotState>()
   const [excludes, setExcludes] = useState(s.excludeDirs.join(', '))
   const [saved, setSaved] = useState<string>()
-  const [agentSkill, setAgentSkill] = useState<{ state: 'missing' | 'current' | 'outdated'; enabled: boolean }>()
-  const [plan, setPlan] = useState<SyncPlan>()
-  const [applying, setApplying] = useState(false)
-  useEffect(() => void window.api.agentSkillState().then(setAgentSkill), [s.scout.agentSkill, s.ssotPath])
+  const skill = useAgentSkill()
+  const agentSkill = skill.state
+  const refreshSkill = skill.refresh
+  useEffect(refreshSkill, [s.scout.agentSkill, s.ssotPath, refreshSkill])
+  useEffect(() => {
+    if (!skill.result) return
+    setSaved(skill.result)
+    const t = setTimeout(() => setSaved(undefined), 1800)
+    return () => clearTimeout(t)
+  }, [skill.result])
 
   useEffect(() => {
     void window.api.copilotState(true).then(setCopilot)
@@ -29,24 +35,7 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
   return (
     <div className="stack settings">
       {saved && <div className="toast">{saved}</div>}
-      {plan && (
-        <PlanModal
-          plan={plan}
-          busy={applying}
-          onCancel={() => setPlan(undefined)}
-          onApply={async (ids) => {
-            setApplying(true)
-            try {
-              const r = await window.api.applyPlan(plan.id, ids)
-              setSaved(r.failed.length ? tr('Non riuscito: vedi Sincronizzazione', 'Failed: see Sync') : tr('Skill installata', 'Skill installed'))
-            } finally {
-              setApplying(false)
-              setPlan(undefined)
-              void window.api.agentSkillState().then(setAgentSkill)
-            }
-          }}
-        />
-      )}
+      {skill.modal}
 
       <section>
         <h2>{tr('Generale', 'General')}</h2>
@@ -236,15 +225,9 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
           </label>
           {s.scout.agentSkill && agentSkill && (
             <label className="wide">
-              <span className="muted">
-                {agentSkill.state === 'current'
-                  ? tr('installata e aggiornata', 'installed and up to date')
-                  : agentSkill.state === 'outdated'
-                    ? tr('installata, c’è una versione nuova', 'installed, a new version is available')
-                    : tr('non ancora installata', 'not installed yet')}
-              </span>
+              <span className="muted">{agentSkillLabel(agentSkill.state)}</span>
               {agentSkill.state !== 'current' && (
-                <button className="btn small" onClick={() => void window.api.planAgentSkill().then(setPlan)}>
+                <button className="btn small" onClick={skill.propose}>
                   {agentSkill.state === 'outdated' ? tr('Aggiorna…', 'Update…') : tr('Installa…', 'Install…')}
                 </button>
               )}
@@ -259,8 +242,8 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
         </p>
         <p className="muted small">
           {tr(
-            'Instagram spesso risponde solo a chi è entrato nel sito. Scegli il browser in cui lo sei: yt-dlp ne legge i cookie solo per scaricare quel video. Su Windows Chrome ed Edge li proteggono: con Firefox funziona.',
-            'Instagram often responds only to signed-in users. Choose the browser where you are signed in: yt-dlp reads its cookies only to download that video. On Windows Chrome and Edge protect them: Firefox works.'
+            'I video si scaricano sempre prima senza cookie. Se il sito chiede l’accesso (succede con Instagram), yt-dlp riprova con i cookie del browser scelto qui, solo per quel video. Su Windows Chrome ed Edge li proteggono: con Firefox funziona.',
+            'Videos are always downloaded without cookies first. If the site asks for a login (common with Instagram), yt-dlp retries with the cookies of the browser chosen here, only for that video. On Windows Chrome and Edge protect them: Firefox works.'
           )}
         </p>
       </section>

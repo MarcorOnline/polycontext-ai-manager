@@ -20,7 +20,7 @@ export const DEFAULT_SETTINGS: Settings = {
   copilot: { engine: 'claude', model: null, effort: null },
   mascot: true,
   language: 'auto',
-  scout: { videoCookies: '', agentSkill: true }
+  scout: { videoCookies: '', agentSkill: true, agentSkillOffered: false }
 }
 
 const clamp = (v: number, lo: number, hi: number, d: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d)
@@ -48,7 +48,8 @@ function sanitize(raw: Settings): Settings {
     mascot: s.mascot !== false,
     scout: {
       videoCookies: VIDEO_COOKIE_BROWSERS.includes(s.scout?.videoCookies) ? s.scout.videoCookies : '',
-      agentSkill: s.scout?.agentSkill !== false
+      agentSkill: s.scout?.agentSkill !== false,
+      agentSkillOffered: s.scout?.agentSkillOffered === true
     },
     language: LANG_SETTINGS.includes(s.language) ? s.language : 'auto'
   }

@@ -47,16 +47,19 @@ export function vttText(vtt: string): string {
 
 export const linksIn = (text: string) => [...new Set(text.match(/https?:\/\/[^\s)<>"'\]]+/g) ?? [])].map((u) => u.replace(/[.,;:!?]+$/, '')).slice(0, 30)
 
+const cookiesUnreadable = (err: string) => /could not find .*cookies? database|failed to decrypt|could not copy .*cookie|cookie.*(?:locked|permission denied)|app.?bound|dpapi/.test(err.toLowerCase())
+const needsLogin = (err: string) => /429|too many requests|rate.?limit|login required|log in|cookies|private|empty media response|requested content is not available/.test(err.toLowerCase())
+
 /** Un errore di yt-dlp in parole semplici, con il rimedio quando c'è. */
 export function explain(err: string, cookies: VideoCookieBrowser): string {
   const e = err.toLowerCase()
   // Prima dei limiti del sito: un browser senza profilo o con i cookie protetti non è un problema di accesso.
-  if (cookies && /could not find .*cookies? database|failed to decrypt|could not copy .*cookie|cookie.*(?:locked|permission denied)|app.?bound|dpapi/.test(e))
+  if (cookies && cookiesUnreadable(e))
     return tr(
       `yt-dlp non riesce a leggere i cookie di ${cookies} (${tail(err, 1).replace(/^ERROR:\s*/, '')}). In Impostazioni › Valutatore di skill scegli un browser installato in cui sei entrato nel sito: su Windows Chrome ed Edge proteggono i cookie, Firefox no. Oppure incolla la didascalia o scrivi i nomi delle skill che vedi nel video.`,
       `yt-dlp can’t read the ${cookies} cookies (${tail(err, 1).replace(/^ERROR:\s*/, '')}). In Settings › Skill evaluator choose an installed browser where you are signed in to the site: on Windows Chrome and Edge protect their cookies, Firefox doesn’t. Or paste the caption or write the names of the skills you see in the video.`
     )
-  if (/429|too many requests|rate.?limit|login required|log in|cookies|private|empty media response|requested content is not available/.test(e))
+  if (needsLogin(e))
     return cookies
       ? tr(
           `Il sito chiede l’accesso o limita le richieste, anche con i cookie di ${cookies}. Controlla di essere entrato nel sito con quel browser e riprova fra qualche minuto, oppure incolla la didascalia o scrivi i nomi delle skill che vedi nel video.`,
@@ -70,7 +73,12 @@ export function explain(err: string, cookies: VideoCookieBrowser): string {
   return tail(err, 4)
 }
 
-export async function analyzeVideo(url: string, dir: string, opts: { env: Record<string, string>; cookies: VideoCookieBrowser; whisper?: string | null }): Promise<VideoResult> {
+export async function analyzeVideo(
+  url: string,
+  dir: string,
+  opts: { env: Record<string, string>; cookies: VideoCookieBrowser; whisper?: string | null; run?: typeof runTool }
+): Promise<VideoResult> {
+  const run = opts.run ?? runTool
   let u: URL
   try {
     u = new URL(url)
@@ -105,16 +113,23 @@ export async function analyzeVideo(url: string, dir: string, opts: { env: Record
     '--write-thumbnail',
     '--convert-thumbnails',
     'jpg',
-    ...(opts.cookies ? ['--cookies-from-browser', opts.cookies] : []),
     '-o',
     path.join(dir, 'video.%(ext)s'),
     '--',
     u.toString()
   ]
-  const r = await runTool(ytdlp, args, { timeoutMs: 4 * 60_000, env: opts.env, cwd: dir })
+  // Prima senza cookie: molti video pubblici si leggono così, e i cookie di Chrome ed Edge su Windows non si leggono.
+  // I cookie del browser scelto servono solo se il sito, senza, chiede l'accesso o limita le richieste.
+  const attempt = async (cookies: VideoCookieBrowser) => {
+    const r = await run(ytdlp, cookies ? ['--cookies-from-browser', cookies, ...args] : args, { timeoutMs: 4 * 60_000, env: opts.env, cwd: dir })
+    const infoFile = (await fs.readdir(dir)).find((f) => f.endsWith('.info.json'))
+    return { r, infoFile, fail: r.code !== 0 && !infoFile }
+  }
+  let a = await attempt('')
+  if (a.fail && opts.cookies && !a.r.timedOut && needsLogin(a.r.err || a.r.out)) a = await attempt(opts.cookies)
+  const { r, infoFile } = a
   const files = await fs.readdir(dir)
-  const infoFile = files.find((f) => f.endsWith('.info.json'))
-  if (r.code !== 0 && !infoFile) throw new Error(r.timedOut ? tr('yt-dlp: tempo scaduto (4 minuti)', 'yt-dlp: timed out (4 minutes)') : explain(r.err || r.out, opts.cookies))
+  if (a.fail) throw new Error(r.timedOut ? tr('yt-dlp: tempo scaduto (4 minuti)', 'yt-dlp: timed out (4 minutes)') : explain(r.err || r.out, opts.cookies))
   const warnings: string[] = []
   let info: { title?: string; uploader?: string; channel?: string; duration?: number; description?: string } = {}
   if (infoFile) info = JSON.parse(await fs.readFile(path.join(dir, infoFile), 'utf8'))

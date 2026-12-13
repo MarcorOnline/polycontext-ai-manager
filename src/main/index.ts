@@ -301,6 +301,7 @@ function registerIpc(): void {
   ipcMain.handle('copilot:refreshPlan', (_e, id: unknown) => guard(() => service.copilot.refreshPlan(String(id))))
   ipcMain.handle('scout:agentSkillState', () => service.agentSkillState())
   ipcMain.handle('scout:planAgentSkill', () => service.planAgentSkill())
+  ipcMain.handle('scout:tools', () => service.scoutTools())
   ipcMain.handle('copilot:toolSetup', (_e, id: unknown, choice: unknown) => guard(() => service.copilot.runToolSetup(String(id), choice === 'install' ? 'install' : 'skip')))
   ipcMain.handle('shell:reveal', async (_e, p: string) => {
     if (typeof p === 'string' && (await exists(p))) shell.showItemInFolder(p)

@@ -246,7 +246,7 @@ Richiesta di Marco del 13/12/2026: in rete si trovano skill consigliate (post, v
 
 **Decisioni del 13/12/2026:**
 
-- **Tutto dentro Poly.** Si parte dalla chat: «ne discuto con Poly». Il pulsante «Valuta skill…» del pannello apre un piccolo modulo (materiale e ambito: tutti i progetti o un progetto), che scrive la richiesta nella casella e non la manda (`ScoutForm.tsx`, `scoutPrompt`).
+- **Tutto dentro Poly.** Si parte dalla chat: «ne discuto con Poly». La voce «Valutatore di skill» del menu (`ScoutView.tsx`) spiega a cosa serve, mostra quali programmi ci sono (`scoutTools`, solo ricerca di file) e lo stato di `valuta-skill`, e apre la chat di Poly con degli esempi di richieste (`scoutExamples`: dal progetto e dalla skill più usati). Un esempio va nella casella con il segnaposto `[…]` selezionato, per incollarci sopra il link; non parte mai da sé. Il pulsante «Valuta skill…» del pannello apre un piccolo modulo (materiale e ambito: tutti i progetti o un progetto), che scrive la richiesta nella casella e non la manda (`ScoutForm.tsx`, `scoutPrompt`).
 - **SkillSpector** (NVIDIA, Apache 2.0) come passata di sicurezza. Si chiede di installarlo al primo uso e poi resta. Usa l'analisi semantica quando c'è Claude Code sul computer.
 - **Rischio alto.** Si può installare, ma il pulsante è rosso con l'avviso, e il clic chiede «Sei proprio sicuro?».
 - **Skill `valuta-skill` negli agenti**, accesa di default: fa da pre-valutatore al posto di skill-installer.
@@ -259,7 +259,7 @@ Richiesta di Marco del 13/12/2026: in rete si trovano skill consigliate (post, v
    - yt-dlp scarica descrizione, sottotitoli it/en, miniatura e il video (≤ 720p, max 300 MB, 4 minuti), nella cartella `scout` dei dati;
    - ffmpeg estrae da 4 a 12 fotogrammi a 768 px, poi il video si cancella;
    - al modello arrivano testo, link trovati e fotogrammi come immagini (`WithImages` → blocchi immagine del server MCP).
-   - Instagram risponde spesso 429 o chiede l'accesso: con `scout.videoCookies` yt-dlp legge i cookie del browser scelto (`--cookies-from-browser`). Su Windows Chrome ed Edge cifrano i cookie per l'app; Firefox funziona. Se il browser scelto non ha un profilo («could not find firefox cookies database») il messaggio lo dice, invece di parlare di accesso negato (`explain`).
+   - Instagram risponde spesso 429 o chiede l'accesso. yt-dlp prova sempre prima senza cookie; solo se il sito chiede l'accesso o limita le richieste, e `scout.videoCookies` indica un browser, riprova con i suoi cookie (`--cookies-from-browser`). Così un browser scelto i cui cookie non si leggono non blocca i video pubblici. Su Windows Chrome ed Edge cifrano i cookie per l'app; Firefox funziona. Se il browser scelto non ha un profilo («could not find firefox cookies database») il messaggio lo dice, invece di parlare di accesso negato (`explain`).
    - Senza sottotitoli, l'audio si trascrive con Whisper (`whisper.ts`) prima di cancellare il video:
      - whisper-ctranslate2 (faster-whisper, MIT), modello `small`, int8 su CPU, filtro delle pause, `--initial_prompt` con le parole del tema (senza, «Claude Code» diventa «Cloud Code» e «commit» «Comet»);
      - se manca, la chat mostra la scheda «Installa Whisper / Non ora» (una volta per conversazione, anche dopo «Non ora») e il risultato lo dice al modello;
@@ -284,7 +284,7 @@ Richiesta di Marco del 13/12/2026: in rete si trovano skill consigliate (post, v
 
 **Skill `valuta-skill` negli agenti** (`agentSkill.ts`):
 
-- È un SKILL.md che si installa con un piano da Impostazioni › Valutatore di skill (`planAgentSkill`), mai da sé. `settings.scout.agentSkill` è vero di default e mostra solo lo stato e il pulsante.
+- È un SKILL.md che si installa con un piano (`planAgentSkill`), mai da sé. `settings.scout.agentSkill` è vero di default e mostra solo lo stato e il pulsante. Al primo avvio dopo l'onboarding una finestra la propone una volta (`AgentSkillOffer`): «Vedi cosa installa…» apre il piano in anteprima; qualunque risposta segna `scout.agentSkillOffered` e non si ripete. Poi resta nella scheda del valutatore e in Impostazioni; una versione nuova accende un punto sulla voce del menu.
 - La skill dice all'agente di valutare e, invece di copiare file, di scrivere una richiesta JSON in `~/.polycontext/inbox`.
 - Il service guarda la cartella (`fs.watch`, e dopo ogni scansione):
   - legge le richieste con `parseInbox` (max 15 skill, solo https, verdetti sconosciuti → dubbia);

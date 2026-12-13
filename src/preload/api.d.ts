@@ -25,6 +25,7 @@ import type {
   SyncLogEntry,
   SyncNotice,
   SyncPlan,
+  ScoutTools,
   SyncStatus,
   UninstallRequest
 } from '../shared/types'
@@ -85,6 +86,8 @@ export interface PolyApi {
   /** La skill valuta-skill per Claude e Codex: stato nell'archivio e piano per installarla o aggiornarla (si applica con applyPlan). */
   agentSkillState(): Promise<{ state: 'missing' | 'current' | 'outdated'; enabled: boolean }>
   planAgentSkill(): Promise<SyncPlan>
+  /** Quali programmi del valutatore ci sono (yt-dlp, ffmpeg, Whisper, SkillSpector): solo ricerca di file. */
+  scoutTools(): Promise<ScoutTools>
   onCopilot(cb: (e: CopilotEvent) => void): () => void
   // Sincronizzazione: ogni scrittura passa da un piano (anteprima) e da apply con gli id approvati.
   getSyncStatus(): Promise<SyncStatus>

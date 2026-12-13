@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ModelInfo } from '@anthropic-ai/claude-agent-sdk'
 import type { AppId, Entity, Instance, Inventory, Location, SkillUsage } from '@shared/types'
 import { bestModels } from '../src/main/copilot/chat'
-import { appsPhrase, askDoubleLoaded, askDrift, askEntity, askStatus, starters } from '../src/renderer/src/copilot/prompts'
+import { appsPhrase, askDoubleLoaded, askDrift, askEntity, askStatus, PLACEHOLDER, scoutExamples, starters } from '../src/renderer/src/copilot/prompts'
 
 const w = (n: number) => ({ openai: n, claude: n, claudeExact: true })
 
@@ -147,5 +147,23 @@ describe('assistente AI: richieste «Chiedi a Poly»', () => {
     const big = inventory(['claude'])
     for (let k = 0; k < 40; k++) big.entities.push({ ...big.entities[0], key: `skill|d${k}`, name: `d${k}` })
     expect(askStatus({ inv: big, profiles: new Map() }, 'divergent')).toContain('- … e altri 11')
+  })
+})
+
+describe('valutatore di skill: esempi di richieste', () => {
+  it('dal progetto e dalla skill più usati, con un segnaposto da completare; senza cronologie, generici', () => {
+    const inv = inventory(['claude'])
+    // compact è un comando, non una skill installata: non diventa l'esempio.
+    const u = usage(['C:/src/beta', 'C:/src/beta', 'C:/src/alfa'], ['compact', 'compact', 'compact', 'pdf'])
+    const ex = scoutExamples({ inv, usage: u })
+    expect(ex).toHaveLength(4)
+    expect(ex[0]).toMatch(PLACEHOLDER)
+    expect(ex[1]).toContain('per il progetto beta')
+    expect(ex[2]).toContain('«pdf»')
+    expect(ex.join('\n')).not.toContain('compact')
+
+    const plain = scoutExamples({ inv })
+    expect(plain[1]).not.toContain('progetto beta')
+    expect(plain[2]).toMatch(PLACEHOLDER)
   })
 })

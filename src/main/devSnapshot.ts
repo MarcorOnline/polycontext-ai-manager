@@ -30,12 +30,24 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     win.webContents.executeJavaScript(
       `(() => { const t = ${JSON.stringify([text].flat())}; const b = [...document.querySelectorAll(${JSON.stringify(sel)})].find(x => t.some((s) => x.textContent.trim().startsWith(s))); b && b.click(); return !!b })()`
     )
+  // Primo avvio dopo l'onboarding: la proposta di valuta-skill, poi «Non ora» (si salva solo nella cartella dati di sviluppo).
+  if (await win.webContents.executeJavaScript(`!!document.querySelector('.agent-offer')`)) {
+    await shot('00b-proposta-valuta-skill')
+    await click('.agent-offer .btn', tr('Non ora', 'Not now'))
+    await wait(300)
+  }
   const tabs = ['Dashboard', tr('Inventario', 'Inventory'), 'MCP Profiler', tr('Progetti', 'Projects'), tr('Sincronizzazione', 'Sync'), tr('Impostazioni', 'Settings')]
   for (const [i, t] of tabs.entries()) {
     await click('.nav', t)
     await wait(600)
     await shot(`${String(i + 1).padStart(2, '0')}-${t.toLowerCase().replace(/\s+/g, '-')}`)
   }
+  // La scheda del valutatore di skill (la chat accanto, con gli esempi, solo con il copilota finto).
+  await click('.nav', tr('Valutatore di skill', 'Skill evaluator'))
+  await wait(600)
+  await shot('01b-valutatore')
+  await click('.nav', tr('Impostazioni', 'Settings'))
+  await wait(300)
   // Impostazioni: il riquadro del valutatore di skill, più in basso.
   await win.webContents.executeJavaScript(
     `[...document.querySelectorAll('h2')].find((h) => h.textContent === ${JSON.stringify(tr('Valutatore di skill', 'Skill evaluator'))})?.scrollIntoView({ block: 'start' })`
@@ -144,6 +156,15 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await win.webContents.executeJavaScript(`new Promise((r) => { const t = Date.now(); const f = () => (document.querySelector('.cp-signal.worth') || Date.now() - t > 15000 ? r(null) : setTimeout(f, 200)); f() })`)
     await wait(600)
     await shot('19-assistente')
+    // Valutatore di skill: gli esempi nella chat; uno scelto va nella casella con il segnaposto selezionato.
+    await click('.nav', tr('Valutatore di skill', 'Skill evaluator'))
+    await wait(500)
+    await shot('19a-valutatore-esempi')
+    await win.webContents.executeJavaScript(`document.querySelector('.cp-examples .cp-starter')?.click()`)
+    await wait(300)
+    await shot('19a2-valutatore-esempio-scelto')
+    await click('.nav', 'Dashboard')
+    await wait(300)
     // «Chiedi a Poly» dalla Dashboard: la richiesta finisce nella casella, non parte.
     if (await click('.ask-btn', '✦')) {
       await wait(500)

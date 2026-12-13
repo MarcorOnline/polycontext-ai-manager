@@ -387,6 +387,41 @@ describe('SkillSpector, video e richieste degli agenti', () => {
     expect(explain('ERROR: login required', '')).toMatch(/Impostazioni › Valutatore di skill/)
   })
 
+  it('video: prima senza cookie; quelli del browser solo se il sito chiede l’accesso', async () => {
+    const { analyzeVideo } = await import('../src/main/scout/video')
+    const d = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-video-'))
+    const env = { ...process.env, POLYCONTEXT_YTDLP: process.execPath, POLYCONTEXT_FFMPEG: path.join(d, 'manca') } as Record<string, string>
+    const calls: string[][] = []
+    // yt-dlp finto: senza cookie il sito risponde come detto, con i cookie scrive la scheda del video.
+    const fake = (withoutCookies: string) => async (_cmd: string, args: string[]) => {
+      calls.push(args)
+      if (args.includes('--cookies-from-browser') || !withoutCookies) {
+        await fs.writeFile(path.join(d, 'video.info.json'), JSON.stringify({ title: 'Tre skill', description: 'https://github.com/acme/skills' }))
+        return { code: 0, out: '', err: '', timedOut: false }
+      }
+      return { code: 1, out: '', err: withoutCookies, timedOut: false }
+    }
+    try {
+      const ok = await analyzeVideo('https://www.instagram.com/p/x/', d, { env, cookies: 'chrome', whisper: null, run: fake('') })
+      expect(ok.title).toBe('Tre skill')
+      expect(calls).toHaveLength(1)
+      expect(calls[0]).not.toContain('--cookies-from-browser')
+
+      calls.length = 0
+      await fs.rm(path.join(d, 'video.info.json'))
+      const login = await analyzeVideo('https://www.instagram.com/p/x/', d, { env, cookies: 'firefox', whisper: null, run: fake('ERROR: [Instagram] x: login required') })
+      expect(login.links).toEqual(['https://github.com/acme/skills'])
+      expect(calls.map((a) => a.slice(0, 2))).toEqual([expect.not.arrayContaining(['--cookies-from-browser']), ['--cookies-from-browser', 'firefox']])
+
+      calls.length = 0
+      await fs.rm(path.join(d, 'video.info.json'))
+      await expect(analyzeVideo('https://www.instagram.com/p/x/', d, { env, cookies: 'chrome', whisper: null, run: fake('ERROR: Unsupported URL') })).rejects.toThrow('yt-dlp non sa leggere questo sito.')
+      expect(calls).toHaveLength(1)
+    } finally {
+      await fs.rm(d, { recursive: true, force: true })
+    }
+  })
+
   it('trascrizione: argomenti fissi, testo letto dal file che whisper scrive accanto', async () => {
     const { transcribe, whisperArgs } = await import('../src/main/scout/whisper')
     expect(whisperArgs('v.mp4', 'out')).toEqual(expect.arrayContaining(['--model', 'small', '--output_format', 'txt', '--output_dir', 'out', '--initial_prompt']))
@@ -405,6 +440,18 @@ describe('SkillSpector, video e richieste degli agenti', () => {
     } finally {
       await fs.rm(d, { recursive: true, force: true })
     }
+  })
+
+  it('valuta-skill: la proposta all’avvio vale una volta; impostazioni vecchie senza il campo la ripropongono', async () => {
+    const { SettingsStore } = await import('../src/main/core/settings')
+    const file = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'pc-offer-')), 'settings.json')
+    const store = new SettingsStore(file)
+    expect((await store.load()).scout).toEqual({ videoCookies: '', agentSkill: true, agentSkillOffered: false })
+    await store.update({ scout: { ...store.get().scout, agentSkillOffered: true } })
+    expect((await new SettingsStore(file).load()).scout.agentSkillOffered).toBe(true)
+    await fs.writeFile(file, JSON.stringify({ onboarded: true, scout: { videoCookies: 'firefox', agentSkill: true } }))
+    expect((await new SettingsStore(file).load()).scout).toEqual({ videoCookies: 'firefox', agentSkill: true, agentSkillOffered: false })
+    await fs.rm(path.dirname(file), { recursive: true, force: true })
   })
 
   it('valuta-skill: testo con la inbox; le richieste si accettano solo nella forma attesa', async () => {

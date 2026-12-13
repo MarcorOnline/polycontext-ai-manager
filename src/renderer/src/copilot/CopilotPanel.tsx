@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { COPILOT_MAX_IMAGES, type CopilotArchived, type CopilotEffort, type CopilotEngine, type CopilotEvent, type CopilotImageInput, type CopilotItem, type CopilotModel, type CopilotSignal, type CopilotState, type SyncPlan } from '@shared/types'
 import { lang, locale, tr } from '@shared/i18n'
 import { ScoutForm } from './ScoutForm'
+import { PLACEHOLDER } from './prompts'
 import { checkGroup, defaultChecks, PlanChecklist, RiskConfirm, riskyChecked, toggleCheck, type PlanChecks } from '../views/SyncView'
 import { Markdown } from './Markdown'
 
@@ -115,9 +116,11 @@ interface PanelProps {
   draft?: { text: string; n: number }
   /** Progetti dell'inventario, per il valutatore di skill (in generale o per un progetto). */
   projects: { path: string; name: string }[]
+  /** Esempi di richieste (scheda del valutatore): al posto delle domande iniziali, vanno nella casella con il segnaposto selezionato. */
+  examples?: string[]
 }
 
-export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, draft, projects }: PanelProps) {
+export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, draft, projects, examples }: PanelProps) {
   const { state, setState, error, models, modelsError, call } = useCopilot()
   const [text, setText] = useState('')
   const [scouting, setScouting] = useState(false)
@@ -153,20 +156,27 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
     if (ready.length) setShots((prev) => [...prev, ...ready].slice(0, COPILOT_MAX_IMAGES))
   }
 
-  // «Chiedi a Poly»: il testo va nella casella, non parte. Si torna alla conversazione se era aperta la cronologia.
-  useEffect(() => {
-    if (!draft) return
+  // Testo nella casella, che non parte: cursore in fondo, o selezionato il segnaposto [ … ] di un esempio, per incollarci sopra.
+  const fill = (t: string) => {
     setHistory(null)
     setReading(null)
-    setText(draft.text)
+    setText(t)
     requestAnimationFrame(() => {
       const el = input.current
       if (!el) return
       el.focus()
-      el.setSelectionRange(el.value.length, el.value.length)
-      el.scrollTop = el.scrollHeight
+      const m = PLACEHOLDER.exec(el.value)
+      if (m) el.setSelectionRange(m.index, m.index + m[0].length)
+      else {
+        el.setSelectionRange(el.value.length, el.value.length)
+        el.scrollTop = el.scrollHeight
+      }
     })
-  }, [draft])
+  }
+  // «Chiedi a Poly»: il testo va nella casella, non parte. Si torna alla conversazione se era aperta la cronologia.
+  useEffect(() => {
+    if (draft) fill(draft.text)
+  }, [draft]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Conversazione nuova senza un modello valido fra quelli ammessi: si preseleziona il primo (Opus, o il predefinito di Codex), ragionamento alto se c'è.
   const options = state?.options
@@ -363,7 +373,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
                   </p>
                 )}
                 <div className="cp-starters">
-                  {starters.map((s) => (
+                  {(examples ? [] : starters).map((s) => (
                     <button key={s} className="cp-starter" disabled={!chosen || !effort || state.status !== 'idle'} onClick={() => void send(s)}>
                       {s}
                     </button>
@@ -440,6 +450,16 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
                 requestAnimationFrame(() => input.current?.focus())
               }}
             />
+          )}
+          {examples && !scouting && !text.trim() && !running && !history && state.status !== 'unavailable' && state.status !== 'checking' && (
+            <div className="cp-examples">
+              <div className="small muted">{tr('Esempi di richieste: scegline uno e completalo', 'Example requests: pick one and complete it')}</div>
+              {examples.map((x) => (
+                <button key={x} className="cp-starter" onClick={() => fill(x)}>
+                  {x}
+                </button>
+              ))}
+            </div>
           )}
           {shots.length > 0 && (
             <div className="cp-shots">
