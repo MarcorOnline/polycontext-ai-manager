@@ -1,13 +1,13 @@
 import { EventEmitter } from 'node:events'
-import { promises as fs } from 'node:fs'
+import fsSync, { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { AdoptCandidate, CopilotEvent, CopilotPlanRequest, CopilotSignal, SyncApplyResult, SyncPlan, Inventory, McpProfileResult, McpServerDef, ProfileProgress, Rule, ScanPhase, ScanStatus, Settings, SkillUsage, SuggestionsResult } from '@shared/types'
+import type { AdoptCandidate, CopilotEvent, CopilotPlanRequest, CopilotSignal, InstallRequest, ScoutRisk, ScoutSkill, SyncApplyResult, SyncPlan, Inventory, McpProfileResult, McpServerDef, ProfileProgress, Rule, ScanPhase, ScanStatus, Settings, SkillUsage, SuggestionsResult } from '@shared/types'
 import { copilotWorkDir, createCopilot, type Copilot, type CopilotDeps } from './copilot/chat'
-import { runClaudeCommand } from './copilot/claudeCode'
+import { claudeEnv, findClaude, runClaudeCommand } from './copilot/claudeCode'
 import { startCopilotMcp, type CopilotMcp } from './copilot/mcpServer'
 import { analysisPrompt, computeSignal, readLastAnalysis, writeLastAnalysis } from './copilot/signal'
 import { copilotTools, type CopilotSource } from './copilot/tools'
-import { normalize } from './core/fsutil'
+import { isDir, normalize, readText } from './core/fsutil'
 import { SettingsStore } from './core/settings'
 import { setClaudeEstimateFactor } from './core/tokens'
 import { ProfileCache } from './profiler/cache'
@@ -17,7 +17,12 @@ import { RepoFacts } from './rules/facts'
 import { loadRules } from './rules/rules'
 import { suggest } from './rules/suggest'
 import { scan } from './scanner'
-import { SyncEngine } from './sync/engine'
+import { AGENT_SKILL, agentSkillText, inboxDir, parseInbox, stageAgentSkill } from './scout/agentSkill'
+import { Scout } from './scout/scout'
+import { findSpector, installSpector, runSpector } from './scout/spector'
+import { analyzeVideo } from './scout/video'
+import { findWhisper, installWhisper } from './scout/whisper'
+import { SyncEngine, type InstallItem } from './sync/engine'
 import { loadManifest } from './sync/store'
 import { collectSkillUsage, emptyUsageCache, type UsageCache } from './usage/skillUsage'
 import { pickLang, setLang, tr } from '@shared/i18n'
@@ -40,6 +45,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
   readonly profiles: ProfileCache
   readonly sync: SyncEngine
   readonly copilot: Copilot
+  /** Valutatore di skill: quarantena delle skill scaricate (userData/scout). */
+  readonly scout: Scout
   private mcp?: Promise<CopilotMcp>
   private inventory: Inventory | null = null
   private mcpDefs = new Map<string, McpServerDef>()
@@ -50,6 +57,9 @@ export class AppService extends EventEmitter<ServiceEvents> {
   private profiling = new Set<string>()
   private usage: SkillUsage | null = null
   private usagePromise?: Promise<SkillUsage>
+  private inboxWatch?: fsSync.FSWatcher
+  private inboxTimer?: NodeJS.Timeout
+  private inboxRun?: Promise<void>
   /** Fatti dei repo per le regole (file, estensioni, parole chiave): valgono fino alla scansione successiva. */
   private facts?: RepoFacts
 
@@ -69,6 +79,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
       // Solo per applicare una disinstallazione di plugin, su clic dell'utente.
       runClaude: (args, cwd) => runClaudeCommand(args, cwd)
     })
+    this.scout = new Scout(path.join(userData, 'scout'))
     this.copilot = createCopilot({
       dir: this.copilotDir,
       version: opts.version,
@@ -83,6 +94,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
       })),
       makePlan: (req) => this.copilotPlan(req),
       applyPlan: (id, ids) => this.applyCopilotPlan(id, ids),
+      installTool: async (tool) => void (tool === 'whisper' ? await installWhisper(claudeEnv()) : await installSpector(claudeEnv())),
       ...opts.copilot
     })
   }
@@ -95,6 +107,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
     await fs.rm(path.join(this.userData, 'keys.json'), { force: true }).catch(() => undefined)
     await this.profiles.load()
     await this.sync.init()
+    void this.scout.cleanup()
+    this.watchInbox()
     // L'ultimo inventario rende la UI subito utile; le definizioni MCP (con segreti) non vengono mai salvate.
     try {
       this.inventory = JSON.parse(await fs.readFile(this.inventoryFile, 'utf8'))
@@ -142,6 +156,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
       this.setStatus({ running: false, lastScanAt: inventory.scannedAt })
       // Ogni scansione periodica verifica anche l'archivio: copre le modifiche sfuggite al watcher.
       void this.sync.verifyAndHeal('scansione')
+      void this.processInbox()
       void this.refreshUsage().catch(() => undefined)
     } catch (e) {
       this.setStatus({ running: false, error: (e as Error).message })
@@ -350,6 +365,47 @@ export class AppService extends EventEmitter<ServiceEvents> {
       syncStatus: () => this.sync.getStatus(),
       repoScope: (repo) => this.sync.repoScope(repo),
       adoptCandidates: () => this.adoptCandidates(),
+      scout: this.scout,
+      spector: {
+        installed: () => !!findSpector(claudeEnv()),
+        ask: () => this.copilot.askSetup('skillspector'),
+        check: async (id) => {
+          const env = claudeEnv()
+          const bin = findSpector(env)
+          if (!bin) throw new Error(tr('SkillSpector non è installato', 'SkillSpector is not installed'))
+          const s = await this.scout.skill(id)
+          const r = await runSpector(bin, s.dir, { env, claude: findClaude(env) })
+          await this.scout.update(id, (x) => ({ ...x, spector: r }))
+          return r
+        }
+      },
+      video: async (url) => {
+        const dir = path.join(this.userData, 'scout', `video-${Date.now().toString(36)}`)
+        const env = claudeEnv()
+        const r = await analyzeVideo(url, dir, { env, cookies: this.settings.get().scout.videoCookies, whisper: findWhisper(env) })
+        if (r.needsTranscriber) this.copilot.askSetup('whisper')
+        const frames = await Promise.all(r.frames.map(async (f) => ({ data: (await fs.readFile(f)).toString('base64'), mimeType: 'image/jpeg' })))
+        return {
+          info: {
+            link: r.url,
+            ...(r.title ? { titolo: r.title } : {}),
+            ...(r.uploader ? { autore: r.uploader } : {}),
+            ...(r.duration ? { durataSecondi: r.duration } : {}),
+            ...(r.description ? { didascalia: r.description } : {}),
+            ...(r.subtitles ? { sottotitoli: r.subtitles } : { sottotitoli: 'nessuno' }),
+            ...(r.transcript ? { trascrizioneAudio: r.transcript } : {}),
+            ...(r.needsTranscriber
+              ? {
+                  trascrizioneAudio:
+                    'non disponibile: la trascrizione (Whisper, in locale) non è installata. Se l’utente non l’ha già rifiutata, nella chat è comparsa la richiesta di installarla: non chiedere di nuovo. Dopo l’installazione può chiederti di guardare di nuovo il video.'
+                }
+              : {}),
+            ...(r.links.length ? { linkTrovati: r.links } : {}),
+            ...(r.warnings.length ? { avvisi: r.warnings } : {})
+          },
+          frames
+        }
+      },
       propose: async (title, req) => {
         const plan = await this.copilotPlan(req)
         if (plan.actions.length) this.copilot.addPlan(title, req, plan)
@@ -375,7 +431,50 @@ export class AppService extends EventEmitter<ServiceEvents> {
         return this.sync.planUninstall(req.requests)
       case 'rules':
         return this.sync.planRules(req.change, (before, after, names) => this.rulesEffect(before, after, names))
+      case 'install':
+        return this.planInstall(req.requests)
     }
+  }
+
+  /**
+   * Installazione di skill valutate: il rischio lo calcola l'app (controlli statici e SkillSpector), non il copilota.
+   * Spuntate all'apertura solo le consigliate senza rischio alto.
+   */
+  private async planInstall(reqs: InstallRequest[]): Promise<SyncPlan> {
+    const items: InstallItem[] = []
+    const lost: string[] = []
+    const names = new Set<string>()
+    for (const r of reqs) {
+      const s = await this.scout.skill(r.candidate).catch(() => undefined)
+      if (!s || !(await isDir(s.dir))) {
+        lost.push(r.candidate)
+        continue
+      }
+      if (names.has(s.name)) continue
+      names.add(s.name)
+      const fetched = await this.scout.get(r.candidate.split(':')[0])
+      const { risk, reasons } = skillRisk(s)
+      const key = `skill:${s.name}`
+      items.push({
+        req: { key, sourcePath: s.dir, targets: r.targets, ...(r.offExcept?.length ? { offExcept: r.offExcept } : {}) },
+        from: `${fetched?.source ?? ''}${s.rel !== '.' ? `/${s.rel}` : ''}`,
+        info: { key, title: s.name, verdict: r.verdict, reason: r.reason, risk, riskReasons: reasons, checked: r.verdict === 'recommended' && risk !== 'high' }
+      })
+    }
+    const plan = await this.sync.planInstall(items)
+    for (const it of items) {
+      const short = it.info.title.toLowerCase()
+      const same = this.inventory?.entities.filter((e) => e.kind === 'skill' && e.name.replace(/^.*:/, '').toLowerCase() === short && e.name.includes(':'))
+      if (same?.length)
+        plan.warnings.push(
+          tr(
+            `${it.info.title}: c'è già una skill con questo nome in un plugin (${same.map((e) => e.name).join(', ')}). Claude Code le carica tutte e due e può scegliere quella del plugin`,
+            `${it.info.title}: a plugin already has a skill with this name (${same.map((e) => e.name).join(', ')}). Claude Code loads both and may pick the plugin one`
+          )
+        )
+    }
+    if (lost.length) plan.warnings.push(tr(`Non più in quarantena, da scaricare di nuovo: ${lost.join(', ')}`, `No longer in quarantine, download again: ${lost.join(', ')}`))
+    return plan
   }
 
   /** Applicato su clic dell'utente nella chat; poi una scansione, perché inventario e conti tornino giusti. */
@@ -383,6 +482,126 @@ export class AppService extends EventEmitter<ServiceEvents> {
     const r = await this.sync.apply(planId, ids)
     void this.scanNow().catch(() => undefined)
     return r
+  }
+
+  // ---------------- Valutatore di skill: la skill per gli agenti e le loro richieste ----------------
+
+  /** La skill valuta-skill nell'archivio: assente, uguale a quella di questa versione, o da aggiornare. */
+  async agentSkillState(): Promise<{ state: 'missing' | 'current' | 'outdated'; enabled: boolean }> {
+    const cur = await readText(path.join(this.settings.get().ssotPath, 'skills', AGENT_SKILL, 'SKILL.md'))
+    return { state: cur === undefined ? 'missing' : cur.replace(/\r\n/g, '\n') === agentSkillText() ? 'current' : 'outdated', enabled: this.settings.get().scout.agentSkill }
+  }
+
+  /** Il piano che installa (o aggiorna) valuta-skill per Claude e Codex: come l'installazione di una skill valutata. */
+  async planAgentSkill(): Promise<SyncPlan> {
+    const dir = await stageAgentSkill(path.join(this.userData, 'scout', 'agent-skill'))
+    const key = `skill:${AGENT_SKILL}`
+    return this.sync.planInstall([
+      {
+        req: { key, sourcePath: dir, targets: ['claude', 'agents'] },
+        from: tr('PolyContext (skill inclusa)', 'PolyContext (bundled skill)'),
+        info: {
+          key,
+          title: AGENT_SKILL,
+          reason: tr(
+            'Il valutatore di skill dentro Claude Code e Codex: valuta le skill trovate in rete e chiede a PolyContext di installarle, al posto di skill-installer.',
+            'The skill evaluator inside Claude Code and Codex: evaluates skills found online and asks PolyContext to install them, instead of skill-installer.'
+          ),
+          risk: 'low',
+          checked: true
+        }
+      }
+    ])
+  }
+
+  private watchInbox(): void {
+    const dir = inboxDir()
+    // La cartella la crea la skill valuta-skill; PolyContext solo se la skill è prevista.
+    if (!this.settings.get().scout.agentSkill && !fsSync.existsSync(dir)) return
+    try {
+      fsSync.mkdirSync(dir, { recursive: true })
+      this.inboxWatch = fsSync.watch(dir, () => {
+        clearTimeout(this.inboxTimer)
+        this.inboxTimer = setTimeout(() => void this.processInbox(), 1500)
+      })
+      this.inboxWatch.on('error', () => undefined)
+    } catch {
+      // senza watcher la inbox si legge comunque dopo ogni scansione
+    }
+    this.inboxTimer = setTimeout(() => void this.processInbox(), 5000)
+  }
+
+  /**
+   * Le richieste di valuta-skill (~/.polycontext/inbox/*.json): ogni richiesta diventa un piano di installazione
+   * nel pannello di Poly, senza agente. Le skill si scaricano in quarantena; si installano solo con un clic.
+   */
+  processInbox(): Promise<void> {
+    this.inboxRun ??= (async () => {
+      const dir = inboxDir()
+      const done = path.join(path.dirname(dir), 'processed')
+      const files = (await fs.readdir(dir).catch(() => [] as string[])).filter((f) => f.endsWith('.json')).sort()
+      for (const f of files) {
+        const file = path.join(dir, f)
+        let text: string
+        try {
+          text = await fs.readFile(file, 'utf8')
+          await fs.mkdir(done, { recursive: true })
+          await fs.rename(file, path.join(done, f))
+        } catch {
+          continue
+        }
+        try {
+          await this.inboxRequest(parseInbox(f, text))
+        } catch (e) {
+          this.copilot.addExternal(tr(`Richiesta di installazione ${f} non valida: ${(e as Error).message}`, `Invalid installation request ${f}: ${(e as Error).message}`))
+        }
+      }
+    })().finally(() => {
+      this.inboxRun = undefined
+    })
+    return this.inboxRun
+  }
+
+  private async inboxRequest(r: import('./scout/agentSkill').InboxRequest): Promise<void> {
+    const requests: InstallRequest[] = []
+    const problems: string[] = []
+    let project: string | undefined
+    if (r.scope === 'project' && r.cwd) {
+      const n = normalize(r.cwd)
+      project = this.inventory?.projects
+        .filter((p) => n === normalize(p.path) || n.startsWith(normalize(p.path) + path.sep))
+        .sort((a, b) => b.path.length - a.path.length)[0]?.path
+      if (!project) problems.push(tr(`${r.cwd} non è fra i progetti di PolyContext: la proposta è per tutti i progetti`, `${r.cwd} is not among PolyContext's projects: the proposal is for all projects`))
+    }
+    for (const s of r.skills) {
+      try {
+        const f = await this.scout.fetch(s.url, s.name ? [s.name] : undefined)
+        const pick = s.name ? f.skills.filter((x) => x.name === s.name!.toLowerCase()) : f.skills
+        if (!pick.length) problems.push(tr(`${s.url}: nessuna skill${s.name ? ` «${s.name}»` : ''} trovata`, `${s.url}: no skill${s.name ? ` “${s.name}”` : ''} found`))
+        for (const x of pick.slice(0, 15))
+          requests.push({ candidate: x.id, verdict: s.verdict, reason: s.reason, targets: ['claude', 'agents'], ...(project ? { offExcept: [project] } : {}) })
+      } catch (e) {
+        problems.push(`${s.url}: ${(e as Error).message}`)
+      }
+    }
+    const who = r.from === 'codex' ? 'Codex' : r.from === 'claude-code' ? 'Claude Code' : r.from
+    const where = project ? tr(` per ${path.basename(project)}`, ` for ${path.basename(project)}`) : ''
+    const note = tr(
+      `Richiesta di ${who} (skill valuta-skill)${where}: ${r.skills.length === 1 ? '1 skill valutata' : `${r.skills.length} skill valutate`}. Il rischio nella scheda lo calcola PolyContext.`,
+      `Request from ${who} (valuta-skill skill)${where}: ${r.skills.length === 1 ? '1 skill evaluated' : `${r.skills.length} skills evaluated`}. The risk in the card is computed by PolyContext.`
+    )
+    if (!requests.length) {
+      this.copilot.addExternal(`${note}\n${problems.join('\n')}`)
+      return
+    }
+    const req: CopilotPlanRequest = { kind: 'install', requests }
+    const plan = await this.planInstall(requests)
+    plan.warnings.push(...problems)
+    if (!plan.actions.length) {
+      this.copilot.addExternal([note, ...plan.warnings].join('\n'))
+      return
+    }
+    this.copilot.addExternal(note, { title: tr(`Installa skill da ${who}${where}`, `Install skills from ${who}${where}`), request: req, plan, from: who })
   }
 
   // ---------------- Profiler MCP (solo su richiesta esplicita) ----------------
@@ -423,7 +642,28 @@ export class AppService extends EventEmitter<ServiceEvents> {
   dispose(): void {
     clearTimeout(this.timer)
     this.copilot.close()
+    this.inboxWatch?.close()
+    clearTimeout(this.inboxTimer)
     void this.mcp?.then((m) => m.close()).catch(() => undefined)
     this.sync.dispose()
   }
+}
+
+/** Rischio di una skill scaricata: il peggiore fra controlli statici e SkillSpector, con i motivi principali. */
+export function skillRisk(s: ScoutSkill): { risk: ScoutRisk; reasons: string[] } {
+  const order: ScoutRisk[] = ['low', 'medium', 'high']
+  let risk: ScoutRisk = s.risk
+  const reasons = s.findings
+    .filter((f) => f.severity !== 'low')
+    .sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'high' ? -1 : 1))
+    .slice(0, 4)
+    .map((f) => `${f.text} (${f.file}${f.line ? `:${f.line}` : ''})`)
+  const sp = s.spector
+  if (sp && typeof sp.score === 'number') {
+    const v = (sp.verdict ?? '').toUpperCase()
+    const r: ScoutRisk = v === 'DO_NOT_INSTALL' || (sp.score ?? 0) > 50 ? 'high' : v === 'CAUTION' || (sp.score ?? 0) > 20 ? 'medium' : 'low'
+    if (order.indexOf(r) > order.indexOf(risk)) risk = r
+    if (r !== 'low') reasons.unshift(tr(`SkillSpector: ${sp.score ?? '?'} su 100 (${sp.band ?? v})`, `SkillSpector: ${sp.score ?? '?'} out of 100 (${sp.band ?? v})`))
+  }
+  return { risk, reasons }
 }

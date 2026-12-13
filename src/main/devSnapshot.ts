@@ -36,6 +36,12 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await wait(600)
     await shot(`${String(i + 1).padStart(2, '0')}-${t.toLowerCase().replace(/\s+/g, '-')}`)
   }
+  // Impostazioni: il riquadro del valutatore di skill, più in basso.
+  await win.webContents.executeJavaScript(
+    `[...document.querySelectorAll('h2')].find((h) => h.textContent === ${JSON.stringify(tr('Valutatore di skill', 'Skill evaluator'))})?.scrollIntoView({ block: 'start' })`
+  )
+  await wait(300)
+  await shot('06b-impostazioni-valutatore')
   // Dettaglio: prima riga espansa in Inventario e Progetti.
   await click('.nav', tr('Inventario', 'Inventory'))
   await wait(300)
@@ -185,6 +191,56 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       await wait(200)
       await shot('20e-assistente-analizza-segnale')
     }
+    // Valutatore di skill: il modulo, la richiesta nella casella, il resoconto con il piano a elementi e la conferma del rischio alto.
+    await click('.cp-head .btn', tr('Nuova', 'New'))
+    await wait(400)
+    if (await click('.cp-scout-btn', tr('Valuta skill', 'Evaluate skills'))) {
+      await wait(300)
+      await win.webContents.executeJavaScript(
+        `(() => { const t = document.querySelector('.cp-scout textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'https://www.instagram.com/p/DgxCu--NbUP/'); t.dispatchEvent(new Event('input', { bubbles: true })); const s = document.querySelector('.cp-scout select'); if (s.options.length > 1) { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, s.options[1].value); s.dispatchEvent(new Event('change', { bubbles: true })) } })()`
+      )
+      await wait(300)
+      await shot('20f-valuta-modulo')
+      await click('.cp-scout .btn', tr('Prepara la richiesta', 'Prepare the request'))
+      await wait(300)
+      await shot('20g-valuta-richiesta')
+      await click('.cp-input .btn', tr('Invia', 'Send'))
+      await wait(1800)
+      await win.webContents.executeJavaScript(`(() => { const p = [...document.querySelectorAll('.cp-plan')].find((x) => x.querySelector('.plan-items')); p?.scrollIntoView({ block: 'start' }) })()`)
+      await wait(300)
+      await shot('20h-valuta-piano')
+      await win.webContents.executeJavaScript(`document.querySelector('.plan-item.risky input[type=checkbox]')?.click()`)
+      await wait(300)
+      await shot('20i-valuta-rischio-spuntato')
+      await win.webContents.executeJavaScript(`[...document.querySelectorAll('.cp-plan .btn')].find((b) => b.className.includes('danger'))?.click()`)
+      await wait(400)
+      await shot('20j-valuta-conferma')
+      await click('.modal .btn', tr('No, torna indietro', 'No, go back'))
+      await wait(300)
+      // Le richieste di installazione: SkillSpector e, per un video senza sottotitoli, la trascrizione.
+      await win.webContents.executeJavaScript(`document.querySelector('.cp-setup')?.scrollIntoView({ block: 'start' })`)
+      await wait(300)
+      await shot('20k-valuta-installazioni')
+    }
+    // Uno screenshot incollato con Ctrl+V: miniatura sopra la casella, poi nel messaggio inviato.
+    await click('.cp-head .btn', tr('Nuova', 'New'))
+    await wait(400)
+    await win.webContents.executeJavaScript(`(async () => {
+      const c = document.createElement('canvas'); c.width = 900; c.height = 480
+      const g = c.getContext('2d'); g.fillStyle = '#1e1e2e'; g.fillRect(0, 0, 900, 480); g.fillStyle = '#fff'
+      g.font = 'bold 40px sans-serif'; g.fillText('3 skill da installare subito', 40, 80)
+      g.font = '30px sans-serif'; ['commit-coach', 'turbo-setup', 'pdf-tools'].forEach((t, i) => g.fillText('• ' + t, 60, 170 + i * 70))
+      const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+      const dt = new DataTransfer(); dt.items.add(new File([blob], 'screenshot.png', { type: 'image/png' }))
+      const t = document.querySelector('.cp-input textarea'); t.focus()
+      t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Ci sono skill utili per noi?'); t.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    await wait(600)
+    await shot('20l-screenshot-incollato')
+    await click('.cp-input .btn', tr('Invia', 'Send'))
+    await wait(1200)
+    await shot('20m-screenshot-inviato')
     await click('.cp-head .btn', tr('Nuova', 'New'))
     await wait(300)
     await click('.cp-head .btn', tr('Cronologia', 'History'))

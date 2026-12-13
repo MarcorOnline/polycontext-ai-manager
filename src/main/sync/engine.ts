@@ -11,6 +11,7 @@ import type {
   LinkMode,
   ManagedItemStatus,
   McpTargetId,
+  PlanItemInfo,
   RepoScopeStatus,
   Rule,
   RulesChange,
@@ -139,6 +140,13 @@ interface Internal {
 }
 
 /** Elemento adottato spento di default: serve dopo, per le eccezioni nei progetti. */
+/** Una skill da installare dalla quarantena: la richiesta di adozione, come chiamarne la sorgente e la riga della scheda. */
+export interface InstallItem {
+  req: AdoptRequest
+  from: string
+  info: PlanItemInfo
+}
+
 type OffAdopt =
   | { kind: 'mcp'; name: string; def: McpDef; targets: McpTargetId[]; repos: string[] }
   | { kind: 'skill'; name: string; targets: SkillTargetId[]; repos: string[]; retiring: string[] }
@@ -942,7 +950,6 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       const c = await this.ctx()
       const cands = new Map((await this.computeCandidates()).map((x) => [x.key, x]))
       const rec = this.newPlan('adopt')
-      const home = c.paths.home
       const offs: OffAdopt[] = []
       for (const req of reqs) {
         const cand = cands.get(req.key)
@@ -956,147 +963,197 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           if (off) offs.push(off)
           continue
         }
-        // A parità di cartella reale, mostra la copia vera e non il link che la raggiunge.
-        const matches = cand.copies.filter((x) => samePath(x.realPath, req.sourcePath))
-        const source = matches.find((x) => !x.linked) ?? matches[0]
-        if (!source) {
-          rec.plan.warnings.push(tr(`${cand.name}: la copia sorgente scelta non esiste più`, `${cand.name}: the chosen source copy no longer exists`))
-          continue
-        }
-        const allowed: SyncTargetId[] = kind === 'skill' ? SKILL_TARGETS : INSTR_TARGETS
-        let targets = [...new Set(req.targets)].filter((t) => allowed.includes(t))
-        if (targets.includes('agents') && targets.includes('codex')) {
-          targets = targets.filter((t) => t !== 'codex')
-          rec.plan.warnings.push(tr(`${cand.name}: scelto ~/.agents/skills, quindi non anche ~/.codex/skills`, `${cand.name}: ~/.agents/skills chosen, so not ~/.codex/skills too`))
-        }
-        if (!targets.length) {
-          rec.plan.warnings.push(tr(`${cand.name}: nessuna destinazione scelta`, `${cand.name}: no destination chosen`))
-          continue
-        }
-        const ssot = kind === 'skill' ? path.join(c.root, 'skills', name) : path.join(c.root, INSTR_FILE)
-        const satisfied: SyncTargetId[] = []
-        // Skill che oggi c'è solo in alcuni progetti: spenta di default (nessun collegamento utente), accesa con un collegamento nei progetti scelti.
-        const local = cand.copies.filter((x) => x.project && !x.authored)
-        const offSkill = kind === 'skill' && !!req.offExcept?.length && !!cand.projects?.length
-        if (kind === 'skill' && req.offExcept?.length && !cand.projects?.length) rec.plan.warnings.push(tr(`${cand.name}: esiste anche per l'utente, quindi resta accesa ovunque`, `${cand.name}: it also exists for the user, so it stays on everywhere`))
-        const repos: string[] = []
-        if (offSkill)
-          for (const r of req.offExcept!) {
-            if (!(await isDir(r))) rec.plan.warnings.push(tr(`${cand.name}: ${this.tilde(r, home)} non trovato, niente eccezione lì`, `${cand.name}: ${this.tilde(r, home)} not found, no exception there`))
-            else {
-              const p = (await gitLayout(r)).project
-              if (!repos.some((x) => samePath(x, p))) repos.push(p)
-            }
-          }
-        const internal: Internal = { source: source.realPath, sourceFp: await fingerprint(source.realPath), targets, satisfied, ...(offSkill ? { adoptDefault: 'off' as const, repos } : {}) }
-        const ssotExists = (await inspect(ssot)).kind !== 'missing'
-        this.push(
-          rec,
-          {
-            op: 'adopt',
-            itemKey: req.key,
-            path: ssot,
-            detail: tr(`Copia ${this.tilde(source.path, home)} nell'archivio${ssotExists ? " (la versione già presente nell'archivio va nel backup)" : ''}`, `Copy ${this.tilde(source.path, home)} into the library${ssotExists ? ' (the version already in the library goes to the backup)' : ''}`),
-            auto: false,
-            backup: ssotExists
-          },
-          internal
-        )
-        for (const t of targets) {
-          const p = targetPath(c.paths, t, name)
-          if (offSkill) {
-            satisfied.push(t)
-            continue
-          }
-          if (t === 'claude-md') {
-            const sourceIsClaudeMd = source.target === 'claude-md'
-            const text = await readText(p)
-            const codexPath = targetPath(c.paths, 'codex-agents', name)
-            const importsCodex =
-              text !== undefined &&
-              targets.includes('codex-agents') &&
-              findImports(text).some((imp) => samePath(path.resolve(path.dirname(p), expandHome(imp, home)), codexPath))
-            if (!sourceIsClaudeMd && importsCodex) {
-              satisfied.push(t)
-              rec.plan.warnings.push(tr(`CLAUDE.md importa già ~/.codex/AGENTS.md, che sarà collegato all'archivio: resta com'è`, `CLAUDE.md already imports ~/.codex/AGENTS.md, which will be linked to the library: it stays as it is`))
-              continue
-            }
-            this.push(
-              rec,
-              {
-                op: 'stub',
-                itemKey: req.key,
-                target: t,
-                path: p,
-                detail: sourceIsClaudeMd
-                  ? tr(`Sostituisci il contenuto di ${this.tilde(p, home)} con l'import dell'archivio (il testo passa nell'archivio)`, `Replace the content of ${this.tilde(p, home)} with the library import (the text moves into the library)`)
-                  : tr(`Aggiungi in cima a ${this.tilde(p, home)} la riga ${this.importRef(home, ssot)}`, `Add the line ${this.importRef(home, ssot)} at the top of ${this.tilde(p, home)}`),
-                auto: false,
-                backup: text !== undefined
-              },
-              { fp: await fingerprint(p), replaceAll: sourceIsClaudeMd }
-            )
-            continue
-          }
-          const o = await inspect(p)
-          if (o.kind === 'missing') {
-            this.push(rec, { op: 'link', itemKey: req.key, target: t, path: p, detail: tr(`Crea ${this.tilde(p, home)} collegato all'archivio`, `Create ${this.tilde(p, home)} linked to the library`), auto: false, backup: false }, { fp: 'missing' })
-          } else {
-            const what = o.kind === 'link' ? tr(`il link (verso ${this.tilde(o.target, home)})`, `the link (to ${this.tilde(o.target, home)})`) : samePath(p, source.realPath) ? tr('la copia originale', 'the original copy') : tr('questa copia', 'this copy')
-            this.push(
-              rec,
-              { op: 'replace', itemKey: req.key, target: t, path: p, detail: tr(`In ${this.tilde(p, home)}: ${what} va nel backup e al suo posto il collegamento all'archivio`, `In ${this.tilde(p, home)}: ${what} goes to the backup and the link to the library takes its place`), auto: false, backup: o.kind !== 'link' },
-              { fp: await fingerprint(p) }
-            )
-          }
-        }
-        const alt = kind === 'skill' ? codexAlternative(targets) : undefined
-        if (alt) {
-          const p = targetPath(c.paths, alt, name)
-          if ((await inspect(p)).kind !== 'missing') {
-            this.push(
-              rec,
-              { op: 'retire', itemKey: req.key, target: alt, path: p, detail: tr(`Sposta nel backup la copia in ${this.tilde(p, home)}: Codex la caricherebbe due volte`, `Move the copy in ${this.tilde(p, home)} to the backup: Codex would load it twice`), auto: false, backup: true },
-              { fp: await fingerprint(p) }
-            )
-          }
-        }
-        for (const x of cand.copies) {
-          if (x.target && !targets.includes(x.target) && x.target !== alt) rec.plan.warnings.push(tr(`${this.tilde(x.path, home)} resta fuori dalla gestione`, `${this.tilde(x.path, home)} stays unmanaged`))
-        }
-        // Copie nei progetti: vanno nel backup. Quelle versionate restano come modifica da committare.
-        const retiring: string[] = []
-        // Gli interruttori dei repo partono dal percorso del progetto, non risolto: per un progetto raggiunto
-        // attraverso un link (junction, /var su macOS) il percorso reale della copia non basta.
-        const gone: string[] = []
-        for (const x of local) {
-          const p = x.linked ? x.path : x.realPath
-          for (const q of [p, x.path]) if (!gone.some((r) => samePath(r, q))) gone.push(q)
-          if (retiring.some((r) => samePath(r, p))) continue
-          retiring.push(p)
-          this.push(
-            rec,
-            {
-              op: 'retire',
-              itemKey: req.key,
-              path: p,
-              detail: tr(`Sposta nel backup la copia di ${cand.name} in ${this.tilde(p, home)}${x.tracked ? ': è versionata in git, la rimozione va committata' : ''}`, `Move the copy of ${cand.name} in ${this.tilde(p, home)} to the backup${x.tracked ? ': it is tracked in git, the removal needs to be committed' : ''}`),
-              auto: false,
-              backup: true
-            },
-            { fp: await fingerprint(p) }
-          )
-        }
-        const tracked = local.filter((x) => x.tracked)
-        if (tracked.length)
-          rec.plan.warnings.push(
-            tr(`${cand.name}: ${tracked.length > 1 ? `${tracked.length} copie sono versionate` : `la copia in ${this.tilde(tracked[0].project!, home)} è versionata`} in git. Dopo l'applicazione git le vede come eliminate: committa la rimozione. I colleghi che usano quel repo avranno bisogno dell'installazione generale${offSkill ? ". Il collegamento che la accende in quel repo si crea dopo il commit, dal riallineamento" : ''}`, `${cand.name}: ${tracked.length > 1 ? `${tracked.length} copies are tracked` : `the copy in ${this.tilde(tracked[0].project!, home)} is tracked`} in git. After applying, git sees them as deleted: commit the removal. Teammates who use that repo will need the general installation${offSkill ? '. The link that turns it on in that repo is created after the commit, by the realignment' : ''}`)
-          )
-        if (offSkill) offs.push({ kind: 'skill', name, targets: targets as SkillTargetId[], repos, retiring: gone })
+        await this.planAdoptFile(c, rec, req, cand, offs)
       }
       if (offs.length) await this.planAdoptRepos(c, rec, offs)
       return rec.plan
     })
+  }
+
+  /**
+   * Installazione di skill valutate (valutatore di skill): dalla quarantena all'archivio, come un'adozione.
+   * Ogni skill è un elemento della scheda, con verdetto, rischio e spunta di partenza; le sue operazioni si scelgono insieme.
+   */
+  planInstall(items: InstallItem[]): Promise<SyncPlan> {
+    return this.exclusive(async () => {
+      const c = await this.ctx()
+      const rec = this.newPlan('install')
+      const infos: PlanItemInfo[] = []
+      const offs: OffAdopt[] = []
+      for (const it of items) {
+        const { kind, name } = parseKey(it.req.key)
+        if (kind !== 'skill') continue
+        if (c.manifest.skills[name])
+          rec.plan.warnings.push(
+            tr(
+              `${name}: nell'archivio c'è già una skill con questo nome. Installandola la sostituisci (la versione di adesso va nel backup)`,
+              `${name}: the library already has a skill with this name. Installing replaces it (the current version goes to the backup)`
+            )
+          )
+        const src = it.req.sourcePath
+        const cand: AdoptCandidate = {
+          key: it.req.key,
+          kind: 'skill',
+          name,
+          copies: [{ path: src, realPath: src, hash: '', mtime: '', linked: false }],
+          identical: true,
+          defaultTargets: it.req.targets,
+          ...(it.req.offExcept?.length ? { projects: it.req.offExcept } : {})
+        }
+        const before = rec.plan.actions.length
+        await this.planAdoptFile(c, rec, it.req, cand, offs, it.from)
+        if (rec.plan.actions.length > before) infos.push(it.info)
+      }
+      if (offs.length) await this.planAdoptRepos(c, rec, offs)
+      if (infos.length) rec.plan.items = infos
+      return rec.plan
+    })
+  }
+
+  /**
+   * Una skill o le istruzioni da portare nell'archivio: copia, collegamenti, copie da togliere, eccezioni per repo.
+   * from: come chiamare la sorgente nell'anteprima (installazione dalla quarantena del valutatore).
+   */
+  private async planAdoptFile(c: Ctx, rec: PlanRecord, req: AdoptRequest, cand: AdoptCandidate, offs: OffAdopt[], from?: string): Promise<void> {
+    const home = c.paths.home
+    const { kind, name } = parseKey(req.key)
+      // A parità di cartella reale, mostra la copia vera e non il link che la raggiunge.
+      const matches = cand.copies.filter((x) => samePath(x.realPath, req.sourcePath))
+      const source = matches.find((x) => !x.linked) ?? matches[0]
+      if (!source) {
+        rec.plan.warnings.push(tr(`${cand.name}: la copia sorgente scelta non esiste più`, `${cand.name}: the chosen source copy no longer exists`))
+        return
+      }
+      const allowed: SyncTargetId[] = kind === 'skill' ? SKILL_TARGETS : INSTR_TARGETS
+      let targets = [...new Set(req.targets)].filter((t) => allowed.includes(t))
+      if (targets.includes('agents') && targets.includes('codex')) {
+        targets = targets.filter((t) => t !== 'codex')
+        rec.plan.warnings.push(tr(`${cand.name}: scelto ~/.agents/skills, quindi non anche ~/.codex/skills`, `${cand.name}: ~/.agents/skills chosen, so not ~/.codex/skills too`))
+      }
+      if (!targets.length) {
+        rec.plan.warnings.push(tr(`${cand.name}: nessuna destinazione scelta`, `${cand.name}: no destination chosen`))
+        return
+      }
+      const ssot = kind === 'skill' ? path.join(c.root, 'skills', name) : path.join(c.root, INSTR_FILE)
+      const satisfied: SyncTargetId[] = []
+      // Skill che oggi c'è solo in alcuni progetti: spenta di default (nessun collegamento utente), accesa con un collegamento nei progetti scelti.
+      const local = cand.copies.filter((x) => x.project && !x.authored)
+      const offSkill = kind === 'skill' && !!req.offExcept?.length && !!cand.projects?.length
+      if (kind === 'skill' && req.offExcept?.length && !cand.projects?.length) rec.plan.warnings.push(tr(`${cand.name}: esiste anche per l'utente, quindi resta accesa ovunque`, `${cand.name}: it also exists for the user, so it stays on everywhere`))
+      const repos: string[] = []
+      if (offSkill)
+        for (const r of req.offExcept!) {
+          if (!(await isDir(r))) rec.plan.warnings.push(tr(`${cand.name}: ${this.tilde(r, home)} non trovato, niente eccezione lì`, `${cand.name}: ${this.tilde(r, home)} not found, no exception there`))
+          else {
+            const p = (await gitLayout(r)).project
+            if (!repos.some((x) => samePath(x, p))) repos.push(p)
+          }
+        }
+      const internal: Internal = { source: source.realPath, sourceFp: await fingerprint(source.realPath), targets, satisfied, ...(offSkill ? { adoptDefault: 'off' as const, repos } : {}) }
+      const ssotExists = (await inspect(ssot)).kind !== 'missing'
+      this.push(
+        rec,
+        {
+          op: 'adopt',
+          itemKey: req.key,
+          path: ssot,
+          detail: tr(`Copia ${from ?? this.tilde(source.path, home)} nell'archivio${ssotExists ? " (la versione già presente nell'archivio va nel backup)" : ''}`, `Copy ${from ?? this.tilde(source.path, home)} into the library${ssotExists ? ' (the version already in the library goes to the backup)' : ''}`),
+          auto: false,
+          backup: ssotExists
+        },
+        internal
+      )
+      for (const t of targets) {
+        const p = targetPath(c.paths, t, name)
+        if (offSkill) {
+          satisfied.push(t)
+          continue
+        }
+        if (t === 'claude-md') {
+          const sourceIsClaudeMd = source.target === 'claude-md'
+          const text = await readText(p)
+          const codexPath = targetPath(c.paths, 'codex-agents', name)
+          const importsCodex =
+            text !== undefined &&
+            targets.includes('codex-agents') &&
+            findImports(text).some((imp) => samePath(path.resolve(path.dirname(p), expandHome(imp, home)), codexPath))
+          if (!sourceIsClaudeMd && importsCodex) {
+            satisfied.push(t)
+            rec.plan.warnings.push(tr(`CLAUDE.md importa già ~/.codex/AGENTS.md, che sarà collegato all'archivio: resta com'è`, `CLAUDE.md already imports ~/.codex/AGENTS.md, which will be linked to the library: it stays as it is`))
+            continue
+          }
+          this.push(
+            rec,
+            {
+              op: 'stub',
+              itemKey: req.key,
+              target: t,
+              path: p,
+              detail: sourceIsClaudeMd
+                ? tr(`Sostituisci il contenuto di ${this.tilde(p, home)} con l'import dell'archivio (il testo passa nell'archivio)`, `Replace the content of ${this.tilde(p, home)} with the library import (the text moves into the library)`)
+                : tr(`Aggiungi in cima a ${this.tilde(p, home)} la riga ${this.importRef(home, ssot)}`, `Add the line ${this.importRef(home, ssot)} at the top of ${this.tilde(p, home)}`),
+              auto: false,
+              backup: text !== undefined
+            },
+            { fp: await fingerprint(p), replaceAll: sourceIsClaudeMd }
+          )
+          continue
+        }
+        const o = await inspect(p)
+        if (o.kind === 'missing') {
+          this.push(rec, { op: 'link', itemKey: req.key, target: t, path: p, detail: tr(`Crea ${this.tilde(p, home)} collegato all'archivio`, `Create ${this.tilde(p, home)} linked to the library`), auto: false, backup: false }, { fp: 'missing' })
+        } else {
+          const what = o.kind === 'link' ? tr(`il link (verso ${this.tilde(o.target, home)})`, `the link (to ${this.tilde(o.target, home)})`) : samePath(p, source.realPath) ? tr('la copia originale', 'the original copy') : tr('questa copia', 'this copy')
+          this.push(
+            rec,
+            { op: 'replace', itemKey: req.key, target: t, path: p, detail: tr(`In ${this.tilde(p, home)}: ${what} va nel backup e al suo posto il collegamento all'archivio`, `In ${this.tilde(p, home)}: ${what} goes to the backup and the link to the library takes its place`), auto: false, backup: o.kind !== 'link' },
+            { fp: await fingerprint(p) }
+          )
+        }
+      }
+      const alt = kind === 'skill' ? codexAlternative(targets) : undefined
+      if (alt) {
+        const p = targetPath(c.paths, alt, name)
+        if ((await inspect(p)).kind !== 'missing') {
+          this.push(
+            rec,
+            { op: 'retire', itemKey: req.key, target: alt, path: p, detail: tr(`Sposta nel backup la copia in ${this.tilde(p, home)}: Codex la caricherebbe due volte`, `Move the copy in ${this.tilde(p, home)} to the backup: Codex would load it twice`), auto: false, backup: true },
+            { fp: await fingerprint(p) }
+          )
+        }
+      }
+      for (const x of cand.copies) {
+        if (x.target && !targets.includes(x.target) && x.target !== alt) rec.plan.warnings.push(tr(`${this.tilde(x.path, home)} resta fuori dalla gestione`, `${this.tilde(x.path, home)} stays unmanaged`))
+      }
+      // Copie nei progetti: vanno nel backup. Quelle versionate restano come modifica da committare.
+      const retiring: string[] = []
+      // Gli interruttori dei repo partono dal percorso del progetto, non risolto: per un progetto raggiunto
+      // attraverso un link (junction, /var su macOS) il percorso reale della copia non basta.
+      const gone: string[] = []
+      for (const x of local) {
+        const p = x.linked ? x.path : x.realPath
+        for (const q of [p, x.path]) if (!gone.some((r) => samePath(r, q))) gone.push(q)
+        if (retiring.some((r) => samePath(r, p))) continue
+        retiring.push(p)
+        this.push(
+          rec,
+          {
+            op: 'retire',
+            itemKey: req.key,
+            path: p,
+            detail: tr(`Sposta nel backup la copia di ${cand.name} in ${this.tilde(p, home)}${x.tracked ? ': è versionata in git, la rimozione va committata' : ''}`, `Move the copy of ${cand.name} in ${this.tilde(p, home)} to the backup${x.tracked ? ': it is tracked in git, the removal needs to be committed' : ''}`),
+            auto: false,
+            backup: true
+          },
+          { fp: await fingerprint(p) }
+        )
+      }
+      const tracked = local.filter((x) => x.tracked)
+      if (tracked.length)
+        rec.plan.warnings.push(
+          tr(`${cand.name}: ${tracked.length > 1 ? `${tracked.length} copie sono versionate` : `la copia in ${this.tilde(tracked[0].project!, home)} è versionata`} in git. Dopo l'applicazione git le vede come eliminate: committa la rimozione. I colleghi che usano quel repo avranno bisogno dell'installazione generale${offSkill ? ". Il collegamento che la accende in quel repo si crea dopo il commit, dal riallineamento" : ''}`, `${cand.name}: ${tracked.length > 1 ? `${tracked.length} copies are tracked` : `the copy in ${this.tilde(tracked[0].project!, home)} is tracked`} in git. After applying, git sees them as deleted: commit the removal. Teammates who use that repo will need the general installation${offSkill ? '. The link that turns it on in that repo is created after the commit, by the realignment' : ''}`)
+        )
+      if (offSkill) offs.push({ kind: 'skill', name, targets: targets as SkillTargetId[], repos, retiring: gone })
   }
 
   /**
@@ -1962,11 +2019,12 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       scope: tr('interruttori per repo', 'per-repo switches'),
       uninstall: tr('disinstallazione plugin', 'plugin uninstall'),
       rules: tr('regole dei suggerimenti', 'suggestion rules'),
-      remove: tr('rimozione dalle app', 'removal from the apps')
+      remove: tr('rimozione dalle app', 'removal from the apps'),
+      install: tr('installazione di skill', 'skill installation')
     }[rec.plan.kind]
     if (rec.plan.kind === 'scope' && rec.plan.actions.some((a) => a.op === 'scope') && !rec.plan.actions.some((a) => a.op === 'scope' && ids.has(a.id)))
       throw new Error(tr("Serve anche la modifica dell'archivio: senza, il riallineamento annullerebbe le altre", "The library change is needed too: without it, the realignment would undo the others"))
-    if (rec.plan.kind === 'adopt') await ensureArchive(c.root)
+    if (rec.plan.kind === 'adopt' || rec.plan.kind === 'install') await ensureArchive(c.root)
     this.applying = true
     this.emit('status', { ...(this.last ?? (await this.computeStatus())), busy: true })
     const session = new BackupSession(this.backupsRoot, `${label}${source === 'utente' ? '' : ` (${source === 'scansione' ? tr('scansione', 'scan') : source})`}`)
@@ -1989,7 +2047,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             groupsDone.add(int.group)
           }
           // Adozione: eccezioni nei progetti e copie da togliere hanno senso solo se l'elemento entra davvero nell'archivio.
-          if (rec.plan.kind === 'adopt' && (a.op === 'repo' || a.op === 'trust' || a.op === 'retire')) {
+          if ((rec.plan.kind === 'adopt' || rec.plan.kind === 'install') && (a.op === 'repo' || a.op === 'trust' || a.op === 'retire')) {
             const ok = (x: SyncAction) => x.op === 'adopt' && !result.failed.some((f) => f.id === x.id) && !result.skipped.some((k) => k.id === x.id)
             if (!actions.some((x) => ok(x) && (x.itemKey === a.itemKey || (a.op === 'trust' && !!rec.internals.get(x.id)?.repos?.length)))) {
               result.skipped.push({ id: a.id, reason: tr("serve anche l'adozione nell'archivio", 'adoption into the library is needed too') })

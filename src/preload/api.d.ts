@@ -7,6 +7,7 @@ import type {
   CopilotEffort,
   CopilotEngine,
   CopilotEvent,
+  CopilotImageInput,
   CopilotItem,
   CopilotModel,
   CopilotSignal,
@@ -56,7 +57,9 @@ export interface PolyApi {
   /** Modello e ragionamento per le conversazioni nuove; con engine diverso dall'attuale cambia motore e azzera la scelta. */
   copilotSetOptions(model: string | null, effort: CopilotEffort | null, engine?: CopilotEngine): Promise<CopilotState | { error: string }>
   /** context: cosa sta guardando l'utente (scheda, filtro, progetto o elemento aperto), passato al copilota con il messaggio. */
-  copilotSay(text: string, context?: string): Promise<CopilotState | { error: string }>
+  copilotSay(text: string, context?: string, images?: CopilotImageInput[]): Promise<CopilotState | { error: string }>
+  /** Uno screenshot salvato di un messaggio, come data URL; null se non c'è più. */
+  copilotImage(name: string): Promise<string | null>
   /** Analizza: un messaggio preparato al copilota, a partire dal segnale locale; il segnale riparte da zero. */
   copilotAnalyze(context?: string): Promise<CopilotState | { error: string }>
   /** Segnale locale, senza agente: quando vale la pena chiedere un'analisi. */
@@ -77,6 +80,11 @@ export interface PolyApi {
   copilotDiscardPlan(itemId: string): Promise<CopilotState | { error: string }>
   /** Rifà l'anteprima scaduta con la stessa richiesta. */
   copilotRefreshPlan(itemId: string): Promise<CopilotState | { error: string }>
+  /** Richiesta di installare un programma del valutatore (SkillSpector): installa o rifiuta, su clic. */
+  copilotToolSetup(itemId: string, choice: 'install' | 'skip'): Promise<CopilotState | { error: string }>
+  /** La skill valuta-skill per Claude e Codex: stato nell'archivio e piano per installarla o aggiornarla (si applica con applyPlan). */
+  agentSkillState(): Promise<{ state: 'missing' | 'current' | 'outdated'; enabled: boolean }>
+  planAgentSkill(): Promise<SyncPlan>
   onCopilot(cb: (e: CopilotEvent) => void): () => void
   // Sincronizzazione: ogni scrittura passa da un piano (anteprima) e da apply con gli id approvati.
   getSyncStatus(): Promise<SyncStatus>

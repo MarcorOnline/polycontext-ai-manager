@@ -262,6 +262,20 @@ describe('copilota con Codex: conversazione', () => {
     expect(s.killed).toBe(true)
   })
 
+  it('gli screenshot incollati vanno a Codex come localImage, dal file salvato', async () => {
+    const { copilot, fake } = make()
+    await readyCodex(copilot)
+    await copilot.say('guarda', undefined, [{ mime: 'image/png', data: 'iVBORw0KGgo=' }])
+    // Il primo app-server finto è quello che ha letto i modelli: la sessione è quello con turn/start.
+    await until(() => fake.servers.some((x) => x.got.some((m) => m.method === 'turn/start')))
+    const input = (fake.servers.flatMap((x) => x.got).find((m) => m.method === 'turn/start')!.params as { input: { type: string; path?: string; text?: string }[] }).input
+    expect(input.map((i) => i.type)).toEqual(['text', 'localImage'])
+    expect(input[0].text).toMatch(/<immagini>Uno screenshot/)
+    expect(input[1].path).toMatch(/images[\\/][0-9a-f-]{36}\.png$/)
+    expect(readFileSync(input[1].path!).toString('base64')).toBe('iVBORw0KGgo=')
+    copilot.close()
+  })
+
   it('una conversazione di Codex resta di Codex anche se poi si sceglie Claude per le nuove', async () => {
     const { copilot, fake } = make()
     await readyCodex(copilot)

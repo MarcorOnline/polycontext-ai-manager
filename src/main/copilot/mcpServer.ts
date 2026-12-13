@@ -5,7 +5,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { tr } from '@shared/i18n'
 import { maskSecrets } from '../core/secrets'
-import { ToolError, type CopilotTool } from './tools'
+import { ToolError, WithImages, type CopilotTool } from './tools'
 
 /**
  * Server MCP di PolyContext per il copilota (M4): Streamable HTTP solo su 127.0.0.1, porta casuale,
@@ -55,7 +55,10 @@ function build(tools: CopilotTool[], version: string, log: (msg: string) => void
   for (const t of tools) {
     server.registerTool(t.name, { description: t.description, inputSchema: t.input, annotations: { readOnlyHint: true } }, (async (args: Record<string, unknown>) => {
       try {
-        return { content: [{ type: 'text' as const, text: resultText(await t.run(args ?? {})) }] }
+        const out = await t.run(args ?? {})
+        if (out instanceof WithImages)
+          return { content: [{ type: 'text' as const, text: resultText(out.value) }, ...out.images.map((i) => ({ type: 'image' as const, data: i.data, mimeType: i.mimeType }))] }
+        return { content: [{ type: 'text' as const, text: resultText(out) }] }
       } catch (e) {
         if (!(e instanceof ToolError)) log(`copilota: ${t.name} non è riuscito: ${(e as Error).message}`)
         return { content: [{ type: 'text' as const, text: maskSecrets((e as Error).message, []) }], isError: true }

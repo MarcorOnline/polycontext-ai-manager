@@ -293,3 +293,23 @@ export function askIssues(issues: ScanIssue[]): string {
     tr('Dimmi quali sono problemi veri, cosa li causa e come si risolvono.', 'Tell me which are real problems, what causes them and how to fix them.')
   ].join('\n')
 }
+
+/**
+ * La richiesta del valutatore di skill: quello che l'utente ha trovato (link, testo, video) e la portata,
+ * in generale o per un progetto. Va nella casella della chat, la manda l'utente.
+ */
+export function scoutPrompt(material: string, project?: { path: string; name: string }): string {
+  const what = material.trim()
+  return [
+    tr(
+      'Ho trovato in rete queste skill (o un video, un post, una pagina che ne parla). Ci sono skill che possono servire nei miei lavori? Vale la pena installarle? Dimmi se si sovrappongono a quelle che ho già, quanto pesano e se sono sicure.',
+      'I found these skills online (or a video, post or page about them). Are there skills that could help in my work? Are they worth installing? Tell me whether they overlap with the ones I already have, how heavy they are and whether they are safe.'
+    ),
+    '',
+    what,
+    '',
+    project
+      ? tr(`Valutale per il progetto ${project.name} (${project.path}): se le consigli, accese solo lì.`, `Evaluate them for the project ${project.name} (${project.path}): if you recommend them, on only there.`)
+      : tr('Valutale in generale, per tutti i miei progetti.', 'Evaluate them in general, for all my projects.')
+  ].join('\n')
+}

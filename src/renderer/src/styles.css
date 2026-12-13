@@ -88,6 +88,8 @@ code, .mono { font-family: 'Cascadia Code', 'JetBrains Mono', Consolas, ui-monos
 .btn.ghost { background: transparent; }
 .btn.link { border: 0; background: none; color: var(--muted); text-decoration: underline; }
 .btn.small { padding: 3px 9px; font-size: 12px; }
+.btn.danger { background: var(--err); border-color: var(--err); color: #fff; }
+.btn.danger:hover:not(:disabled) { border-color: var(--text); }
 input, select, textarea { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); border-color: var(--accent); }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -293,3 +295,30 @@ tr.detail > td { background: var(--bg); padding: 12px 16px 16px 32px; }
 .note .ask-btn { display: block; margin-top: 6px; }
 .ask-row { flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .drift-title.row { justify-content: space-between; }
+
+/* Piani a elementi (installazione di skill valutate) */
+.plan-items > .plan-item { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.plan-items > .plan-item:last-of-type { border-bottom: 0; }
+.plan-item.risky { border-left: 3px solid var(--err); padding-left: 8px; }
+.plan-item-reason { margin: 2px 0 0 24px; }
+.plan-item-risks { margin: 2px 0 0 24px; padding-left: 16px; }
+.plan-item .plan-preview { margin-left: 24px; }
+.tag.verdict-recommended { color: var(--ok); border-color: var(--ok); margin-left: 8px; }
+.tag.verdict-doubtful { color: var(--warn); border-color: var(--warn); margin-left: 8px; }
+.tag.verdict-discouraged { color: var(--muted); margin-left: 8px; }
+.tag.risk-high { color: var(--err); border-color: var(--err); }
+.tag.risk-medium { color: var(--warn); }
+.tag.risk-low { color: var(--ok); }
+
+/* Valutatore di skill nel pannello di Poly */
+.cp-scout { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; background: var(--panel-2); display: grid; gap: 6px; }
+.cp-scout textarea { width: 100%; box-sizing: border-box; }
+.cp-scout-btn { margin-right: auto; }
+/* Screenshot incollati: miniature sopra la casella, e nei messaggi inviati (un clic le ingrandisce). */
+.cp-shots { display: flex; flex-wrap: wrap; gap: 6px; }
+.cp-shot { position: relative; display: inline-block; }
+.cp-shot img { display: block; height: 64px; max-width: 120px; object-fit: cover; border: 1px solid var(--line); border-radius: 6px; }
+.cp-shot-x { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 10px; line-height: 16px; cursor: pointer; }
+.cp-user-shots { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.cp-user-shots img { height: 90px; max-width: 100%; object-fit: cover; border-radius: 6px; cursor: zoom-in; }
+.cp-user-shots img.big { height: auto; width: 100%; object-fit: contain; cursor: zoom-out; }

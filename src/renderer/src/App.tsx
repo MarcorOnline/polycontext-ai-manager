@@ -111,12 +111,22 @@ export function App() {
     if (inventory && settings?.onboarded) refreshSignal()
   }, [inventory, usage, settings?.onboarded, refreshSignal])
 
+  // Una richiesta di installazione da Claude Code o Codex (skill valuta-skill): si apre il pannello di Poly, dove c'è il piano.
+  useEffect(
+    () =>
+      window.api.onCopilot((e) => {
+        if ('item' in e && e.item?.kind === 'plan' && e.item.from && e.item.status === 'ready') setCopilot(true)
+      }),
+    []
+  )
+
   const ask = useCallback((text: string) => {
     setDraft({ text, n: Date.now() })
     setCopilot(true)
   }, [])
   const open = copilot ?? info?.assistantAtStart ?? false
   const starts = useMemo(() => (inventory ? starters({ inv: inventory, profiles, usage }) : []), [inventory, profiles, usage])
+  const projects = useMemo(() => (inventory?.projects ?? []).map((p) => ({ path: p.path, name: p.name })).sort((a, b) => a.name.localeCompare(b.name)), [inventory])
 
   useEffect(() => {
     if (!notice) return
@@ -204,6 +214,7 @@ export function App() {
           onAnalyzed={refreshSignal}
           starters={starts}
           draft={draft}
+          projects={projects}
         />
       )}
       {notice && (

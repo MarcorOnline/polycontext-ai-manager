@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { checkGroup, defaultChecks, riskyChecked } from '@shared/plans'
 import {
   SYNC_TARGET_LABELS,
   type AdoptCandidate,
   type AdoptRequest,
   type BackupInfo,
+  type PlanItemInfo,
+  type ScoutRisk,
+  type ScoutVerdict,
   type SyncAction,
   type SyncApplyResult,
   type SyncLogEntry,
@@ -73,7 +77,8 @@ const PLAN_TITLE: Record<SyncPlan['kind'], string> = {
   scope: tr('Anteprima interruttori', 'Switches preview'),
   uninstall: tr('Disinstalla plugin', 'Uninstall plugin'),
   rules: tr('Regole dei suggerimenti', 'Suggestion rules'),
-  remove: tr('Rimuovi dalle app', 'Remove from the apps')
+  remove: tr('Rimuovi dalle app', 'Remove from the apps'),
+  install: tr('Installa skill', 'Install skills')
 }
 
 interface Draft {
@@ -630,10 +635,56 @@ function TargetPicker({ kind, value, onChange }: { kind: SyncItemKind; value: Sy
   )
 }
 
-/** Le alternative di un conflitto (push o pull dello stesso file) formano un gruppo: se ne sceglie una. */
-export const checkGroup = (a: SyncAction) => (a.id.startsWith('conflict:') ? a.id.replace(/:(push|pull)$/, '') : undefined)
-/** Spunte di partenza: le scelte di conflitto partono vuote, nessuna versione si scarta senza una decisione esplicita. */
-export const defaultChecks = (plan: SyncPlan) => new Set(plan.actions.filter((a) => !checkGroup(a)).map((a) => a.id))
+export { checkGroup, defaultChecks, riskyChecked }
+
+export const VERDICT_LABEL: Record<ScoutVerdict, string> = {
+  recommended: tr('consigliata', 'recommended'),
+  doubtful: tr('dubbia', 'doubtful'),
+  discouraged: tr('sconsigliata', 'not recommended')
+}
+export const RISK_LABEL: Record<ScoutRisk, string> = {
+  low: tr('rischio basso', 'low risk'),
+  medium: tr('rischio medio', 'medium risk'),
+  high: tr('rischio alto', 'high risk')
+}
+
+/** La seconda conferma per gli elementi a rischio alto. */
+export function RiskConfirm({ items, onCancel, onConfirm }: { items: PlanItemInfo[]; onCancel: () => void; onConfirm: () => void }) {
+  return (
+    <div className="modal-backdrop" onClick={onCancel}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} role="alertdialog" aria-modal="true">
+        <h3 className="divergent">{tr('Sei proprio sicuro?', 'Are you really sure?')}</h3>
+        <p>
+          {items.length === 1
+            ? tr('Stai installando una skill a rischio alto:', 'You are installing a high-risk skill:')
+            : tr(`Stai installando ${items.length} skill a rischio alto:`, `You are installing ${items.length} high-risk skills:`)}
+        </p>
+        <ul className="small">
+          {items.map((i) => (
+            <li key={i.key}>
+              <b>{i.title}</b>
+              {i.riskReasons?.length ? `: ${i.riskReasons.join('; ')}` : ''}
+            </li>
+          ))}
+        </ul>
+        <p className="small muted">
+          {tr(
+            'Una skill può far eseguire comandi all’agente con i tuoi permessi. Installala solo se hai letto i file segnalati e ti fidi di chi l’ha scritta. Si toglie ripristinando il backup dalla vista Sincronizzazione.',
+            'A skill can make the agent run commands with your permissions. Install it only if you have read the flagged files and trust its author. You can remove it by restoring the backup from the Sync view.'
+          )}
+        </p>
+        <div className="row end">
+          <button className="btn primary" autoFocus onClick={onCancel}>
+            {tr('No, torna indietro', 'No, go back')}
+          </button>
+          <button className="btn danger" onClick={onConfirm}>
+            {tr('Sì, installa lo stesso', 'Yes, install anyway')}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
 /** Spuntare un'alternativa di conflitto toglie le altre dello stesso gruppo. */
 export function toggleCheck(plan: SyncPlan, prev: Set<string>, a: SyncAction, on: boolean): Set<string> {
   const n = new Set(prev)
@@ -657,6 +708,7 @@ export function usePlanChecks(plan: SyncPlan): PlanChecks {
 
 /** L'elenco delle operazioni di un piano, da spuntare: nella finestra dei piani e nella chat del copilota. */
 export function PlanChecklist({ plan, checks, disabled }: { plan: SyncPlan; checks: PlanChecks; disabled?: boolean }) {
+  if (plan.items?.length) return <PlanItemsChecklist plan={plan} checks={checks} disabled={disabled} />
   const { checked, toggle, group } = checks
   return (
     <ul className="plan-list">
@@ -688,6 +740,72 @@ export function PlanChecklist({ plan, checks, disabled }: { plan: SyncPlan; chec
           </li>
         )
       })}
+      {plan.notes?.map((n) => (
+        <li key={n} className="plan-note muted small">
+          {n}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Piano a elementi: una riga per elemento, con verdetto, rischio e una spunta per tutte le sue operazioni. */
+function PlanItemsChecklist({ plan, checks, disabled }: { plan: SyncPlan; checks: PlanChecks; disabled?: boolean }) {
+  const { checked, toggle } = checks
+  const keys = new Set(plan.items!.map((i) => i.key))
+  const rest = plan.actions.filter((a) => !keys.has(a.itemKey))
+  const row = (a: SyncAction) => (
+    <li key={a.id}>
+      <label className="row">
+        <input type="checkbox" checked={checked.has(a.id)} disabled={disabled} onChange={(e) => toggle(a, e.target.checked)} />
+        <span>
+          <span className="tag">{OP_LABEL[a.op]}</span>
+          {a.detail}
+        </span>
+      </label>
+    </li>
+  )
+  return (
+    <ul className="plan-list plan-items">
+      {plan.items!.map((it) => {
+        const acts = plan.actions.filter((a) => a.itemKey === it.key)
+        const on = acts.filter((a) => checked.has(a.id)).length
+        return (
+          <li key={it.key} className={`plan-item${it.risk === 'high' ? ' risky' : ''}`}>
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={on > 0 && on === acts.length}
+                ref={(el) => {
+                  if (el) el.indeterminate = on > 0 && on < acts.length
+                }}
+                disabled={disabled || !acts.length}
+                onChange={(e) => acts.forEach((a) => toggle(a, e.target.checked))}
+              />
+              <span>
+                <b>{it.title}</b>
+                {it.verdict && <span className={`tag verdict-${it.verdict}`}>{VERDICT_LABEL[it.verdict]}</span>}
+                {it.risk && <span className={`tag risk-${it.risk}`}>{RISK_LABEL[it.risk]}</span>}
+              </span>
+            </label>
+            {it.reason && <div className="small plan-item-reason">{it.reason}</div>}
+            {it.riskReasons?.length ? (
+              <ul className={`small plan-item-risks ${it.risk === 'high' ? 'divergent' : 'warn-text'}`}>
+                {it.riskReasons.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            ) : null}
+            <details className="plan-preview">
+              <summary className="small muted">
+                {acts.length === 1 ? tr('1 operazione', '1 operation') : tr(`${acts.length} operazioni`, `${acts.length} operations`)}
+              </summary>
+              <ul className="plan-list">{acts.map(row)}</ul>
+            </details>
+          </li>
+        )
+      })}
+      {rest.map(row)}
       {plan.notes?.map((n) => (
         <li key={n} className="plan-note muted small">
           {n}

@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { LANG_SETTINGS } from '@shared/i18n'
-import { COPILOT_EFFORTS, COPILOT_ENGINES, DEFAULT_EXCLUDES, type CopilotEffort, type CopilotEngine, type Settings } from '@shared/types'
+import { COPILOT_EFFORTS, COPILOT_ENGINES, DEFAULT_EXCLUDES, VIDEO_COOKIE_BROWSERS, type CopilotEffort, type CopilotEngine, type Settings } from '@shared/types'
 
 export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
@@ -19,7 +19,8 @@ export const DEFAULT_SETTINGS: Settings = {
   // Motore, modello e ragionamento si scelgono nella chat del copilota, dai modelli che offre il motore installato.
   copilot: { engine: 'claude', model: null, effort: null },
   mascot: true,
-  language: 'auto'
+  language: 'auto',
+  scout: { videoCookies: '', agentSkill: true }
 }
 
 const clamp = (v: number, lo: number, hi: number, d: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d)
@@ -45,6 +46,10 @@ function sanitize(raw: Settings): Settings {
     mcpTimeoutSec: clamp(s.mcpTimeoutSec, 2, 60, DEFAULT_SETTINGS.mcpTimeoutSec),
     claudeEstimateFactor: Number.isFinite(s.claudeEstimateFactor) ? Math.min(2, Math.max(1, s.claudeEstimateFactor)) : DEFAULT_SETTINGS.claudeEstimateFactor,
     mascot: s.mascot !== false,
+    scout: {
+      videoCookies: VIDEO_COOKIE_BROWSERS.includes(s.scout?.videoCookies) ? s.scout.videoCookies : '',
+      agentSkill: s.scout?.agentSkill !== false
+    },
     language: LANG_SETTINGS.includes(s.language) ? s.language : 'auto'
   }
 }
@@ -57,7 +62,7 @@ export class SettingsStore {
   async load(): Promise<Settings> {
     try {
       const raw = JSON.parse(await fs.readFile(this.file, 'utf8')) as Partial<Settings>
-      this.current = sanitize({ ...DEFAULT_SETTINGS, ...raw, copilot: { ...DEFAULT_SETTINGS.copilot, ...(raw.copilot ?? {}) }, sync: { ...DEFAULT_SETTINGS.sync, ...(raw.sync ?? {}) } })
+      this.current = sanitize({ ...DEFAULT_SETTINGS, ...raw, copilot: { ...DEFAULT_SETTINGS.copilot, ...(raw.copilot ?? {}) }, sync: { ...DEFAULT_SETTINGS.sync, ...(raw.sync ?? {}) }, scout: { ...DEFAULT_SETTINGS.scout, ...(raw.scout ?? {}) } })
     } catch {
       this.current = { ...DEFAULT_SETTINGS }
     }
@@ -70,7 +75,7 @@ export class SettingsStore {
 
   async update(patch: Partial<Settings>): Promise<{ prev: Settings; next: Settings }> {
     const prev = this.current
-    this.current = sanitize({ ...prev, ...patch, copilot: { ...prev.copilot, ...(patch.copilot ?? {}) }, sync: { ...prev.sync, ...(patch.sync ?? {}) } })
+    this.current = sanitize({ ...prev, ...patch, copilot: { ...prev.copilot, ...(patch.copilot ?? {}) }, sync: { ...prev.sync, ...(patch.sync ?? {}) }, scout: { ...prev.scout, ...(patch.scout ?? {}) } })
     await fs.mkdir(path.dirname(this.file), { recursive: true })
     await fs.writeFile(this.file, JSON.stringify(this.current, null, 2))
     return { prev, next: this.current }

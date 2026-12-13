@@ -44,6 +44,7 @@ PolyContext legge tutto questo, te lo mostra in un unico posto e ti propone le c
 | 🔗 **Sincronizzazione** | Un archivio unico (`~/polycontext`, versionato con git) da cui skill, istruzioni e server MCP vengono collegati o tradotti per ogni app. I segreti restano nelle variabili d'ambiente. Un server MCP che non serve più esce da tutte le app con un piano solo. |
 | 🎚️ **Interruttori per progetto** | Ogni elemento si accende o si spegne repo per repo. I suggerimenti arrivano da regole (`rules.yaml`) e dall'uso reale letto dalle cronologie. |
 | 🤖 **Poly · Assistente AI** | Un assistente dentro l'app, che usa il Claude Code o il Codex già installato, con il tuo abbonamento e **senza chiavi API**. Risponde a domande sulla tua configurazione e propone piani: li applichi tu. |
+| 🛡️ **Valutatore di skill** | Hai trovato una skill in rete, in un repo o in un video? Poly la scarica in quarantena senza eseguirla, la confronta con le skill che hai già e ne controlla la sicurezza, anche con [SkillSpector](https://github.com/NVIDIA/SkillSpector) di NVIDIA. Ascolta anche i video, trascrivendoli sul tuo computer, e legge gli screenshot che incolli. Poi ti propone l'installazione, con quelle consigliate già spuntate. |
 
 ### App supportate
 
@@ -73,6 +74,7 @@ Per l'assistente AI serve [Claude Code](https://docs.claude.com/en/docs/claude-c
 4. **Progetti.** Per ogni repo: cosa è acceso, cosa conviene spegnere e quanti token risparmi.
 5. **Sincronizzazione.** Porta nell'archivio le skill e i server MCP sparsi. Ogni modifica arriva come **piano**: guardi l'anteprima, scegli le operazioni e applichi.
 6. **Poly.** Chiedi per esempio *«quali skill non uso mai?»* o premi **Analizza**. L'assistente prepara un piano nella chat, e lo applichi solo tu. I piani ancora da decidere sono riepilogati in fondo alla chat, dove puoi applicarne diversi, o tutti, insieme.
+7. **Valuta skill.** Premi **Valuta skill…** nel pannello di Poly, incolla un link (un repo GitHub, skills.sh, un post o un video) e scegli se vale per tutti i progetti o per uno solo. Poly ti dice se ogni skill vale la pena e prepara l'installazione: scegli tu quali. Puoi anche incollare uno screenshot nella chat (Ctrl+V). Per i video serve [yt-dlp](https://github.com/yt-dlp/yt-dlp) (e ffmpeg per i fotogrammi); la prima volta Poly propone di installare Whisper, per trascrivere l'audio sul tuo computer, e SkillSpector per la passata di sicurezza.
 
 L'interfaccia è in italiano e in inglese: segue la lingua del sistema e si cambia in Impostazioni.
 
@@ -87,6 +89,7 @@ PolyContext tocca file che usi tutti i giorni, quindi segue regole rigide:
 - **L'assistente propone, PolyContext applica.** Poly gira isolato: non vede i tuoi plugin, le tue skill o i tuoi server MCP e non scrive file. Può solo proporre un piano, che compare nella chat in anteprima. Quando premi Applica, è PolyContext a eseguirlo, con il backup di ciò che cambia.
 - **I segreti non vengono salvati.** Valori di `env`, header e token sono mascherati nei log e nella UI. L'archivio contiene solo i nomi delle variabili d'ambiente.
 - **Le conversazioni non vengono lette.** Dalle cronologie delle chat prende solo i nomi delle skill, le cartelle e gli orari.
+- **Le skill prese in rete restano in quarantena.** Si scaricano senza eseguire nulla. Una skill a rischio alto non è mai spuntata di default, e installarla lo stesso chiede una seconda conferma.
 - **I file di Orca sono in sola lettura**, come quelli di OpenCode, Cursor, GitHub Copilot e Antigravity.
 
 ## Sviluppo

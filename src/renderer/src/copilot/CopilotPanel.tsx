@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { CopilotArchived, CopilotEffort, CopilotEngine, CopilotEvent, CopilotItem, CopilotModel, CopilotSignal, CopilotState, SyncPlan } from '@shared/types'
+import { COPILOT_MAX_IMAGES, type CopilotArchived, type CopilotEffort, type CopilotEngine, type CopilotEvent, type CopilotImageInput, type CopilotItem, type CopilotModel, type CopilotSignal, type CopilotState, type SyncPlan } from '@shared/types'
 import { lang, locale, tr } from '@shared/i18n'
-import { checkGroup, defaultChecks, PlanChecklist, toggleCheck, type PlanChecks } from '../views/SyncView'
+import { ScoutForm } from './ScoutForm'
+import { checkGroup, defaultChecks, PlanChecklist, RiskConfirm, riskyChecked, toggleCheck, type PlanChecks } from '../views/SyncView'
 import { Markdown } from './Markdown'
 
 const EFFORT_LABEL: Record<CopilotEffort, string> = {
@@ -24,6 +25,23 @@ const failed = <T,>(r: Result<T>): r is { error: string } => !!r && typeof r ===
 type PlanItem = Extract<CopilotItem, { kind: 'plan' }>
 /** Conversazione archiviata: le spunte non si cambiano. */
 const fixedChecks = (plan: SyncPlan): PlanChecks => ({ checked: defaultChecks(plan), toggle: () => {}, group: checkGroup })
+
+/** Uno screenshot pronto da mandare: ridotto a 1568 px sul lato lungo (oltre, Claude lo riduce comunque), PNG o, se pesa troppo, JPEG. */
+type Shot = CopilotImageInput & { url: string }
+const MAX_SIDE = 1568
+async function toShot(file: Blob): Promise<Shot> {
+  const bmp = await createImageBitmap(file)
+  const k = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height))
+  const c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(bmp.width * k))
+  c.height = Math.max(1, Math.round(bmp.height * k))
+  c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height)
+  bmp.close()
+  let url = c.toDataURL('image/png')
+  if (url.length > 3_500_000) url = c.toDataURL('image/jpeg', 0.85)
+  const comma = url.indexOf(',')
+  return { mime: url.slice(5, url.indexOf(';')), data: url.slice(comma + 1), url }
+}
 
 const kTokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000).toLocaleString(locale())}k` : String(n))
 
@@ -95,11 +113,14 @@ interface PanelProps {
   starters: string[]
   /** Testo da mettere nella casella (pulsanti «Chiedi a Poly»): n cambia a ogni richiesta. */
   draft?: { text: string; n: number }
+  /** Progetti dell'inventario, per il valutatore di skill (in generale o per un progetto). */
+  projects: { path: string; name: string }[]
 }
 
-export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, draft }: PanelProps) {
+export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, draft, projects }: PanelProps) {
   const { state, setState, error, models, modelsError, call } = useCopilot()
   const [text, setText] = useState('')
+  const [scouting, setScouting] = useState(false)
   const [history, setHistory] = useState<CopilotArchived[] | null>(null)
   const [reading, setReading] = useState<(CopilotArchived & { items: CopilotItem[] }) | null>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -110,6 +131,27 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
   const [checks, setChecks] = useState<Record<string, Set<string>>>({})
   const [picked, setPicked] = useState<Set<string>>(() => new Set())
   const [bulk, setBulk] = useState(false)
+  const [confirmBulk, setConfirmBulk] = useState<PlanItem[] | null>(null)
+  // Screenshot incollati, trascinati o scelti: partono con il messaggio.
+  const [shots, setShots] = useState<Shot[]>([])
+  const [shotError, setShotError] = useState<string | null>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const addShots = async (files: File[]) => {
+    const imgs = files.filter((f) => f.type.startsWith('image/'))
+    if (!imgs.length) return
+    setShotError(null)
+    const room = COPILOT_MAX_IMAGES - shots.length
+    if (imgs.length > room) setShotError(tr(`Al massimo ${COPILOT_MAX_IMAGES} immagini per messaggio.`, `At most ${COPILOT_MAX_IMAGES} images per message.`))
+    const ready: Shot[] = []
+    for (const f of imgs.slice(0, Math.max(0, room))) {
+      try {
+        ready.push(await toShot(f))
+      } catch {
+        setShotError(tr('Non riesco a leggere questa immagine.', 'Can’t read this image.'))
+      }
+    }
+    if (ready.length) setShots((prev) => [...prev, ...ready].slice(0, COPILOT_MAX_IMAGES))
+  }
 
   // «Chiedi a Poly»: il testo va nella casella, non parte. Si torna alla conversazione se era aperta la cronologia.
   useEffect(() => {
@@ -149,7 +191,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
   const fresh = !state.items.length && !state.sessionId
   const chosen = models?.find((m) => m.value === state.options.model)
   const effort = chosen && state.options.effort && chosen.efforts.includes(state.options.effort) ? state.options.effort : null
-  const canSend = state.status === 'idle' && !!text.trim() && (!fresh || (!!chosen && !!effort))
+  const canSend = state.status === 'idle' && (!!text.trim() || shots.length > 0) && (!fresh || (!!chosen && !!effort))
 
   const canAnalyze = state.status === 'idle' && (!fresh || (!!chosen && !!effort))
   const analyze = async () => {
@@ -158,7 +200,12 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
   }
   const send = async (t = text) => {
     stick.current = true
-    if (await call(window.api.copilotSay(t, context))) setText('')
+    const imgs = shots.map(({ mime, data }) => ({ mime, data }))
+    if (await call(window.api.copilotSay(t, context, imgs.length ? imgs : undefined))) {
+      setText('')
+      setShots([])
+      setShotError(null)
+    }
   }
   const setOptions = async (model: string, e: CopilotEffort | null) => {
     const m = models?.find((x) => x.value === model)
@@ -189,6 +236,8 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
     setPicked(new Set())
     setBulk(false)
   }
+  // Dal riepilogo, come dalla scheda: con elementi a rischio alto spuntati serve la seconda conferma.
+  const bulkRisky = (plans: PlanItem[]) => plans.flatMap((p) => riskyChecked(p.plan, checksFor(p.plan).checked))
   const showPlan = (id: string) => {
     stick.current = false
     document.getElementById(`cp-plan-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -331,7 +380,18 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
       </div>
 
       {!history && pending.length > 0 && (
-        <PlanQueue plans={pending} checksFor={checksFor} picked={picked} setPicked={setPicked} busy={bulk} onApply={(p) => void applyPlans(p)} onShow={showPlan} />
+        <PlanQueue plans={pending} checksFor={checksFor} picked={picked} setPicked={setPicked} busy={bulk} onApply={(p) => (bulkRisky(p).length ? setConfirmBulk(p) : void applyPlans(p))} onShow={showPlan} />
+      )}
+      {confirmBulk && (
+        <RiskConfirm
+          items={bulkRisky(confirmBulk)}
+          onCancel={() => setConfirmBulk(null)}
+          onConfirm={() => {
+            const p = confirmBulk
+            setConfirmBulk(null)
+            void applyPlans(p)
+          }}
+        />
       )}
 
       {!history && ready(state) && <SignalBar signal={signal} disabled={!canAnalyze} onAnalyze={() => void analyze()} />}
@@ -370,6 +430,29 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
               )}
             </div>
           )}
+          {scouting && (
+            <ScoutForm
+              projects={projects}
+              onCancel={() => setScouting(false)}
+              onReady={(t) => {
+                setScouting(false)
+                setText(t)
+                requestAnimationFrame(() => input.current?.focus())
+              }}
+            />
+          )}
+          {shots.length > 0 && (
+            <div className="cp-shots">
+              {shots.map((s, k) => (
+                <span key={k} className="cp-shot">
+                  <img src={s.url} alt={tr(`Screenshot ${k + 1}`, `Screenshot ${k + 1}`)} />
+                  <button className="cp-shot-x" onClick={() => setShots(shots.filter((_, j) => j !== k))} title={tr('Togli l’immagine', 'Remove the image')} aria-label={tr('Togli l’immagine', 'Remove the image')}>
+                    ✕
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
           <textarea
             ref={input}
             rows={draft && text === draft.text ? 8 : 3}
@@ -377,10 +460,29 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
             placeholder={
               state.status === 'unavailable'
                 ? tr('L’assistente AI non è disponibile', 'The AI assistant is not available')
-                : tr('Chiedi all’assistente… (Invio per inviare, Maiusc+Invio per andare a capo)', 'Ask the assistant… (Enter to send, Shift+Enter for a new line)')
+                : tr(
+                    'Chiedi all’assistente… (Invio per inviare, Maiusc+Invio per andare a capo, Ctrl+V per incollare uno screenshot)',
+                    'Ask the assistant… (Enter to send, Shift+Enter for a new line, Ctrl+V to paste a screenshot)'
+                  )
             }
             disabled={state.status === 'unavailable' || state.status === 'checking'}
             onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => {
+              const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'))
+              if (!files.length) return
+              // Solo immagine (uno screenshot): niente testo da incollare. Con anche del testo, il testo entra come sempre.
+              if (!e.clipboardData.types.includes('text/plain')) e.preventDefault()
+              void addShots(files)
+            }}
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes('Files')) e.preventDefault()
+            }}
+            onDrop={(e) => {
+              const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/'))
+              if (!files.length) return
+              e.preventDefault()
+              void addShots(files)
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
@@ -389,7 +491,35 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
             }}
           />
           <div className="row end">
-            {error && <span className="warn-text small cp-error">{error}</span>}
+            {(error || shotError) && <span className="warn-text small cp-error">{error ?? shotError}</span>}
+            <input
+              ref={picker}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              multiple
+              hidden
+              onChange={(e) => {
+                void addShots([...(e.target.files ?? [])])
+                e.target.value = ''
+              }}
+            />
+            <button
+              className="btn small ghost cp-attach-btn"
+              disabled={state.status === 'unavailable' || state.status === 'checking' || shots.length >= COPILOT_MAX_IMAGES}
+              onClick={() => picker.current?.click()}
+              title={tr('Allega uno screenshot (o incollalo nella casella con Ctrl+V, o trascinalo)', 'Attach a screenshot (or paste it in the box with Ctrl+V, or drag it)')}
+              aria-label={tr('Allega uno screenshot', 'Attach a screenshot')}
+            >
+              {tr('Immagine…', 'Image…')}
+            </button>
+            <button
+              className="btn small ghost cp-scout-btn"
+              disabled={state.status === 'unavailable' || state.status === 'checking'}
+              onClick={() => setScouting(!scouting)}
+              title={tr('Valuta skill trovate in rete prima di installarle', 'Evaluate skills found online before installing them')}
+            >
+              {tr('Valuta skill…', 'Evaluate skills…')}
+            </button>
             {running ? (
               <button className="btn" onClick={() => void call(window.api.copilotStop())}>
                 {tr('Interrompi', 'Stop')}
@@ -567,7 +697,12 @@ function Item({ item, call, checks, locked }: { item: CopilotItem; call?: Call; 
     case 'plan':
       return <PlanCard key={item.plan.id} item={item} call={call} checks={checks ? checks(item.plan) : fixedChecks(item.plan)} locked={locked} />
     case 'user':
-      return <div className="cp-user">{item.text}</div>
+      return (
+        <div className="cp-user">
+          {item.images?.length ? <UserImages names={item.images} /> : null}
+          {item.text}
+        </div>
+      )
     case 'assistant':
       return (
         <div className="cp-assistant">
@@ -583,11 +718,99 @@ function Item({ item, call, checks, locked }: { item: CopilotItem; call?: Call; 
           {open && item.result && <pre className="cp-tool-result">{item.result}</pre>}
         </div>
       )
+    case 'setup':
+      return <SetupCard item={item} call={call} />
     case 'info':
       return <div className="cp-info muted small">{item.text}</div>
     case 'error':
       return <pre className="cp-errtext">{item.text}</pre>
   }
+}
+
+/** Gli screenshot di un messaggio, letti dalla cartella dati. Un clic li ingrandisce. */
+function UserImages({ names }: { names: string[] }) {
+  const [urls, setUrls] = useState<(string | null)[]>([])
+  const [big, setBig] = useState<number | null>(null)
+  useEffect(() => {
+    let live = true
+    void Promise.all(names.map((n) => window.api.copilotImage(n))).then((u) => live && setUrls(u))
+    return () => {
+      live = false
+    }
+  }, [names])
+  return (
+    <div className="cp-user-shots">
+      {names.map((n, k) =>
+        urls[k] ? (
+          <img key={n} src={urls[k]!} className={big === k ? 'big' : ''} alt={tr(`Screenshot ${k + 1}`, `Screenshot ${k + 1}`)} onClick={() => setBig(big === k ? null : k)} />
+        ) : (
+          <span key={n} className="muted small">
+            {urls.length ? tr('immagine non più disponibile', 'image no longer available') : '…'}
+          </span>
+        )
+      )}
+    </div>
+  )
+}
+
+/** Un programma che serve all'assistente e manca (SkillSpector, la trascrizione): l'utente decide se installarlo. */
+function SetupCard({ item, call }: { item: Extract<CopilotItem, { kind: 'setup' }>; call?: Call }) {
+  const [busy, setBusy] = useState(false)
+  const act = async (choice: 'install' | 'skip') => {
+    if (!call) return
+    setBusy(true)
+    await call(window.api.copilotToolSetup(item.id, choice))
+    setBusy(false)
+  }
+  const t = SETUP_TEXT[item.tool]()
+  return (
+    <div className="cp-plan cp-setup">
+      <div className="cp-plan-head">
+        <b>{t.title}</b>
+      </div>
+      {item.status === 'ask' && <p className="small">{t.ask}</p>}
+      {item.status === 'running' && <p className="small muted">{t.running}</p>}
+      {item.status === 'done' && <p className="small">{t.done}</p>}
+      {item.status === 'skipped' && <p className="small muted">{t.skipped}</p>}
+      {item.status === 'error' && item.text && <pre className="cp-errtext">{item.text}</pre>}
+      {call && (item.status === 'ask' || item.status === 'error') && (
+        <div className="row end">
+          <button className="btn small ghost" disabled={busy} onClick={() => void act('skip')}>
+            {tr('Non ora', 'Not now')}
+          </button>
+          <button className="btn small primary" disabled={busy} onClick={() => void act('install')}>
+            {item.status === 'error' ? tr('Riprova', 'Retry') : t.install}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** I testi della scheda, per programma: funzioni, perché la lingua si sceglie dopo il caricamento. */
+const SETUP_TEXT: Record<Extract<CopilotItem, { kind: 'setup' }>['tool'], () => Record<'title' | 'ask' | 'running' | 'done' | 'skipped' | 'install', string>> = {
+  skillspector: () => ({
+    title: tr('Controllo di sicurezza con SkillSpector', 'Security check with SkillSpector'),
+    ask: tr(
+      'Per controllare la sicurezza delle skill Poly vuole usare SkillSpector di NVIDIA (open source, Apache 2.0), che qui non c’è. Si installa una volta con uv (Python 3.13, circa 150 MB) e resta sul computer. L’analisi semantica usa il tuo Claude Code, con il tuo accesso.',
+      'To check the security of skills Poly wants to use NVIDIA’s SkillSpector (open source, Apache 2.0), which isn’t installed. It is installed once with uv (Python 3.13, about 150 MB) and stays on the computer. The semantic analysis uses your Claude Code, with your sign-in.'
+    ),
+    running: tr('Installo SkillSpector… può volerci qualche minuto.', 'Installing SkillSpector… it may take a few minutes.'),
+    done: tr('SkillSpector è installato. Chiedi a Poly di ripetere il controllo.', 'SkillSpector is installed. Ask Poly to run the check again.'),
+    skipped: tr('Non installato: la valutazione usa solo i controlli dell’app.', 'Not installed: the evaluation uses only the app’s checks.'),
+    install: tr('Installa SkillSpector', 'Install SkillSpector')
+  }),
+  whisper: () => ({
+    title: tr('Trascrizione dei video con Whisper', 'Video transcription with Whisper'),
+    ask: tr(
+      'Il video non ha sottotitoli: per sapere cosa si dice Poly vuole trascrivere l’audio con Whisper (whisper-ctranslate2, open source, MIT), che qui non c’è. Gira sul computer, l’audio non esce. Si installa una volta con uv (Python 3.12, circa 280 MB); alla prima trascrizione scarica il modello (circa 480 MB).',
+      'The video has no subtitles: to know what is said Poly wants to transcribe the audio with Whisper (whisper-ctranslate2, open source, MIT), which isn’t installed. It runs on the computer, the audio doesn’t leave it. It is installed once with uv (Python 3.12, about 280 MB); the first transcription downloads the model (about 480 MB).'
+    ),
+    running: tr('Installo Whisper… può volerci qualche minuto.', 'Installing Whisper… it may take a few minutes.'),
+    done: tr('Whisper è installato. Chiedi a Poly di guardare di nuovo il video: la prima trascrizione scarica il modello.', 'Whisper is installed. Ask Poly to watch the video again: the first transcription downloads the model.'),
+    skipped: tr('Non installato: Poly usa didascalia, sottotitoli e fotogrammi.', 'Not installed: Poly uses the caption, subtitles and frames.'),
+    install: tr('Installa Whisper', 'Install Whisper')
+  })
 }
 
 const PLAN_STATUS: Record<Extract<CopilotItem, { kind: 'plan' }>['status'], string> = {
@@ -600,6 +823,8 @@ const PLAN_STATUS: Record<Extract<CopilotItem, { kind: 'plan' }>['status'], stri
 /** Un piano proposto da Claude: le stesse operazioni da spuntare della finestra dei piani, applicate solo con un clic. */
 function PlanCard({ item, call, checks, locked }: { item: PlanItem; call?: Call; checks: PlanChecks; locked?: boolean }) {
   const [working, setBusy] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const risky = riskyChecked(item.plan, checks.checked)
   const busy = working || !!locked
   const ready = item.status === 'ready' && !!call
   const n = checks.checked.size
@@ -615,6 +840,7 @@ function PlanCard({ item, call, checks, locked }: { item: PlanItem; call?: Call;
     <div className={`cp-plan ${item.status}`} id={`cp-plan-${item.id}`}>
       <div className="cp-plan-head">
         <b>{item.title}</b>
+        {item.from && <span className="tag">{tr(`da ${item.from}`, `from ${item.from}`)}</span>}
         <span className="tag">{PLAN_STATUS[item.status]}</span>
       </div>
       {(item.status === 'ready' || item.status === 'expired') && (
@@ -663,6 +889,16 @@ function PlanCard({ item, call, checks, locked }: { item: PlanItem; call?: Call;
         </div>
       )}
       {item.error && <p className="warn-text small">{item.error}</p>}
+      {confirm && (
+        <RiskConfirm
+          items={risky}
+          onCancel={() => setConfirm(false)}
+          onConfirm={() => {
+            setConfirm(false)
+            void act(() => window.api.copilotApplyPlan(item.id, [...checks.checked]))
+          }}
+        />
+      )}
       {call && item.status !== 'applied' && (
         <div className="row end">
           {item.status === 'ready' ? (
@@ -670,8 +906,15 @@ function PlanCard({ item, call, checks, locked }: { item: PlanItem; call?: Call;
               <button className="btn small ghost" disabled={busy} onClick={() => void act(() => window.api.copilotDiscardPlan(item.id))}>
                 {tr('Scarta', 'Discard')}
               </button>
-              <button className="btn small primary" disabled={busy || !n} onClick={() => void act(() => window.api.copilotApplyPlan(item.id, [...checks.checked]))}>
+              <button
+                className={`btn small ${risky.length ? 'danger' : 'primary'}`}
+                disabled={busy || !n}
+                title={risky.length ? tr(`Rischio alto: ${risky.map((i) => i.title).join(', ')}`, `High risk: ${risky.map((i) => i.title).join(', ')}`) : undefined}
+                onClick={() => (risky.length ? setConfirm(true) : void act(() => window.api.copilotApplyPlan(item.id, [...checks.checked])))}
+              >
+                {risky.length ? '⚠ ' : ''}
                 {n === 1 ? tr('Applica 1 operazione', 'Apply 1 operation') : tr(`Applica ${n} operazioni`, `Apply ${n} operations`)}
+                {risky.length ? tr(' · rischio alto', ' · high risk') : ''}
               </button>
             </>
           ) : (

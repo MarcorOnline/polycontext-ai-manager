@@ -318,6 +318,18 @@ export interface Settings {
   mascot: boolean
   /** Lingua della UI: automatica (quella del sistema, se italiano, altrimenti inglese), italiano o inglese. */
   language: LangSetting
+  /** Valutatore di skill. */
+  scout: ScoutSettings
+}
+
+/** Browser da cui yt-dlp legge i cookie, per i video che chiedono l'accesso (Instagram): vuoto, nessuno. */
+export const VIDEO_COOKIE_BROWSERS = ['', 'firefox', 'chrome', 'edge', 'brave', 'chromium', 'opera', 'vivaldi', 'safari'] as const
+export type VideoCookieBrowser = (typeof VIDEO_COOKIE_BROWSERS)[number]
+
+export interface ScoutSettings {
+  videoCookies: VideoCookieBrowser
+  /** La skill valuta-skill negli agenti (Claude e Codex), proposta con un piano. */
+  agentSkill: boolean
 }
 
 export interface SyncSettings {
@@ -442,12 +454,106 @@ export interface SyncAction {
 
 export interface SyncPlan {
   id: string
-  kind: 'adopt' | 'realign' | 'unmanage' | 'restore' | 'scope' | 'uninstall' | 'rules' | 'remove'
+  kind: 'adopt' | 'realign' | 'unmanage' | 'restore' | 'scope' | 'uninstall' | 'rules' | 'remove' | 'install'
   createdAt: string
   actions: SyncAction[]
   warnings: string[]
   /** Informazioni sull'effetto, non avvisi (es. quanti suggerimenti darebbero le regole nuove). */
   notes?: string[]
+  /**
+   * Piani che riguardano più elementi da scegliere uno per uno (installazione di skill valutate):
+   * la scheda mostra un elemento per riga, con verdetto e rischio, e una spunta che vale per tutte le sue operazioni.
+   */
+  items?: PlanItemInfo[]
+}
+
+/** Un elemento di un piano a elementi (itemKey delle sue operazioni). */
+export interface PlanItemInfo {
+  key: string
+  title: string
+  /** Consiglio del copilota: decide solo la spunta di partenza. */
+  verdict?: ScoutVerdict
+  reason?: string
+  /** Rischio calcolato dall'app (controlli statici e SkillSpector), mai dal copilota. */
+  risk?: ScoutRisk
+  riskReasons?: string[]
+  /** Spuntato all'apertura della scheda. */
+  checked: boolean
+}
+
+// ---------------- Valutatore di skill ----------------
+
+export type ScoutVerdict = 'recommended' | 'doubtful' | 'discouraged'
+export type ScoutRisk = 'low' | 'medium' | 'high'
+
+/** Un segnale dei controlli di sicurezza statici su una skill scaricata. */
+export interface ScoutFinding {
+  severity: 'high' | 'medium' | 'low'
+  rule: string
+  file: string
+  line?: number
+  text: string
+  /** Il pezzo di testo che ha fatto scattare la regola. */
+  excerpt?: string
+}
+
+/** Il risultato di SkillSpector su una skill: punteggio 0-100, fascia e problemi principali. */
+export interface SpectorResult {
+  at: string
+  score?: number
+  /** LOW, MEDIUM, HIGH, CRITICAL. */
+  band?: string
+  /** SAFE, CAUTION, DO_NOT_INSTALL. */
+  verdict?: string
+  /** Con l'analisi semantica (Claude Code installato). */
+  llm: boolean
+  issues: { severity: string; title: string; file?: string }[]
+  error?: string
+}
+
+/** Una skill scaricata in quarantena (userData/scout/<id>/), da valutare prima di installarla. */
+export interface ScoutSkill {
+  /** <id dello scaricamento>:<nome>. */
+  id: string
+  name: string
+  description?: string
+  /** Cartella della skill in quarantena. */
+  dir: string
+  /** Percorso nel repo d'origine. */
+  rel: string
+  files: number
+  bytes: number
+  scripts: string[]
+  /** Peso sempre in contesto (nome e descrizione) e su richiesta (corpo di SKILL.md). */
+  weight: TokenWeight
+  onDemandWeight: TokenWeight
+  findings: ScoutFinding[]
+  risk: ScoutRisk
+  spector?: SpectorResult
+}
+
+export interface ScoutFetch {
+  id: string
+  url: string
+  /** Es. "github.com/owner/repo". */
+  source: string
+  ref?: string
+  commit?: string
+  at: string
+  skills: ScoutSkill[]
+  /** Voci dell'archivio scartate (link, percorsi non validi). */
+  skipped?: number
+}
+
+/** Installazione di una skill valutata: dalla quarantena all'archivio, come un'adozione. */
+export interface InstallRequest {
+  /** Id della skill in quarantena (ScoutSkill.id). */
+  candidate: string
+  verdict: ScoutVerdict
+  reason: string
+  targets: SkillTargetId[]
+  /** Spenta di default, accesa solo in questi progetti. */
+  offExcept?: string[]
 }
 
 export interface SyncApplyResult {
@@ -661,6 +767,8 @@ export type CopilotEffort = (typeof COPILOT_EFFORTS)[number]
 
 /** Il motore dell'assistente: si sceglie per le conversazioni nuove, poi resta quello della conversazione. */
 export const COPILOT_ENGINES = ['claude', 'codex'] as const
+/** Screenshot per messaggio, al massimo. */
+export const COPILOT_MAX_IMAGES = 6
 export type CopilotEngine = (typeof COPILOT_ENGINES)[number]
 
 export interface CopilotOptions {
@@ -678,7 +786,8 @@ export interface CopilotModel {
 
 /** Una riga della conversazione. Un evento con lo stesso id sostituisce la riga. */
 export type CopilotItem =
-  | { id: string; kind: 'user'; text: string; at: string }
+  /** images: nomi dei file in userData/copilot/images (screenshot incollati), letti con copilotImage. */
+  | { id: string; kind: 'user'; text: string; at: string; images?: string[] }
   /** Testo di Claude in markdown; cresce mentre arriva (done: false). */
   | { id: string; kind: 'assistant'; text: string; done: boolean; at: string }
   /** Uno strumento usato da Claude: summary è una riga leggibile. */
@@ -688,6 +797,20 @@ export type CopilotItem =
   | { id: string; kind: 'info'; text: string; at: string }
   /** Un piano proposto da Claude: l'utente lo vede in anteprima e lo applica, lo scarta o lo rigenera. */
   | ({ id: string; kind: 'plan'; at: string } & CopilotPlan)
+  /**
+   * Un programma che serve al copilota e manca (SkillSpector, la trascrizione dei video): l'utente decide se installarlo.
+   * ask: da decidere; running: in installazione; done: installato; error: non riuscito (text dice perché); skipped: rifiutato.
+   */
+  | { id: string; kind: 'setup'; tool: CopilotSetupTool; status: 'ask' | 'running' | 'done' | 'error' | 'skipped'; text?: string; at: string; reported?: boolean }
+
+/** I programmi che il copilota chiede di installare: SkillSpector e la trascrizione dei video (whisper-ctranslate2). */
+export type CopilotSetupTool = 'skillspector' | 'whisper'
+
+/** Uno screenshot incollato nella chat: base64 senza prefisso data:. */
+export interface CopilotImageInput {
+  mime: string
+  data: string
+}
 
 /** Le richieste di piano che il copilota può fare: le stesse della UI, rifatte dall'app quando l'anteprima scade. */
 export type CopilotPlanRequest =
@@ -698,6 +821,7 @@ export type CopilotPlanRequest =
   | { kind: 'realign' }
   | { kind: 'uninstall'; requests: UninstallRequest[] }
   | { kind: 'rules'; change: RulesChange }
+  | { kind: 'install'; requests: InstallRequest[] }
 
 /**
  * Segnale locale del copilota, calcolato senza agente: quando vale la pena chiedere un'analisi.
@@ -721,6 +845,8 @@ export interface CopilotSignal {
  */
 export interface CopilotPlan {
   title: string
+  /** Piano arrivato da fuori (una richiesta di valuta-skill da Claude Code o Codex), non da questa conversazione. */
+  from?: string
   request: CopilotPlanRequest
   plan: SyncPlan
   status: 'ready' | 'expired' | 'applied' | 'discarded'

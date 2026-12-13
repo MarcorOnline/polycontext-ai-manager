@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { tr, type LangSetting } from '@shared/i18n'
-import type { CopilotState, Settings } from '@shared/types'
+import { VIDEO_COOKIE_BROWSERS, type CopilotState, type Settings, type SyncPlan, type VideoCookieBrowser } from '@shared/types'
+import { PlanModal } from './SyncView'
 import type { Ctx } from '../App'
 
 export function SettingsView({ ctx }: { ctx: Ctx }) {
@@ -8,6 +9,10 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
   const [copilot, setCopilot] = useState<CopilotState>()
   const [excludes, setExcludes] = useState(s.excludeDirs.join(', '))
   const [saved, setSaved] = useState<string>()
+  const [agentSkill, setAgentSkill] = useState<{ state: 'missing' | 'current' | 'outdated'; enabled: boolean }>()
+  const [plan, setPlan] = useState<SyncPlan>()
+  const [applying, setApplying] = useState(false)
+  useEffect(() => void window.api.agentSkillState().then(setAgentSkill), [s.scout.agentSkill, s.ssotPath])
 
   useEffect(() => {
     void window.api.copilotState(true).then(setCopilot)
@@ -24,6 +29,24 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
   return (
     <div className="stack settings">
       {saved && <div className="toast">{saved}</div>}
+      {plan && (
+        <PlanModal
+          plan={plan}
+          busy={applying}
+          onCancel={() => setPlan(undefined)}
+          onApply={async (ids) => {
+            setApplying(true)
+            try {
+              const r = await window.api.applyPlan(plan.id, ids)
+              setSaved(r.failed.length ? tr('Non riuscito: vedi Sincronizzazione', 'Failed: see Sync') : tr('Skill installata', 'Skill installed'))
+            } finally {
+              setApplying(false)
+              setPlan(undefined)
+              void window.api.agentSkillState().then(setAgentSkill)
+            }
+          }}
+        />
+      )}
 
       <section>
         <h2>{tr('Generale', 'General')}</h2>
@@ -184,6 +207,62 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
           </label>
         </div>
         <p className="muted small">{tr('Le conversazioni stanno nella cartella dati dell’app, in «copilot».', 'Conversations are stored in the app data folder, under “copilot”.')}</p>
+      </section>
+
+      <section>
+        <h2>{tr('Valutatore di skill', 'Skill evaluator')}</h2>
+        <p className="muted small">
+          {tr(
+            'Con «Valuta skill…» nel pannello di Poly: le skill trovate in rete si scaricano in quarantena (nella cartella dati, «scout», per 14 giorni) senza eseguirle, si confrontano con le tue e se ne controlla la sicurezza, con i controlli dell’app e con SkillSpector di NVIDIA se è installato. I video si guardano con yt-dlp e ffmpeg, se ci sono; l’audio senza sottotitoli si trascrive sul computer con Whisper, che Poly chiede di installare la prima volta.',
+            'With “Evaluate skills…” in Poly’s panel: skills found online are downloaded into quarantine (in the app data folder, “scout”, for 14 days) without running them, compared with yours and checked for security, with the app’s checks and NVIDIA’s SkillSpector if installed. Videos are watched with yt-dlp and ffmpeg, if available; audio without subtitles is transcribed on the computer with Whisper, which Poly offers to install the first time.'
+          )}
+        </p>
+        <div className="form">
+          <label className="wide">
+            {tr('Cookie per i video che chiedono l’accesso', 'Cookies for videos that require a login')}
+            <select value={s.scout.videoCookies} onChange={(e) => void save({ scout: { ...s.scout, videoCookies: e.target.value as VideoCookieBrowser } })}>
+              {VIDEO_COOKIE_BROWSERS.map((b) => (
+                <option key={b} value={b}>
+                  {b ? b[0].toUpperCase() + b.slice(1) : tr('nessuno', 'none')}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="form">
+          <label className="wide row">
+            <input type="checkbox" checked={s.scout.agentSkill} onChange={(e) => void save({ scout: { ...s.scout, agentSkill: e.target.checked } })} />
+            {tr('Skill «valuta-skill» in Claude Code e Codex', '“valuta-skill” skill in Claude Code and Codex')}
+          </label>
+          {s.scout.agentSkill && agentSkill && (
+            <label className="wide">
+              <span className="muted">
+                {agentSkill.state === 'current'
+                  ? tr('installata e aggiornata', 'installed and up to date')
+                  : agentSkill.state === 'outdated'
+                    ? tr('installata, c’è una versione nuova', 'installed, a new version is available')
+                    : tr('non ancora installata', 'not installed yet')}
+              </span>
+              {agentSkill.state !== 'current' && (
+                <button className="btn small" onClick={() => void window.api.planAgentSkill().then(setPlan)}>
+                  {agentSkill.state === 'outdated' ? tr('Aggiorna…', 'Update…') : tr('Installa…', 'Install…')}
+                </button>
+              )}
+            </label>
+          )}
+        </div>
+        <p className="muted small">
+          {tr(
+            'Lo stesso valutatore dentro gli agenti, al posto di skill-installer: quando chiedi a Claude Code o a Codex di installare o giudicare una skill, la valuta e lascia a PolyContext una richiesta, che compare qui nel pannello di Poly come piano da approvare. Pesa circa 100 token in ogni sessione.',
+            'The same evaluator inside the agents, instead of skill-installer: when you ask Claude Code or Codex to install or judge a skill, it evaluates it and leaves PolyContext a request, which shows up in Poly’s panel as a plan to approve. It costs about 100 tokens in every session.'
+          )}
+        </p>
+        <p className="muted small">
+          {tr(
+            'Instagram spesso risponde solo a chi è entrato nel sito. Scegli il browser in cui lo sei: yt-dlp ne legge i cookie solo per scaricare quel video. Su Windows Chrome ed Edge li proteggono: con Firefox funziona.',
+            'Instagram often responds only to signed-in users. Choose the browser where you are signed in: yt-dlp reads its cookies only to download that video. On Windows Chrome and Edge protect them: Firefox works.'
+          )}
+        </p>
       </section>
 
       <section>

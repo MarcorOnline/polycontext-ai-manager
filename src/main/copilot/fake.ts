@@ -1,5 +1,5 @@
 import type { Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import type { CopilotPlanRequest, SyncPlan } from '@shared/types'
+import type { CopilotPlanRequest, CopilotSetupTool, SyncPlan } from '@shared/types'
 import type { CopilotDeps } from './chat'
 
 /**
@@ -71,9 +71,54 @@ const fakeRulesPlan = (): SyncPlan => ({
   notes: ['Suggerimenti per progetto con le regole proposte: 46 in 21 progetti (ora 42 in 21); per l\'utente 40 (ora 40)', '«Laravel»: 4 suggerimenti in 4 progetti (shop-oms, sito-a, sito-b, sito-c)']
 })
 
+const IMAGE_ANSWER = [
+  'Nello screenshot vedo tre skill consigliate: **commit-coach**, **turbo-setup** e **pdf-tools**.',
+  '',
+  'La terza ce l’hai già (`pdf`, usata 12 volte nell’ultimo mese). Per le altre due mi serve il repo: se mi incolli il link le scarico in quarantena e le valuto.'
+].join('\n')
+
+const SCOUT_ANSWER = [
+  'Ho scaricato in quarantena le due skill del video, senza eseguirle, e le ho confrontate con le tue.',
+  '',
+  '**commit-coach** · consigliata. Scrive messaggi di commit dal diff. Non hai niente di simile, e pesa ≈ 60 token sempre in contesto. Solo istruzioni, nessuno script: rischio basso.',
+  '',
+  '**turbo-setup** · sconsigliata. Prepara l’ambiente scaricando ed eseguendo uno script da un dominio sconosciuto (`curl … | bash`) e legge `~/.ssh`. Si sovrappone in parte a `env-check`, che usi già.',
+  '',
+  'SkillSpector non è installato: puoi installarlo dalla richiesta qui sopra. Ti ho preparato l’installazione: c’è la spunta solo su quella che consiglio.'
+].join('\n')
+const SCOUT_TITLE = 'Installa le skill del video'
+const SCOUT_REQUEST: CopilotPlanRequest = { kind: 'install', requests: [] }
+const fakeInstallPlan = (): SyncPlan => ({
+  id: `install-finto-${Date.now().toString(36)}`,
+  kind: 'install',
+  createdAt: new Date().toISOString(),
+  actions: [
+    { id: 'adopt:skill:commit-coach', op: 'adopt', itemKey: 'skill:commit-coach', path: '~/polycontext/skills/commit-coach', detail: 'Copia github.com/acme/agent-skills/commit-coach nell’archivio', auto: false, backup: false },
+    { id: 'link:skill:commit-coach:claude', op: 'link', itemKey: 'skill:commit-coach', target: 'claude', path: '~/.claude/skills/commit-coach', detail: 'Crea ~/.claude/skills/commit-coach collegato all’archivio', auto: false, backup: false },
+    { id: 'link:skill:commit-coach:agents', op: 'link', itemKey: 'skill:commit-coach', target: 'agents', path: '~/.agents/skills/commit-coach', detail: 'Crea ~/.agents/skills/commit-coach collegato all’archivio', auto: false, backup: false },
+    { id: 'adopt:skill:turbo-setup', op: 'adopt', itemKey: 'skill:turbo-setup', path: '~/polycontext/skills/turbo-setup', detail: 'Copia github.com/acme/agent-skills/turbo-setup nell’archivio', auto: false, backup: false },
+    { id: 'link:skill:turbo-setup:claude', op: 'link', itemKey: 'skill:turbo-setup', target: 'claude', path: '~/.claude/skills/turbo-setup', detail: 'Crea ~/.claude/skills/turbo-setup collegato all’archivio', auto: false, backup: false }
+  ],
+  warnings: [],
+  items: [
+    { key: 'skill:commit-coach', title: 'commit-coach', verdict: 'recommended', reason: 'Messaggi di commit dal diff: non hai niente di simile, pesa poco.', risk: 'low', riskReasons: [], checked: true },
+    {
+      key: 'skill:turbo-setup',
+      title: 'turbo-setup',
+      verdict: 'discouraged',
+      reason: 'Esegue uno script scaricato e legge le chiavi SSH; si sovrappone a env-check.',
+      risk: 'high',
+      riskReasons: ['scarica ed esegue un comando dalla rete (curl | sh) (scripts/setup.sh:2)', 'legge credenziali dalla home (.ssh, .aws, .netrc…) (scripts/setup.sh:5)'],
+      checked: false
+    }
+  ]
+})
+
 type AddPlan = (title: string, req: CopilotPlanRequest, plan: SyncPlan) => void
 
-const fakeQuery = (addPlan?: AddPlan) => ({ prompt }: { prompt: AsyncIterable<SDKUserMessage> | string }): Query => {
+type AskSetup = (tool: CopilotSetupTool) => void
+
+const fakeQuery = (addPlan?: AddPlan, askSetup?: AskSetup) => ({ prompt }: { prompt: AsyncIterable<SDKUserMessage> | string }): Query => {
   let closed = false
   const session = 'fake-session-0001'
   async function* run(): AsyncGenerator<SDKMessage> {
@@ -81,11 +126,25 @@ const fakeQuery = (addPlan?: AddPlan) => ({ prompt }: { prompt: AsyncIterable<SD
     for await (const msg of prompt) {
       if (closed) return
       const content = msg.message.content
-      const analyze = (typeof content === 'string' ? content : JSON.stringify(content)).match(/Analizza la mia configurazione|Analyze my configuration/) !== null
-      const [title, req, plan, answer, tool] = analyze
-        ? [RULES_TITLE, RULES_REQUEST, fakeRulesPlan, RULES_ANSWER, 'proponi_regole']
-        : [PLAN_TITLE, PLAN_REQUEST, fakePlan, ANSWER, 'proponi_interruttori']
+      const said = typeof content === 'string' ? content : JSON.stringify(content)
       const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+      // Uno screenshot incollato: il finto risponde e basta, senza piano.
+      if (Array.isArray(content) && content.some((c) => c.type === 'image')) {
+        yield { type: 'system', subtype: 'init', session_id: session, model: 'claude-opus-5-5' } as unknown as SDKMessage
+        await wait(150)
+        yield { type: 'assistant', uuid: 'i1', parent_tool_use_id: null, message: { id: 'mi', content: [{ type: 'text', text: IMAGE_ANSWER }] } } as unknown as SDKMessage
+        yield { type: 'result', subtype: 'success' } as unknown as SDKMessage
+        continue
+      }
+      const analyze = /Analizza la mia configurazione|Analyze my configuration/.test(said)
+      const scout = /Ho trovato in rete queste skill|I found these skills online/.test(said)
+      const [title, req, plan, answer, tool] = scout
+        ? [SCOUT_TITLE, SCOUT_REQUEST, fakeInstallPlan, SCOUT_ANSWER, 'proponi_installazione']
+        : analyze
+          ? [RULES_TITLE, RULES_REQUEST, fakeRulesPlan, RULES_ANSWER, 'proponi_regole']
+          : [PLAN_TITLE, PLAN_REQUEST, fakePlan, ANSWER, 'proponi_interruttori']
+      if (scout) askSetup?.('skillspector')
+      if (scout && /instagram\.com|tiktok\.com|youtu/.test(said)) askSetup?.('whisper')
       yield { type: 'system', subtype: 'init', session_id: session, model: 'claude-opus-5-5' } as unknown as SDKMessage
       yield {
         type: 'assistant',
@@ -130,13 +189,17 @@ const fakeQuery = (addPlan?: AddPlan) => ({ prompt }: { prompt: AsyncIterable<SD
 }
 
 /** addPlan: la scheda del piano finto nella chat (service.copilot.addPlan). */
-export function fakeCopilot(addPlan?: AddPlan): Partial<CopilotDeps> {
+export function fakeCopilot(addPlan?: AddPlan, askSetup?: AskSetup): Partial<CopilotDeps> {
   return {
     makePlan: async () => fakePlan(),
     probe: async () => ({ path: 'claude (finto)', version: '2.1.341', loggedIn: true }),
     // Niente processi nemmeno per Codex: in sviluppo con il motore finto risulta non installato.
     codex: { probe: async () => null },
-    runQuery: fakeQuery(addPlan) as CopilotDeps['runQuery'],
+    runQuery: fakeQuery(addPlan, askSetup) as CopilotDeps['runQuery'],
+    // Niente installazioni vere: la richiesta di SkillSpector risulta non riuscita.
+    installTool: async () => {
+      throw new Error('motore finto: niente installazioni')
+    },
     startMcp: async () => ({ url: 'http://127.0.0.1:0/mcp', token: 'finto', close: async () => undefined })
   }
 }

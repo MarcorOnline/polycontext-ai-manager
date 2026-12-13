@@ -318,7 +318,8 @@ export interface CodexUi {
 }
 
 export interface CodexDriver {
-  push(text: string): void
+  /** images: percorsi di screenshot salvati, mandati come localImage. */
+  push(text: string, images?: string[]): void
   interrupt(): Promise<void>
   compact(): void
   close(): void
@@ -493,12 +494,12 @@ export function openCodex(o: CodexOpen): CodexDriver {
   const whenReady = (f: () => void) => (threadId ? f() : queue.push(f))
 
   return {
-    push(text) {
+    push(text, images = []) {
       whenReady(() => {
         rpc
           .request('turn/start', {
             threadId,
-            input: [{ type: 'text', text, text_elements: [] }],
+            input: [{ type: 'text', text, text_elements: [] }, ...images.map((path) => ({ type: 'localImage', path }))],
             ...(o.model ? { model: o.model } : {}),
             ...(o.effort ? { effort: o.effort } : {})
           })

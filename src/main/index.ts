@@ -1,7 +1,7 @@
 import os from 'node:os'
 import path from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron'
-import type { AdoptRequest, PluginScope, ScopeChange, Settings, UninstallRequest } from '@shared/types'
+import type { AdoptRequest, CopilotImageInput, PluginScope, ScopeChange, Settings, UninstallRequest } from '@shared/types'
 import trayIconPath from '../../resources/tray.png?asset'
 import appIconPath from '../../resources/icon.png?asset'
 import { applyAutostart, launchedAtLogin } from './autostart'
@@ -36,7 +36,7 @@ if (!app.requestSingleInstanceLock()) {
 async function start(): Promise<void> {
   app.setAppUserModelId('dev.polycontext.manager')
   // Solo sviluppo: POLYCONTEXT_FAKE_COPILOT=1 sostituisce Claude Code con un motore finto (snapshot della UI).
-  const fake = !app.isPackaged && process.env.POLYCONTEXT_FAKE_COPILOT === '1' ? (await import('./copilot/fake')).fakeCopilot((t, r, p) => service.copilot.addPlan(t, r, p)) : undefined
+  const fake = !app.isPackaged && process.env.POLYCONTEXT_FAKE_COPILOT === '1' ? (await import('./copilot/fake')).fakeCopilot((t, r, p) => service.copilot.addPlan(t, r, p), (t) => service.copilot.askSetup(t)) : undefined
   service = new AppService(app.getPath('userData'), { version: app.getVersion(), copilot: fake, systemLanguages: app.getPreferredSystemLanguages() })
   await service.init()
   registerIpc()
@@ -282,7 +282,10 @@ function registerIpc(): void {
   ipcMain.handle('copilot:state', (_e, peek: unknown) => service.copilot.state(peek === true))
   ipcMain.handle('copilot:models', (_e) => guard(() => service.copilot.models()))
   ipcMain.handle('copilot:options', (_e, model: unknown, effort: unknown, engine: unknown) => guard(() => service.copilot.setOptions(model, effort, engine)))
-  ipcMain.handle('copilot:say', (_e, text: unknown, context: unknown) => guard(() => service.copilot.say(String(text ?? ''), typeof context === 'string' ? context : undefined)))
+  ipcMain.handle('copilot:say', (_e, text: unknown, context: unknown, images: unknown) =>
+    guard(() => service.copilot.say(String(text ?? ''), typeof context === 'string' ? context : undefined, images as CopilotImageInput[] | undefined))
+  )
+  ipcMain.handle('copilot:image', (_e, name: unknown) => service.copilot.image(String(name ?? '')))
   ipcMain.handle('copilot:analyze', (_e, context: unknown) => guard(() => service.copilotAnalyze(typeof context === 'string' ? context : undefined)))
   ipcMain.handle('copilot:signal', () => service.copilotSignal())
   ipcMain.handle('copilot:stop', () => guard(() => service.copilot.stop()))
@@ -296,6 +299,9 @@ function registerIpc(): void {
   ipcMain.handle('copilot:applyPlan', (_e, id: unknown, ids: unknown) => guard(() => service.copilot.applyPlan(String(id), strings(ids))))
   ipcMain.handle('copilot:discardPlan', (_e, id: unknown) => guard(() => service.copilot.discardPlan(String(id))))
   ipcMain.handle('copilot:refreshPlan', (_e, id: unknown) => guard(() => service.copilot.refreshPlan(String(id))))
+  ipcMain.handle('scout:agentSkillState', () => service.agentSkillState())
+  ipcMain.handle('scout:planAgentSkill', () => service.planAgentSkill())
+  ipcMain.handle('copilot:toolSetup', (_e, id: unknown, choice: unknown) => guard(() => service.copilot.runToolSetup(String(id), choice === 'install' ? 'install' : 'skip')))
   ipcMain.handle('shell:reveal', async (_e, p: string) => {
     if (typeof p === 'string' && (await exists(p))) shell.showItemInFolder(p)
   })
