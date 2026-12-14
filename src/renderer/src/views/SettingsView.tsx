@@ -221,7 +221,7 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
         <div className="form">
           <label className="wide row">
             <input type="checkbox" checked={s.scout.agentSkill} onChange={(e) => void save({ scout: { ...s.scout, agentSkill: e.target.checked } })} />
-            {tr('Skill «valuta-skill» in Claude Code e Codex', '“valuta-skill” skill in Claude Code and Codex')}
+            {tr('Skill «skill-evaluator» in Claude Code e Codex', '“skill-evaluator” skill in Claude Code and Codex')}
           </label>
           {s.scout.agentSkill && agentSkill && (
             <label className="wide">

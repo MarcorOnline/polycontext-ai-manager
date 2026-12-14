@@ -83,7 +83,7 @@ export interface PolyApi {
   copilotRefreshPlan(itemId: string): Promise<CopilotState | { error: string }>
   /** Richiesta di installare un programma del valutatore (SkillSpector): installa o rifiuta, su clic. */
   copilotToolSetup(itemId: string, choice: 'install' | 'skip'): Promise<CopilotState | { error: string }>
-  /** La skill valuta-skill per Claude e Codex: stato nell'archivio e piano per installarla o aggiornarla (si applica con applyPlan). */
+  /** La skill skill-evaluator per Claude e Codex: stato nell'archivio e piano per installarla o aggiornarla (si applica con applyPlan). */
   agentSkillState(): Promise<{ state: 'missing' | 'current' | 'outdated'; enabled: boolean }>
   planAgentSkill(): Promise<SyncPlan>
   /** Quali programmi del valutatore ci sono (yt-dlp, ffmpeg, Whisper, SkillSpector): solo ricerca di file. */

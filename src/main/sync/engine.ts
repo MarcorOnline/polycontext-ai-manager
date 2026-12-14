@@ -137,6 +137,8 @@ interface Internal {
   uninstall?: { inst: ClaudeInstallation; files: string[]; cwd: string }
   /** rules: il testo di rules.yaml da scrivere (l'impronta del file di partenza è in fp). */
   rulesText?: string
+  /** retire della cartella di una skill rinominata: il nome vecchio da togliere dal manifest. */
+  dropSkill?: string
 }
 
 /** Elemento adottato spento di default: serve dopo, per le eccezioni nei progetti. */
@@ -145,6 +147,8 @@ export interface InstallItem {
   req: AdoptRequest
   from: string
   info: PlanItemInfo
+  /** Il nome di prima, se la skill è stata rinominata: la vecchia esce dall'archivio e dalle app insieme all'installazione. */
+  replaces?: string
 }
 
 type OffAdopt =
@@ -1002,12 +1006,46 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         }
         const before = rec.plan.actions.length
         await this.planAdoptFile(c, rec, it.req, cand, offs, it.from)
-        if (rec.plan.actions.length > before) infos.push(it.info)
+        if (rec.plan.actions.length > before) {
+          if (it.replaces && it.replaces !== name) await this.planRenamed(c, rec, it.req.key, it.replaces)
+          infos.push(it.info)
+        }
       }
       if (offs.length) await this.planAdoptRepos(c, rec, offs)
       if (infos.length) rec.plan.items = infos
       return rec.plan
     })
+  }
+
+  /**
+   * La skill che una nuova installazione sostituisce con un altro nome: collegamenti e cartella dell'archivio vanno nel backup,
+   * la voce del manifest esce. Le azioni hanno la chiave della nuova, quindi valgono solo se la nuova entra davvero nell'archivio.
+   * Una copia con il vecchio nome che non è dell'archivio resta, con un avviso.
+   */
+  private async planRenamed(c: Ctx, rec: PlanRecord, key: string, old: string): Promise<void> {
+    const home = c.paths.home
+    const ssot = path.join(c.root, 'skills', old)
+    const managed = c.manifest.skills[old]?.targets ?? []
+    for (const t of SKILL_TARGETS) {
+      const p = targetPath(c.paths, t, old)
+      const o = await inspect(p)
+      if (o.kind === 'missing') continue
+      if (!managed.includes(t as SkillTargetId) && !(o.kind === 'link' && (await pointsTo(p, ssot)))) {
+        rec.plan.warnings.push(tr(`${this.tilde(p, home)} non è collegata all'archivio: resta com'è`, `${this.tilde(p, home)} is not linked to the library: it stays as it is`))
+        continue
+      }
+      this.push(
+        rec,
+        { op: 'retire', itemKey: key, target: t, path: p, detail: tr(`Togli ${this.tilde(p, home)}: ${old} ha cambiato nome`, `Remove ${this.tilde(p, home)}: ${old} was renamed`), auto: false, backup: o.kind !== 'link' },
+        { fp: await fingerprint(p) }
+      )
+    }
+    if ((await inspect(ssot)).kind === 'missing' && !c.manifest.skills[old]) return
+    this.push(
+      rec,
+      { op: 'retire', itemKey: key, path: ssot, detail: tr(`Sposta nel backup ${old} dall'archivio: ha cambiato nome`, `Move ${old} from the library to the backup: it was renamed`), auto: false, backup: true },
+      { fp: await fingerprint(ssot), dropSkill: old }
+    )
   }
 
   /**
@@ -2239,6 +2277,15 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       }
       case 'retire':
         await session.stash(a.path)
+        if (int.dropSkill) {
+          const k = `skill:${int.dropSkill}`
+          delete c.manifest.skills[int.dropSkill]
+          for (const r of Object.values(c.manifest.repos ?? {})) {
+            r.on = r.on?.filter((x) => x !== k)
+            r.off = r.off?.filter((x) => x !== k)
+          }
+          delete this.state.items[k]
+        }
         return
       case 'unmanage': {
         const { kind, name, ssot } = this.ssotOf(c, a.itemKey)

@@ -6,7 +6,7 @@ import { agentSkillLabel, useAgentSkill } from './AgentSkill'
 
 /**
  * La scheda del valutatore di skill: a cosa serve e come si usa. La richiesta si fa nella chat di Poly, aperta accanto
- * con gli esempi. Qui solo letture (programmi trovati, stato di valuta-skill) e il piano di valuta-skill, su clic.
+ * con gli esempi. Qui solo letture (programmi trovati, stato di skill-evaluator) e il piano di skill-evaluator, su clic.
  */
 export function ScoutView({ ctx }: { ctx: Ctx }) {
   const s = ctx.settings
@@ -96,8 +96,8 @@ export function ScoutView({ ctx }: { ctx: Ctx }) {
         <h3>{tr('Anche in Claude Code e Codex', 'In Claude Code and Codex too')}</h3>
         <p className="muted small">
           {tr(
-            'Con la skill «valuta-skill», quando chiedi a Claude Code o a Codex di installare una skill la valutano allo stesso modo e lasciano a PolyContext la richiesta, che ritrovi nella chat di Poly come piano da approvare. Prende il posto di skill-installer e pesa circa 100 token in ogni sessione.',
-            'With the “valuta-skill” skill, when you ask Claude Code or Codex to install a skill they evaluate it the same way and leave the request to PolyContext, which you find in Poly’s chat as a plan to approve. It replaces skill-installer and costs about 100 tokens per session.'
+            'Con la skill «skill-evaluator», quando chiedi a Claude Code o a Codex di installare una skill la valutano allo stesso modo e lasciano a PolyContext la richiesta, che ritrovi nella chat di Poly come piano da approvare. Prende il posto di skill-installer e pesa circa 100 token in ogni sessione.',
+            'With the “skill-evaluator” skill, when you ask Claude Code or Codex to install a skill they evaluate it the same way and leave the request to PolyContext, which you find in Poly’s chat as a plan to approve. It replaces skill-installer and costs about 100 tokens per session.'
           )}
         </p>
         {!s.scout.agentSkill ? (

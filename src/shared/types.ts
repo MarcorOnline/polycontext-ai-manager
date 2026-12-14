@@ -328,7 +328,7 @@ export type VideoCookieBrowser = (typeof VIDEO_COOKIE_BROWSERS)[number]
 
 export interface ScoutSettings {
   videoCookies: VideoCookieBrowser
-  /** La skill valuta-skill negli agenti (Claude e Codex), proposta con un piano. */
+  /** La skill skill-evaluator negli agenti (Claude e Codex), proposta con un piano. */
   agentSkill: boolean
   /** La proposta di installarla, all'avvio, ha già avuto una risposta (installata, rifiutata o annullata): non si ripete. */
   agentSkillOffered: boolean
@@ -855,7 +855,7 @@ export interface CopilotSignal {
  */
 export interface CopilotPlan {
   title: string
-  /** Piano arrivato da fuori (una richiesta di valuta-skill da Claude Code o Codex), non da questa conversazione. */
+  /** Piano arrivato da fuori (una richiesta di skill-evaluator da Claude Code o Codex), non da questa conversazione. */
   from?: string
   request: CopilotPlanRequest
   plan: SyncPlan

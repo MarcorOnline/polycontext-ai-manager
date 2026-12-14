@@ -254,7 +254,7 @@ export interface Copilot {
   /** Un piano creato da uno strumento proponi_* durante il turno: diventa una scheda della chat. */
   addPlan(title: string, request: CopilotPlanRequest, plan: SyncPlan): void
   /**
-   * Una nota, e se c'è un piano, arrivati da fuori (richieste di valuta-skill): entrano nella conversazione aperta
+   * Una nota, e se c'è un piano, arrivati da fuori (richieste di skill-evaluator): entrano nella conversazione aperta
    * senza passare dal motore; l'esito arriva al motore col messaggio successivo, come per gli altri piani.
    */
   addExternal(note: string, plan?: { title: string; request: CopilotPlanRequest; plan: SyncPlan; from: string }): void

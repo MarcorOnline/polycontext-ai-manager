@@ -30,9 +30,9 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     win.webContents.executeJavaScript(
       `(() => { const t = ${JSON.stringify([text].flat())}; const b = [...document.querySelectorAll(${JSON.stringify(sel)})].find(x => t.some((s) => x.textContent.trim().startsWith(s))); b && b.click(); return !!b })()`
     )
-  // Primo avvio dopo l'onboarding: la proposta di valuta-skill, poi «Non ora» (si salva solo nella cartella dati di sviluppo).
+  // Primo avvio dopo l'onboarding: la proposta di skill-evaluator, poi «Non ora» (si salva solo nella cartella dati di sviluppo).
   if (await win.webContents.executeJavaScript(`!!document.querySelector('.agent-offer')`)) {
-    await shot('00b-proposta-valuta-skill')
+    await shot('00b-proposta-skill-evaluator')
     await click('.agent-offer .btn', tr('Non ora', 'Not now'))
     await wait(300)
   }

@@ -17,7 +17,7 @@ import { RepoFacts } from './rules/facts'
 import { loadRules } from './rules/rules'
 import { suggest } from './rules/suggest'
 import { scan } from './scanner'
-import { AGENT_SKILL, agentSkillText, inboxDir, parseInbox, stageAgentSkill } from './scout/agentSkill'
+import { AGENT_SKILL, agentSkillText, inboxDir, OLD_AGENT_SKILL, parseInbox, stageAgentSkill } from './scout/agentSkill'
 import { Scout } from './scout/scout'
 import { findSpector, installSpector, runSpector } from './scout/spector'
 import { analyzeVideo, findFfmpeg, findYtDlp } from './scout/video'
@@ -486,10 +486,13 @@ export class AppService extends EventEmitter<ServiceEvents> {
 
   // ---------------- Valutatore di skill: la skill per gli agenti e le loro richieste ----------------
 
-  /** La skill valuta-skill nell'archivio: assente, uguale a quella di questa versione, o da aggiornare. */
+  /** La skill skill-evaluator nell'archivio: assente, uguale a quella di questa versione, o da aggiornare (anche se c'è ancora valuta-skill, il nome di prima). */
   async agentSkillState(): Promise<{ state: 'missing' | 'current' | 'outdated'; enabled: boolean }> {
-    const cur = await readText(path.join(this.settings.get().ssotPath, 'skills', AGENT_SKILL, 'SKILL.md'))
-    return { state: cur === undefined ? 'missing' : cur.replace(/\r\n/g, '\n') === agentSkillText() ? 'current' : 'outdated', enabled: this.settings.get().scout.agentSkill }
+    const skills = path.join(this.settings.get().ssotPath, 'skills')
+    const cur = await readText(path.join(skills, AGENT_SKILL, 'SKILL.md'))
+    const old = await readText(path.join(skills, OLD_AGENT_SKILL, 'SKILL.md'))
+    const state = cur === undefined ? (old === undefined ? 'missing' : 'outdated') : cur.replace(/\r\n/g, '\n') === agentSkillText() && old === undefined ? 'current' : 'outdated'
+    return { state, enabled: this.settings.get().scout.agentSkill }
   }
 
   /** Quali programmi del valutatore ci sono: cerca solo i file, non avvia nulla. */
@@ -498,7 +501,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     return { ytdlp: !!findYtDlp(env), ffmpeg: !!findFfmpeg(env), whisper: !!findWhisper(env), skillspector: !!findSpector(env) }
   }
 
-  /** Il piano che installa (o aggiorna) valuta-skill per Claude e Codex: come l'installazione di una skill valutata. */
+  /** Il piano che installa (o aggiorna) skill-evaluator per Claude e Codex: come l'installazione di una skill valutata. Toglie valuta-skill, il nome di prima. */
   async planAgentSkill(): Promise<SyncPlan> {
     const dir = await stageAgentSkill(path.join(this.userData, 'scout', 'agent-skill'))
     const key = `skill:${AGENT_SKILL}`
@@ -515,14 +518,15 @@ export class AppService extends EventEmitter<ServiceEvents> {
           ),
           risk: 'low',
           checked: true
-        }
+        },
+        replaces: OLD_AGENT_SKILL
       }
     ])
   }
 
   private watchInbox(): void {
     const dir = inboxDir()
-    // La cartella la crea la skill valuta-skill; PolyContext solo se la skill è prevista.
+    // La cartella la crea la skill skill-evaluator; PolyContext solo se la skill è prevista.
     if (!this.settings.get().scout.agentSkill && !fsSync.existsSync(dir)) return
     try {
       fsSync.mkdirSync(dir, { recursive: true })
@@ -538,7 +542,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
   }
 
   /**
-   * Le richieste di valuta-skill (~/.polycontext/inbox/*.json): ogni richiesta diventa un piano di installazione
+   * Le richieste di skill-evaluator (~/.polycontext/inbox/*.json): ogni richiesta diventa un piano di installazione
    * nel pannello di Poly, senza agente. Le skill si scaricano in quarantena; si installano solo con un clic.
    */
   processInbox(): Promise<void> {
@@ -593,8 +597,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
     const who = r.from === 'codex' ? 'Codex' : r.from === 'claude-code' ? 'Claude Code' : r.from
     const where = project ? tr(` per ${path.basename(project)}`, ` for ${path.basename(project)}`) : ''
     const note = tr(
-      `Richiesta di ${who} (skill valuta-skill)${where}: ${r.skills.length === 1 ? '1 skill valutata' : `${r.skills.length} skill valutate`}. Il rischio nella scheda lo calcola PolyContext.`,
-      `Request from ${who} (valuta-skill skill)${where}: ${r.skills.length === 1 ? '1 skill evaluated' : `${r.skills.length} skills evaluated`}. The risk in the card is computed by PolyContext.`
+      `Richiesta di ${who} (skill ${AGENT_SKILL})${where}: ${r.skills.length === 1 ? '1 skill valutata' : `${r.skills.length} skill valutate`}. Il rischio nella scheda lo calcola PolyContext.`,
+      `Request from ${who} (${AGENT_SKILL} skill)${where}: ${r.skills.length === 1 ? '1 skill evaluated' : `${r.skills.length} skills evaluated`}. The risk in the card is computed by PolyContext.`
     )
     if (!requests.length) {
       this.copilot.addExternal(`${note}\n${problems.join('\n')}`)

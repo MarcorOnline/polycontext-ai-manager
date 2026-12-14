@@ -6,7 +6,7 @@ import { PlanModal } from './SyncView'
 export type AgentSkillState = { state: 'missing' | 'current' | 'outdated'; enabled: boolean }
 
 /**
- * La skill valuta-skill per Claude Code e Codex: stato nell'archivio e piano per installarla o aggiornarla.
+ * La skill skill-evaluator per Claude Code e Codex: stato nell'archivio e piano per installarla o aggiornarla.
  * Il piano si apre in anteprima e si applica solo con Applica; onAnswered parte quando il piano si chiude, applicato o no.
  */
 export function useAgentSkill(onAnswered?: (installed: boolean) => void) {
@@ -49,7 +49,7 @@ export const agentSkillLabel = (s: AgentSkillState['state']) =>
   s === 'current' ? tr('installata e aggiornata', 'installed and up to date') : s === 'outdated' ? tr('installata, c’è una versione nuova', 'installed, a new version is available') : tr('non ancora installata', 'not installed yet')
 
 /**
- * Al primo avvio (o dopo l'onboarding): propone valuta-skill una volta sola, invece di lasciarla in Impostazioni.
+ * Al primo avvio (o dopo l'onboarding): propone skill-evaluator una volta sola, invece di lasciarla in Impostazioni.
  * Qualunque risposta (Non ora, Annulla sul piano, Applica) la segna come data: poi resta nella scheda del valutatore.
  */
 export function AgentSkillOffer({ onDone }: { onDone: () => void }) {
@@ -69,8 +69,8 @@ export function AgentSkillOffer({ onDone }: { onDone: () => void }) {
         <h3>{update ? tr('Aggiorna il valutatore di skill negli agenti', 'Update the skill evaluator in the agents') : tr('Il valutatore di skill anche in Claude Code e Codex', 'The skill evaluator in Claude Code and Codex too')}</h3>
         <p>
           {tr(
-            'Quando chiedi a Claude Code o a Codex di installare una skill trovata in rete, con «valuta-skill» la valutano prima (a cosa serve, se si sovrappone a quelle che hai, se è sicura) e lasciano a PolyContext la richiesta. Tu la ritrovi nel pannello di Poly come piano da approvare: niente si installa da sé.',
-            'When you ask Claude Code or Codex to install a skill found online, with “valuta-skill” they evaluate it first (what it’s for, whether it overlaps with yours, whether it’s safe) and leave the request to PolyContext. You find it in Poly’s panel as a plan to approve: nothing installs on its own.'
+            'Quando chiedi a Claude Code o a Codex di installare una skill trovata in rete, con «skill-evaluator» la valutano prima (a cosa serve, se si sovrappone a quelle che hai, se è sicura) e lasciano a PolyContext la richiesta. Tu la ritrovi nel pannello di Poly come piano da approvare: niente si installa da sé.',
+            'When you ask Claude Code or Codex to install a skill found online, with “skill-evaluator” they evaluate it first (what it’s for, whether it overlaps with yours, whether it’s safe) and leave the request to PolyContext. You find it in Poly’s panel as a plan to approve: nothing installs on its own.'
           )}
         </p>
         <p className="small muted">

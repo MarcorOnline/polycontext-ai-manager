@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { Inventory, Settings } from '../src/shared/types'
+import type { Inventory, Settings, SyncTargetId } from '../src/shared/types'
 import { DEFAULT_SETTINGS } from '../src/main/core/settings'
 import type { ResolvedPaths } from '../src/main/paths/resolver'
 import { checkSkill } from '../src/main/scout/checks'
@@ -326,6 +326,42 @@ describe('installazione', () => {
     expect(Object.values(m.repos ?? {})[0]?.on).toContain('skill:risky')
     expect((await inspect(path.join(home, '.claude', 'skills', 'risky'))).kind).toBe('missing')
   })
+
+  it('skill-evaluator prende il posto di valuta-skill: la vecchia esce da archivio, collegamenti e manifest, solo con la nuova', async () => {
+    const { stageAgentSkill, AGENT_SKILL, OLD_AGENT_SKILL } = await import('../src/main/scout/agentSkill')
+    const oldSrc = path.join(home, 'vecchia', OLD_AGENT_SKILL)
+    await fs.mkdir(oldSrc, { recursive: true })
+    await fs.writeFile(path.join(oldSrc, 'SKILL.md'), skillMd(OLD_AGENT_SKILL, 'Valuta skill'))
+    const info = (key: string) => ({ key, title: key, risk: 'low' as const, checked: true })
+    const old = await engine.planInstall([{ req: { key: `skill:${OLD_AGENT_SKILL}`, sourcePath: oldSrc, targets: ['claude', 'agents'] }, from: 'PolyContext', info: info(`skill:${OLD_AGENT_SKILL}`) }])
+    expect((await engine.apply(old.id, old.actions.map((a) => a.id))).failed).toEqual([])
+    const oldSsot = path.join(home, 'polycontext', 'skills', OLD_AGENT_SKILL)
+    const oldLinks = [path.join(home, '.claude', 'skills', OLD_AGENT_SKILL), path.join(home, '.agents', 'skills', OLD_AGENT_SKILL)]
+    expect(await pointsTo(oldLinks[0], oldSsot)).toBe(true)
+
+    const dir = await stageAgentSkill(path.join(home, 'userData', 'scout', 'agent-skill'), home)
+    const key = `skill:${AGENT_SKILL}`
+    const item = { req: { key, sourcePath: dir, targets: ['claude', 'agents'] as SyncTargetId[] }, from: 'PolyContext', info: info(key), replaces: OLD_AGENT_SKILL }
+    const p = await engine.planInstall([item])
+    const retire = p.actions.filter((a) => a.op === 'retire')
+    expect(retire.map((a) => a.path).sort()).toEqual([...oldLinks, oldSsot].sort())
+    expect(retire.every((a) => a.itemKey === key)).toBe(true)
+
+    // Senza l'adozione della nuova, la vecchia resta.
+    const r1 = await engine.apply(p.id, retire.map((a) => a.id))
+    expect(r1.skipped).toHaveLength(3)
+    expect(await pointsTo(oldLinks[0], oldSsot)).toBe(true)
+
+    const p2 = await engine.planInstall([item])
+    expect((await engine.apply(p2.id, p2.actions.map((a) => a.id))).failed).toEqual([])
+    for (const l of [...oldLinks, oldSsot]) expect((await inspect(l)).kind).toBe('missing')
+    const m = (await loadManifest(settings.ssotPath))!
+    expect(m.skills[OLD_AGENT_SKILL]).toBeUndefined()
+    expect(m.skills[AGENT_SKILL]).toEqual({ targets: ['claude', 'agents'] })
+    expect(await pointsTo(path.join(home, '.claude', 'skills', AGENT_SKILL), path.join(home, 'polycontext', 'skills', AGENT_SKILL))).toBe(true)
+    // Una seconda volta non c'è più niente da togliere.
+    expect((await engine.planInstall([item])).actions.some((a) => a.op === 'retire')).toBe(false)
+  })
 })
 
 describe('strumenti del copilota', () => {
@@ -442,7 +478,7 @@ describe('SkillSpector, video e richieste degli agenti', () => {
     }
   })
 
-  it('valuta-skill: la proposta all’avvio vale una volta; impostazioni vecchie senza il campo la ripropongono', async () => {
+  it('skill-evaluator: la proposta all’avvio vale una volta; impostazioni vecchie senza il campo la ripropongono', async () => {
     const { SettingsStore } = await import('../src/main/core/settings')
     const file = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'pc-offer-')), 'settings.json')
     const store = new SettingsStore(file)
@@ -454,10 +490,10 @@ describe('SkillSpector, video e richieste degli agenti', () => {
     await fs.rm(path.dirname(file), { recursive: true, force: true })
   })
 
-  it('valuta-skill: testo con la inbox; le richieste si accettano solo nella forma attesa', async () => {
+  it('skill-evaluator: testo con la inbox; le richieste si accettano solo nella forma attesa', async () => {
     const { agentSkillText, parseInbox } = await import('../src/main/scout/agentSkill')
     const t = agentSkillText('C:/Users/u')
-    expect(t).toMatch(/^---\nname: valuta-skill\ndescription: /)
+    expect(t).toMatch(/^---\nname: skill-evaluator\ndescription: /)
     expect(t).toContain('C:/Users/u/.polycontext/inbox/')
     const r = parseInbox(
       'x.json',

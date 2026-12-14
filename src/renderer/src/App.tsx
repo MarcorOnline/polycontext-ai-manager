@@ -60,7 +60,7 @@ export function App() {
   const [copilot, setCopilot] = useState<boolean>()
   const [draft, setDraft] = useState<{ text: string; n: number }>()
   const [signal, setSignal] = useState<CopilotSignal>()
-  // valuta-skill installata ma con una versione nuova in questa app: un punto sulla voce del valutatore.
+  // skill-evaluator installata ma con una versione nuova in questa app: un punto sulla voce del valutatore.
   const [skillOutdated, setSkillOutdated] = useState(false)
 
   useEffect(() => {
@@ -123,7 +123,7 @@ export function App() {
     if (inventory && settings?.onboarded) refreshSignal()
   }, [inventory, usage, settings?.onboarded, refreshSignal])
 
-  // Una richiesta di installazione da Claude Code o Codex (skill valuta-skill): si apre il pannello di Poly, dove c'è il piano.
+  // Una richiesta di installazione da Claude Code o Codex (skill skill-evaluator): si apre il pannello di Poly, dove c'è il piano.
   useEffect(
     () =>
       window.api.onCopilot((e) => {
@@ -154,7 +154,7 @@ export function App() {
 
   if (!ctx) return <div className="boot">{tr('Caricamento…', 'Loading…')}</div>
   if (!ctx.settings.onboarded) return <Onboarding ctx={ctx} />
-  // valuta-skill si propone una volta, al primo avvio dopo l'onboarding: in Impostazioni nessuno la cercherebbe.
+  // skill-evaluator si propone una volta, al primo avvio dopo l'onboarding: in Impostazioni nessuno la cercherebbe.
   const offer = ctx.settings.scout.agentSkill && !ctx.settings.scout.agentSkillOffered
 
   return (
@@ -171,7 +171,7 @@ export function App() {
         {TABS.map((t) => (
           <button key={t.id} className={tab === t.id ? 'nav active' : 'nav'} onClick={() => goto(t.id)}>
             {t.label}
-            {t.id === 'scout' && skillOutdated && <span className="signal-dot" title={tr('C’è una versione nuova di valuta-skill', 'A new version of valuta-skill is available')} />}
+            {t.id === 'scout' && skillOutdated && <span className="signal-dot" title={tr('C’è una versione nuova di skill-evaluator', 'A new version of skill-evaluator is available')} />}
           </button>
         ))}
         <div className="side-foot">
