@@ -12,6 +12,7 @@ import { CopilotError } from './copilot/chat'
 import { AppService } from './service'
 import { Mascot } from './mascot/mascot'
 import { lang, locale, tr } from '@shared/i18n'
+import { SHELL_NAME, type ScriptShell } from '@shared/script'
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -33,11 +34,29 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(start)
 }
 
+/** La conferma del tasto Esegui: una finestra di sistema, che il renderer non può saltare. Predefinito Annulla. */
+async function confirmScript(sh: ScriptShell, code: string): Promise<boolean> {
+  const lines = code.split('\n')
+  const shown = lines.length > 40 ? [...lines.slice(0, 40), tr(`… altre ${lines.length - 40} righe, le vedi nella chat`, `… ${lines.length - 40} more lines, shown in the chat`)] : lines
+  const opts = {
+    type: 'warning' as const,
+    buttons: [tr('Annulla', 'Cancel'), tr('Esegui', 'Run')],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+    title: 'PolyContext',
+    message: tr(`Eseguire questo script ${SHELL_NAME[sh]} sul tuo PC?`, `Run this ${SHELL_NAME[sh]} script on your computer?`),
+    detail: `${shown.join('\n')}\n\n${tr('L’ha scritto l’assistente AI: parte con i tuoi permessi, dalla tua home, per al massimo 5 minuti. Eseguilo solo se sai cosa fa.', 'The AI assistant wrote it: it runs with your permissions, from your home folder, for at most 5 minutes. Run it only if you know what it does.')}`
+  }
+  const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
+  return r.response === 1
+}
+
 async function start(): Promise<void> {
   app.setAppUserModelId('dev.polycontext.manager')
   // Solo sviluppo: POLYCONTEXT_FAKE_COPILOT=1 sostituisce Claude Code con un motore finto (snapshot della UI).
   const fake = !app.isPackaged && process.env.POLYCONTEXT_FAKE_COPILOT === '1' ? (await import('./copilot/fake')).fakeCopilot((t, r, p) => service.copilot.addPlan(t, r, p), (t) => service.copilot.askSetup(t)) : undefined
-  service = new AppService(app.getPath('userData'), { version: app.getVersion(), copilot: fake, systemLanguages: app.getPreferredSystemLanguages() })
+  service = new AppService(app.getPath('userData'), { version: app.getVersion(), copilot: { confirmScript, ...fake }, systemLanguages: app.getPreferredSystemLanguages() })
   await service.init()
   registerIpc()
   forwardEvents()
@@ -297,6 +316,8 @@ function registerIpc(): void {
   ipcMain.handle('copilot:setup', (_e, cancel: unknown) => guard(() => service.copilot.setup(cancel === true)))
   // I piani proposti da Claude si applicano solo da qui: un clic dell'utente sulla scheda della chat.
   ipcMain.handle('copilot:applyPlan', (_e, id: unknown, ids: unknown) => guard(() => service.copilot.applyPlan(String(id), strings(ids))))
+  // Il tasto Esegui di un blocco di codice: controlli e conferma nel main, prima che parta qualcosa.
+  ipcMain.handle('copilot:runScript', (_e, id: unknown, lang: unknown, code: unknown) => guard(() => service.copilot.runScript(String(id), String(lang ?? ''), String(code ?? ''))))
   ipcMain.handle('copilot:discardPlan', (_e, id: unknown) => guard(() => service.copilot.discardPlan(String(id))))
   ipcMain.handle('copilot:refreshPlan', (_e, id: unknown) => guard(() => service.copilot.refreshPlan(String(id))))
   ipcMain.handle('scout:agentSkillState', () => service.agentSkillState())

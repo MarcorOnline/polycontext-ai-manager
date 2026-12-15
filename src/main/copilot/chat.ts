@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { query, type ModelInfo, type Options, type Query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import {
@@ -26,6 +27,9 @@ import { atLeast, claudeEnv, installClaude, loginClaude, probeClaude, type Claud
 import { bestCodexModels, codexModels, loginCodex, openCodex, probeCodex, spawnCodex, type CodexDriver, type SpawnCodex } from './codex'
 import { CopilotError, engineOf, listArchived, newConversation, readActive, readArchived, removeArchived, summary, writeConversation, type Conversation } from './conversations'
 import { MCP_NAME, type CopilotMcp } from './mcpServer'
+import { codeBlocks, hasExternalContent, scriptShell, type ScriptRunResult, type ScriptShell } from '@shared/script'
+import { findShell, runScript as runScriptFile } from './script'
+import type { RunResult } from '../scout/proc'
 
 export { CopilotError } from './conversations'
 
@@ -232,6 +236,10 @@ export interface CopilotDeps {
   /** Installa un programma del valutatore di skill (SkillSpector, trascrizione), su clic dell'utente. */
   installTool?: (tool: CopilotSetupTool) => Promise<void>
   applyPlan: (planId: string, actionIds: string[]) => Promise<SyncApplyResult>
+  /** Conferma dell'utente prima di eseguire uno script (nell'app una finestra di sistema). Senza, nessuno script parte. */
+  confirmScript?: (shell: ScriptShell, code: string) => Promise<boolean>
+  /** Esegue lo script; null se la shell manca. Nei test finto. */
+  execScript?: (shell: ScriptShell, code: string) => Promise<RunResult | null>
 }
 
 export interface Copilot {
@@ -264,6 +272,11 @@ export interface Copilot {
   runToolSetup(itemId: string, choice: 'install' | 'skip'): Promise<CopilotState>
   /** Solo su clic dell'utente, con le operazioni che ha spuntato. */
   applyPlan(itemId: string, actionIds: string[]): Promise<CopilotState>
+  /**
+   * Il tasto Esegui di un blocco di codice: lo script deve essere in una risposta finita della conversazione aperta,
+   * la conversazione non deve aver letto contenuti da fuori, e l'utente conferma prima che parta.
+   */
+  runScript(itemId: string, lang: string, code: string): Promise<ScriptRunResult>
   discardPlan(itemId: string): CopilotState
   /** Rifà l'anteprima scaduta con la stessa richiesta, senza passare dal motore. */
   refreshPlan(itemId: string): Promise<CopilotState>
@@ -1037,6 +1050,26 @@ export function createCopilot(deps: CopilotDeps): Copilot {
       }
       flush()
       return full()
+    },
+    async runScript(itemId, lang, code) {
+      const it = conv.items.find((i) => i.id === itemId)
+      if (!it || it.kind !== 'assistant' || !it.done || !codeBlocks(it.text).some((b) => b.lang === lang && b.code === code))
+        throw new CopilotError(tr('Questo script non è in una risposta della conversazione aperta.', 'This script is not in a reply of the open conversation.'))
+      if (hasExternalContent(conv.items))
+        throw new CopilotError(tr('Questa conversazione ha letto contenuti da fuori: copia lo script e controllalo prima di eseguirlo.', 'This conversation has read outside content: copy the script and check it before running it.'))
+      const shell = scriptShell(lang, process.platform)
+      if (!shell || !code.trim()) throw new CopilotError(tr('Questo blocco non è uno script eseguibile.', 'This block is not a runnable script.'))
+      if (!deps.confirmScript || !(await deps.confirmScript(shell, code))) return { cancelled: true, shell, code: null, out: '', err: '', timedOut: false }
+      const exec =
+        deps.execScript ??
+        (async (s: ScriptShell, c: string) => {
+          const sh = findShell(s, env())
+          return sh ? runScriptFile(sh, c, { dir: path.join(deps.dir, 'scripts'), env: env(), cwd: os.homedir() }) : null
+        })
+      deps.log(`copilota: eseguo uno script ${shell} (${code.split('\n').length} righe)`)
+      const r = await exec(shell, code)
+      if (!r) throw new CopilotError(tr(`${shell === 'bash' ? 'Bash (Git Bash)' : shell} non è installato su questo PC.`, `${shell === 'bash' ? 'Bash (Git Bash)' : shell} is not installed on this PC.`))
+      return { shell, ...r }
     },
     discardPlan(itemId) {
       const it = planItem(itemId)

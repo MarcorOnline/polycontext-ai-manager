@@ -29,6 +29,7 @@ import type {
   SyncStatus,
   UninstallRequest
 } from '../shared/types'
+import type { ScriptRunResult } from '../shared/script'
 
 /** API esposta al renderer come `window.api`. Unica dichiarazione: preload e renderer la condividono. */
 export interface PolyApi {
@@ -79,6 +80,8 @@ export interface PolyApi {
   /** Applica un piano proposto da Claude (scheda della chat), con le operazioni spuntate. */
   copilotApplyPlan(itemId: string, actionIds: string[]): Promise<CopilotState | { error: string }>
   copilotDiscardPlan(itemId: string): Promise<CopilotState | { error: string }>
+  /** Il tasto Esegui di un blocco di codice: il main controlla lo script, chiede conferma con una finestra di sistema e lo esegue. */
+  copilotRunScript(itemId: string, lang: string, code: string): Promise<ScriptRunResult | { error: string }>
   /** Rifà l'anteprima scaduta con la stessa richiesta. */
   copilotRefreshPlan(itemId: string): Promise<CopilotState | { error: string }>
   /** Richiesta di installare un programma del valutatore (SkillSpector): installa o rifiuta, su clic. */

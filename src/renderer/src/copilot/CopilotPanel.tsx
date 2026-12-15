@@ -5,6 +5,7 @@ import { ScoutForm } from './ScoutForm'
 import { PLACEHOLDER } from './prompts'
 import { checkGroup, defaultChecks, PlanChecklist, RiskConfirm, riskyChecked, toggleCheck, type PlanChecks } from '../views/SyncView'
 import { Markdown } from './Markdown'
+import { hasExternalContent } from '@shared/script'
 
 const EFFORT_LABEL: Record<CopilotEffort, string> = {
   low: tr('Basso', 'Low'),
@@ -122,6 +123,8 @@ interface PanelProps {
 
 export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, draft, projects, examples }: PanelProps) {
   const { state, setState, error, models, modelsError, call } = useCopilot()
+  // Ha letto contenuti da fuori (web, skill scaricate, video, screenshot): niente tasto Esegui.
+  const readOutside = !!state && hasExternalContent(state.items)
   const [text, setText] = useState('')
   const [scouting, setScouting] = useState(false)
   const [history, setHistory] = useState<CopilotArchived[] | null>(null)
@@ -382,7 +385,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
               </div>
             )}
             {state.items.map((i) => (
-              <Item key={i.id} item={i} call={call} checks={checksFor} locked={bulk} />
+              <Item key={i.id} item={i} call={call} checks={checksFor} locked={bulk} runnable={!readOutside} />
             ))}
             {running && <div className="cp-working muted small">{tr(`${eng.who} sta lavorando…`, `${eng.who} is working…`)}</div>}
           </>
@@ -711,7 +714,8 @@ function PlanQueue({ plans, checksFor, picked, setPicked, busy, onApply, onShow 
 }
 
 /** call assente: conversazione archiviata, in sola lettura. */
-function Item({ item, call, checks, locked }: { item: CopilotItem; call?: Call; checks?: (plan: SyncPlan) => PlanChecks; locked?: boolean }) {
+/** runnable: blocchi con il tasto Esegui (conversazione aperta senza contenuti da fuori, risposta finita). */
+function Item({ item, call, checks, locked, runnable }: { item: CopilotItem; call?: Call; checks?: (plan: SyncPlan) => PlanChecks; locked?: boolean; runnable?: boolean }) {
   const [open, setOpen] = useState(false)
   switch (item.kind) {
     case 'plan':
@@ -726,7 +730,7 @@ function Item({ item, call, checks, locked }: { item: CopilotItem; call?: Call; 
     case 'assistant':
       return (
         <div className="cp-assistant">
-          <Markdown text={item.text} />
+          <Markdown text={item.text} run={runnable && item.done ? (lang, code) => window.api.copilotRunScript(item.id, lang, code) : undefined} />
         </div>
       )
     case 'tool':

@@ -89,6 +89,7 @@ PolyContext tocca file che usi tutti i giorni, quindi segue regole rigide:
 - **L'assistente propone, PolyContext applica.** Poly gira isolato: non vede i tuoi plugin, le tue skill o i tuoi server MCP e non scrive file. Può solo proporre un piano, che compare nella chat in anteprima. Quando premi Applica, è PolyContext a eseguirlo, con il backup di ciò che cambia.
 - **I segreti non vengono salvati.** Valori di `env`, header e token sono mascherati nei log e nella UI. L'archivio contiene solo i nomi delle variabili d'ambiente.
 - **Le conversazioni non vengono lette.** Dalle cronologie delle chat prende solo i nomi delle skill, le cartelle e gli orari.
+- **Gli script partono solo dopo la tua conferma.** I blocchi di codice nella chat hanno il tasto Copia. Quelli PowerShell, Bash e cmd hanno anche Esegui, che prima mostra lo script in una finestra di conferma. Esegui non c'è nelle conversazioni in cui Poly ha letto contenuti da fuori (pagine web, skill scaricate, video, screenshot incollati): lì copi lo script e lo controlli tu.
 - **Le skill prese in rete restano in quarantena.** Si scaricano senza eseguire nulla. Una skill a rischio alto non è mai spuntata di default, e installarla lo stesso chiede una seconda conferma.
 - **I file di Orca sono in sola lettura**, come quelli di OpenCode, Cursor, GitHub Copilot e Antigravity.
 

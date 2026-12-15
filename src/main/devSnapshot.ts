@@ -186,6 +186,12 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await win.webContents.executeJavaScript(`document.querySelector('.cp-tool-line')?.click()`)
     await wait(300)
     await shot('20-assistente-risposta')
+    // Il tasto Esegui di un blocco di codice: con il finto niente conferma e niente processi, l'uscita compare sotto.
+    await click('.cp-code-bar .btn', tr('Esegui', 'Run'))
+    await wait(400)
+    await win.webContents.executeJavaScript(`document.querySelector('.cp-code-out')?.scrollIntoView({ block: 'center' })`)
+    await wait(200)
+    await shot('20a-assistente-script-eseguito')
     await win.webContents.executeJavaScript(`document.querySelector('.cp-plan')?.scrollIntoView({ block: 'center' })`)
     await wait(300)
     await shot('20b-assistente-piano')

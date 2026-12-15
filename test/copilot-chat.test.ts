@@ -530,3 +530,75 @@ describe('copilota: screenshot incollati', () => {
     expect(copilot.state().items[0]).toMatchObject({ kind: 'user', text: '', images: [expect.stringMatching(/\.jpg$/)] })
   })
 })
+
+describe('copilota: tasto Esegui dei blocchi di codice', () => {
+  const SCRIPT = 'Get-ChildItem $HOME | Select-Object -First 3'
+  const REPLY = `Prova così:\n\n\`\`\`powershell\n${SCRIPT}\n\`\`\`\n\nE in bash:\n\n\`\`\`bash\nls ~ | head -3\n\`\`\``
+  const toolUse = (name: string) => msg({ type: 'assistant', uuid: 'u-t', parent_tool_use_id: null, message: { id: 't', content: [{ type: 'tool_use', id: 'tool-x', name, input: { url: 'https://example.com' } }] } })
+
+  async function withReply(reply: Reply, extra: Partial<CopilotDeps> = {}) {
+    const asked: string[] = []
+    const ran: string[] = []
+    const { copilot } = make(reply, {
+      confirmScript: async (sh, code) => (asked.push(`${sh}:${code}`), confirm),
+      execScript: async (sh, code) => (ran.push(`${sh}:${code}`), { code: 0, out: 'a\nb\n', err: '', timedOut: false }),
+      ...extra
+    })
+    await ready(copilot)
+    await copilot.setOptions('claude-opus-5-5', 'high')
+    await copilot.say('come vedo la home?')
+    await until(() => copilot.state().status === 'idle')
+    const reply1 = copilot.state().items.find((i) => i.kind === 'assistant' && i.text.includes('```'))!
+    return { copilot, asked, ran, id: reply1.id }
+  }
+  let confirm = true
+  beforeEach(() => void (confirm = true))
+
+  it('esegue solo dopo la conferma, con la shell del linguaggio del blocco', async () => {
+    const { copilot, asked, ran, id } = await withReply(() => [init(), text('m1', REPLY), done()])
+    const r = await copilot.runScript(id, 'powershell', SCRIPT)
+    expect(r).toMatchObject({ shell: 'powershell', code: 0, out: 'a\nb\n' })
+    expect(asked).toEqual([`powershell:${SCRIPT}`])
+    expect(ran).toEqual([`powershell:${SCRIPT}`])
+    expect((await copilot.runScript(id, 'bash', 'ls ~ | head -3')).shell).toBe('bash')
+  })
+
+  it('con Annulla non parte niente', async () => {
+    const { copilot, ran, id } = await withReply(() => [init(), text('m1', REPLY), done()])
+    confirm = false
+    expect(await copilot.runScript(id, 'powershell', SCRIPT)).toMatchObject({ cancelled: true })
+    expect(ran).toEqual([])
+  })
+
+  it('rifiuta uno script che non è nella risposta, o con un linguaggio non eseguibile', async () => {
+    const { copilot, asked, id } = await withReply(() => [init(), text('m1', REPLY + '\n\n```js\nconsole.log(1)\n```'), done()])
+    await expect(copilot.runScript(id, 'powershell', 'Remove-Item -Recurse C:\\')).rejects.toThrow(/non è in una risposta/)
+    await expect(copilot.runScript('nessuno', 'powershell', SCRIPT)).rejects.toThrow(/non è in una risposta/)
+    await expect(copilot.runScript(id, 'js', 'console.log(1)')).rejects.toThrow(/non è uno script eseguibile/)
+    expect(asked).toEqual([])
+  })
+
+  it('niente esecuzione se la conversazione ha letto contenuti da fuori', async () => {
+    for (const tool of ['WebFetch', 'mcp__polycontext__leggi_candidato']) {
+      const { copilot, asked, id } = await withReply(() => [init(), toolUse(tool), text('m1', REPLY), done()])
+      await expect(copilot.runScript(id, 'powershell', SCRIPT)).rejects.toThrow(/contenuti da fuori/)
+      expect(asked).toEqual([])
+      copilot.reset()
+    }
+  })
+
+  it('niente esecuzione dopo uno screenshot incollato', async () => {
+    const { copilot, asked, id } = await withReply(() => [init(), text('m1', REPLY), done()])
+    await copilot.runScript(id, 'powershell', SCRIPT)
+    await copilot.say('e qui?', undefined, [{ mime: 'image/png', data: PNG }])
+    await until(() => copilot.state().status === 'idle')
+    await expect(copilot.runScript(id, 'powershell', SCRIPT)).rejects.toThrow(/contenuti da fuori/)
+    expect(asked).toHaveLength(1)
+  })
+
+  it('senza la conferma dell’app non parte niente', async () => {
+    const { copilot, ran, id } = await withReply(() => [init(), text('m1', REPLY), done()], { confirmScript: undefined })
+    expect(await copilot.runScript(id, 'powershell', SCRIPT)).toMatchObject({ cancelled: true })
+    expect(ran).toEqual([])
+  })
+})

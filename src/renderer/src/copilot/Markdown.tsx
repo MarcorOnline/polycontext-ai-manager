@@ -1,6 +1,69 @@
 // Un renderer markdown piccolo e sicuro, che costruisce elementi React (niente HTML grezzo).
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { tr } from '@shared/i18n'
+import { fenceLang, scriptShell, SHELL_NAME, type ScriptRunResult } from '@shared/script'
 
+/** Esegue uno script di un blocco: il main controlla, chiede conferma ed esegue. Assente: niente tasto Esegui. */
+export type RunScript = (lang: string, code: string) => Promise<ScriptRunResult | { error: string }>
+
+const platform = navigator.userAgent.includes('Windows') ? 'win32' : navigator.userAgent.includes('Mac') ? 'darwin' : 'linux'
+
+function CodeBlock({ code, lang, run }: { code: string; lang: string; run?: RunScript }) {
+  const [copied, setCopied] = useState(false)
+  const [running, setRunning] = useState(false)
+  const [result, setResult] = useState<ScriptRunResult | { error: string } | null>(null)
+  const shell = run ? scriptShell(lang, platform) : null
+  const copy = () => {
+    navigator.clipboard.writeText(code).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    }, () => {})
+  }
+  const exec = async () => {
+    if (!run) return
+    setRunning(true)
+    try {
+      const r = await run(lang, code)
+      if (!('cancelled' in r && r.cancelled)) setResult(r)
+    } catch (e) {
+      setResult({ error: (e as Error).message })
+    } finally {
+      setRunning(false)
+    }
+  }
+  const output = result && !('error' in result) ? [result.out.trimEnd(), result.err.trimEnd()].filter(Boolean).join('\n') : ''
+  return (
+    <div className="cp-code-wrap">
+      <div className="cp-code-bar">
+        <span className="cp-code-lang">{lang}</span>
+        <span className="cp-code-actions">
+          {shell && (
+            <button type="button" className="btn small ghost" onClick={() => void exec()} disabled={running || !code.trim()} title={tr(`Esegui con ${SHELL_NAME[shell]}, dopo una conferma`, `Run with ${SHELL_NAME[shell]}, after a confirmation`)}>
+              {running ? tr('In esecuzione…', 'Running…') : tr('Esegui', 'Run')}
+            </button>
+          )}
+          <button type="button" className="btn small ghost" onClick={copy} disabled={!code}>
+            {copied ? tr('Copiato', 'Copied') : tr('Copia', 'Copy')}
+          </button>
+        </span>
+      </div>
+      <pre className="cp-code"><code>{code}</code></pre>
+      {result && 'error' in result && <div className="cp-code-out err">{result.error}</div>}
+      {result && !('error' in result) && (
+        <div className={`cp-code-out${result.code === 0 && !result.timedOut ? '' : ' err'}`}>
+          <div className="cp-code-status">
+            {result.timedOut
+              ? tr('Fermato dopo 5 minuti', 'Stopped after 5 minutes')
+              : result.code === 0
+                ? tr('Eseguito', 'Done')
+                : tr(`Uscito con codice ${result.code ?? '?'}`, `Exited with code ${result.code ?? '?'}`)}
+          </div>
+          {output && <pre>{output}</pre>}
+        </div>
+      )}
+    </div>
+  )
+}
 
 const INLINE = /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)\s]+\))/
 
@@ -25,7 +88,7 @@ const isTableSep = (l: string) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?
 const cells = (l: string) => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim())
 const BLOCK_START = /^(\s*```|#{1,6}\s|\s*[-*+]\s|\s*\d+[.)]\s|\s*\|)/
 
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text, run }: { text: string; run?: RunScript }) {
   const lines = text.split('\n')
   const out: ReactNode[] = []
   let i = 0
@@ -35,11 +98,12 @@ export function Markdown({ text }: { text: string }) {
     if (!line.trim()) { i++; continue }
 
     if (/^\s*```/.test(line)) {
+      const lang = fenceLang(line)
       const code: string[] = []
       i++
       while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++])
       i++ // la chiusura (può mancare mentre il testo arriva)
-      out.push(<pre key={key} className="cp-code"><code>{code.join('\n')}</code></pre>)
+      out.push(<CodeBlock key={key} code={code.join('\n')} lang={lang} run={run} />)
       continue
     }
 

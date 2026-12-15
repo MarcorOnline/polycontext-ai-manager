@@ -89,6 +89,7 @@ PolyContext touches files you use every day, so it follows strict rules:
 - **The assistant proposes, PolyContext applies.** Poly runs isolated: it doesn't see your plugins, skills or MCP servers and doesn't write files. It can only propose a plan, which appears in the chat as a preview. When you press Apply, PolyContext carries it out, backing up whatever changes.
 - **Secrets are never stored.** `env` values, headers and tokens are masked in logs and in the UI. The library holds only environment variable names.
 - **Conversations are never read.** From chat histories it takes only skill names, folders and timestamps.
+- **Scripts run only after you confirm.** Code blocks in the chat have a Copy button. PowerShell, Bash and cmd blocks also have Run, which shows the script in a confirmation dialog first. Run is not offered in conversations where Poly read outside content (web pages, downloaded skills, videos, pasted screenshots): there you copy the script and check it yourself.
 - **Skills from the web stay in quarantine.** They are downloaded without running anything. A high-risk skill is never ticked by default, and installing it anyway asks for a second confirmation.
 - **Orca's files are read-only**, and so are those of OpenCode, Cursor, GitHub Copilot and Antigravity.
 

@@ -16,7 +16,13 @@ const ANSWER = [
   '| `docx` | ≈ 2.400 | no |',
   '| `pdf` | ≈ 1.900 | sì, 4 sessioni |',
   '',
-  'Ti ho preparato il piano per spegnere `docx` per l’utente: lo vedi qui sopra, in anteprima.'
+  'Ti ho preparato il piano per spegnere `docx` per l’utente: lo vedi qui sopra, in anteprima.',
+  '',
+  'Per vedere quanto pesa la cartella delle skill:',
+  '',
+  '```powershell',
+  '(Get-ChildItem "$env:USERPROFILE\\.claude\\skills" -Recurse -File | Measure-Object Length -Sum).Sum / 1KB',
+  '```'
 ].join('\n')
 
 const PLAN_TITLE = 'Spegni docx per l’utente'
@@ -74,7 +80,13 @@ const fakeRulesPlan = (): SyncPlan => ({
 const IMAGE_ANSWER = [
   'Nello screenshot vedo tre skill consigliate: **commit-coach**, **turbo-setup** e **pdf-tools**.',
   '',
-  'La terza ce l’hai già (`pdf`, usata 12 volte nell’ultimo mese). Per le altre due mi serve il repo: se mi incolli il link le scarico in quarantena e le valuto.'
+  'La terza ce l’hai già (`pdf`, usata 12 volte nell’ultimo mese). Per le altre due mi serve il repo: se mi incolli il link le scarico in quarantena e le valuto.',
+  '',
+  'Intanto puoi vedere quelle che hai già con:',
+  '',
+  '```powershell',
+  'Get-ChildItem "$env:USERPROFILE\\.claude\\skills" -Directory | Select-Object Name',
+  '```'
 ].join('\n')
 
 const SCOUT_ANSWER = [
@@ -200,6 +212,9 @@ export function fakeCopilot(addPlan?: AddPlan, askSetup?: AskSetup): Partial<Cop
     installTool: async () => {
       throw new Error('motore finto: niente installazioni')
     },
-    startMcp: async () => ({ url: 'http://127.0.0.1:0/mcp', token: 'finto', close: async () => undefined })
+    startMcp: async () => ({ url: 'http://127.0.0.1:0/mcp', token: 'finto', close: async () => undefined }),
+    // Il tasto Esegui: niente finestra di conferma e niente processi, un'uscita scritta qui.
+    confirmScript: async () => true,
+    execScript: async () => ({ code: 0, out: '1843,27\n', err: '', timedOut: false })
   }
 }
