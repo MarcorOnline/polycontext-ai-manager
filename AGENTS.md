@@ -25,7 +25,7 @@ Solo in sviluppo (ignorate nell'app installata):
 ## Branch e release
 
 - Si sviluppa su `develop`; ogni push lì e ogni pull request passano da typecheck e test (`.github/workflows/ci.yml`).
-- `main` riceve solo i merge da `develop` pronti per uscire. Ogni push su `main` pubblica su GitHub la release per la versione di `package.json` (`.github/workflows/release.yml`), se il tag `v<versione>` non esiste già: per una release nuova alza prima la versione. La release ha l'installer Windows (runner Windows, dopo typecheck e test) e il dmg universal per macOS (runner macOS, firma ad-hoc, non notarizzato: `electron-builder.yml`).
+- `main` riceve solo i merge da `develop` pronti per uscire. Ogni push su `main` pubblica su GitHub la release per la versione di `package.json` (`.github/workflows/release.yml`), se il tag `v<versione>` non esiste già: per una release nuova alza prima la versione. La release ha l'installer Windows (runner Windows, dopo typecheck e test) e il dmg universal per macOS (runner macOS Intel `macos-15-intel`, perché quelli arm64 restavano senza capacità; firma ad-hoc, non notarizzato: `electron-builder.yml`). Se il job mac viene annullato senza passi, è la coda di GitHub: si rilancia con `gh run rerun <id> --failed`.
 
 ## Regole
 
