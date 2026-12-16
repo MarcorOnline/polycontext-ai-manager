@@ -132,8 +132,8 @@ export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
           )}
           <p className="muted small">
             {tr(
-              'Divergente: stesso nome, contenuto diverso. Duplicato: copie identiche che la stessa app carica due volte (le copie di app o account diversi non contano). Collegato: junction o symlink verso la stessa sorgente.',
-              'Diverged: same name, different content. Duplicate: identical copies the same app loads twice (copies in different apps or accounts don’t count). Linked: junction or symlink to the same source.'
+              'Divergente: stesso nome, contenuto diverso, e almeno una copia da allineare a mano (non conta lo stesso nome fra skill di claude.ai, incluse con Codex o dei plugin). Duplicato: copie identiche che la stessa app carica due volte (le copie di app o account diversi non contano). Collegato: junction o symlink verso la stessa sorgente.',
+              'Diverged: same name, different content, and at least one copy to align by hand (the same name across claude.ai skills, skills bundled with Codex or plugins doesn’t count). Duplicate: identical copies the same app loads twice (copies in different apps or accounts don’t count). Linked: junction or symlink to the same source.'
             )}
           </p>
         </div>

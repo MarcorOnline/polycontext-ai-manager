@@ -21,6 +21,9 @@ function withoutAccount(p: string, account: string): string {
   return at < 0 ? n : `${n.slice(0, at)}${path.sep}*${path.sep}${n.slice(at + seg.length)}`
 }
 
+/** Copia che non si modifica a mano: la riscrive chi la distribuisce (sync di claude.ai, skill incluse con Codex, cache dei plugin). */
+const managed = (i: Instance): boolean => i.kind === 'plugin' || i.source === 'claude.ai' || i.source === 'system' || !!i.source?.startsWith('plugin:')
+
 export interface SkillToggle {
   name?: string
   path?: string
@@ -256,8 +259,11 @@ export class Collector {
       const hashes = new Set(copies.map((i) => i.contentHash))
       let status: EntityStatus = 'ok'
       if (copies.length > 1) {
-        if (hashes.size > 1) status = 'divergent'
-        else if (this.loadedTwice(insts)) status = 'duplicate'
+        const twice = this.loadedTwice(insts)
+        // Copie che aggiorna il fornitore (claude.ai, incluse con Codex, plugin): se sono tutte così, nomi uguali
+        // in app diverse sono prodotti diversi e non c'è niente da allineare. Divergono solo se la stessa app le carica insieme.
+        if (hashes.size > 1) status = twice || copies.some((i) => !managed(i)) ? 'divergent' : 'ok'
+        else if (twice) status = 'duplicate'
         // Copie identiche in app diverse (o in progetti diversi): ognuna ne carica una, nessun doppione in contesto.
         else if (reals.size === 1) status = 'linked'
       }

@@ -120,6 +120,20 @@ describe('collector: stati delle entità', () => {
     expect(e.same.status).toBe('duplicate')
     // Due copie spente non si caricano: non sono doppioni.
     expect(e.off.status).toBe('ok')
+
+    // Divergenza fra copie che aggiorna il fornitore (claude.ai, plugin): solo se la stessa app le carica insieme.
+    const c2 = new Collector(d)
+    const ai = path.join(d, 'ai')
+    const plug = path.join(d, 'plug')
+    await skill(path.join(ai, 'pdf'), 'pdf', 'Anthropic')
+    await skill(path.join(plug, 'pdf'), 'pdf', 'OpenAI')
+    await c2.skillsDir(ai, c2.location('ai', 'ai', 'user', ai, ['claude']), { source: 'claude.ai' })
+    await c2.skillsDir(plug, c2.location('plug', 'plug', 'user', plug, ['codex']), { source: 'plugin:pdf@openai' })
+    expect(c2.entities().find((x) => x.name === 'pdf')?.status).toBe('ok')
+    const own = path.join(d, 'own')
+    await skill(path.join(own, 'pdf'), 'pdf', 'a mano')
+    await c2.skillsDir(own, c2.location('own', 'own', 'user', own, ['codex']))
+    expect(c2.entities().find((x) => x.name === 'pdf')?.status).toBe('divergent')
     expect(e.diff.status).toBe('divergent')
     expect(e.same.apps.sort()).toEqual(['claude', 'codex', 'opencode'])
     expect(e.off.apps).toEqual([])

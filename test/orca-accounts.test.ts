@@ -37,6 +37,9 @@ describe('account e profili di Orca', () => {
     // Codex Desktop: confronto fra app diverse, come prima.
     await skill(path.join(home, '.codex', 'skills', '.system'), 'imagegen')
     await skill(path.join(home, '.codex', 'skills', '.system'), 'openai-docs', 'versione di Codex')
+    // Una copia a mano, diversa da quelle incluse: questa si può allineare.
+    await skill(path.join(codexAcc('a1'), 'skills', '.system'), 'a-mano', 'versione inclusa')
+    await skill(path.join(home, '.codex', 'skills'), 'a-mano', 'versione a mano')
     const paths: ResolvedPaths = {
       platform: process.platform,
       home,
@@ -59,16 +62,20 @@ describe('account e profili di Orca', () => {
     expect(status('foo')).toBe('duplicate')
   })
 
-  it('fra app diverse le copie identiche non sono doppioni, quelle diverse restano divergenti', () => {
+  it('fra app diverse le copie identiche non sono doppioni', () => {
     // Codex Desktop legge ~/.codex, Orca la home dell'account: nessuna sessione le carica insieme.
     expect(status('imagegen')).toBe('ok')
-    expect(status('openai-docs')).toBe('divergent')
+  })
+
+  it('divergente solo se c’è una copia a mano: le versioni incluse diverse fra app non lo sono', () => {
+    expect(status('openai-docs')).toBe('ok')
+    expect(status('a-mano')).toBe('divergent')
   })
 
   it('i token di una skill presente in più account si contano una volta', () => {
     const codex = appBudget(inv, new Map(), 'orca-codex')
-    // a1, l'account più pesante: skill-installer, imagegen, openai-docs e le due copie di foo.
-    expect(codex.byKind.skill.count).toBe(5)
+    // a1, l'account più pesante: skill-installer, imagegen, openai-docs, a-mano e le due copie di foo.
+    expect(codex.byKind.skill.count).toBe(6)
     expect(codex.items.every((i) => i.loc.account === 'a1')).toBe(true)
     const claude = appBudget(inv, new Map(), 'orca-claude')
     expect(claude.byKind.skill.count).toBe(1)
