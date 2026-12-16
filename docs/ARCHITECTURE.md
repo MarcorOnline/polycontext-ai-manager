@@ -18,9 +18,9 @@ Controllo completo su skill, plugin, istruzioni e server MCP visti da Claude Des
 - **Instance**: un elemento trovato in una location: skill, server MCP, file istruzioni, plugin. Porta hash del contenuto, percorso reale (risolti junction e symlink), stato attivo o disattivo, peso in token.
 - **Entity**: le istanze raggruppate per tipo e nome. Lo stato dell'entità deriva dal confronto delle istanze:
   - `collegato`: più percorsi, stesso percorso reale (junction o symlink);
-  - `duplicato`: copie fisiche con lo stesso hash;
-  - `divergente`: stesso nome, contenuto diverso;
-  - `ok`: istanza unica.
+  - `duplicato`: copie fisiche accese con lo stesso hash che la stessa sessione carica insieme: stessa app (gli strumenti in sola lettura tengono la prima per nome, quindi non contano), stesso account di Orca o una copia senza account, non due progetti diversi (`loadedTwice` in `collector.ts`);
+  - `divergente`: stesso nome, contenuto diverso, in qualunque app;
+  - `ok`: istanza unica, oppure copie identiche che nessuna sessione carica insieme (es. lo stesso plugin nella cache di Codex Desktop e in quella di un account Codex di Orca).
 
   La stessa copia in account diversi di Orca (stesso posto nella home, stesso hash) conta una volta sola: non rende l'entità duplicata. Il conto del contesto di Orca · Claude e Orca · Codex (`appBudget`) si fa un account alla volta: i totali sono quelli dell'account che carica di più, e «caricata due volte» vale solo dentro la stessa home.
 - **Visibilità**: le app di un'entità sono l'unione dei consumatori delle sue location attive.

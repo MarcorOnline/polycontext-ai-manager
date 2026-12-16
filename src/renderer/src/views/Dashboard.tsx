@@ -132,8 +132,8 @@ export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
           )}
           <p className="muted small">
             {tr(
-              'Divergente: stesso nome, contenuto diverso. Duplicato: copie identiche in più cartelle. Collegato: junction o symlink verso la stessa sorgente.',
-              'Diverged: same name, different content. Duplicate: identical copies in several folders. Linked: junction or symlink to the same source.'
+              'Divergente: stesso nome, contenuto diverso. Duplicato: copie identiche che la stessa app carica due volte (le copie di app o account diversi non contano). Collegato: junction o symlink verso la stessa sorgente.',
+              'Diverged: same name, different content. Duplicate: identical copies the same app loads twice (copies in different apps or accounts don’t count). Linked: junction or symlink to the same source.'
             )}
           </p>
         </div>

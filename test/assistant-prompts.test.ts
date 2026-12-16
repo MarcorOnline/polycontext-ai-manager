@@ -75,7 +75,7 @@ describe('assistente AI: domande iniziali', () => {
     const s = starters({ inv, profiles: new Map() })
     expect(s[0]).toMatch(/^«pdf» ha contenuti diversi fra Claude Desktop: quale versione tengo\?$/)
     expect(s.some((x) => /Claude Desktop carica 430 token a inizio sessione, più di tutte le altre/.test(x))).toBe(true)
-    expect(s).toContain('«review» è copiato identico in più cartelle: conviene unificarlo?')
+    expect(s).toContain('«review» è caricato due volte dalla stessa app: quale copia tengo?')
     expect(s.length).toBeLessThanOrEqual(4)
   })
 

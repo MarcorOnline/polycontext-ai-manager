@@ -105,13 +105,23 @@ describe('collector: stati delle entità', () => {
     await skill(path.join(other, 'diff'), 'diff', 'desc B')
     await skill(path.join(other, 'off'), 'off', 'desc O')
 
+    // Codex carica sia ~/.codex/skills sia ~/.agents/skills: lì la stessa skill c'è due volte.
+    const agents = path.join(d, 'agents')
+    await skill(path.join(agents, 'same'), 'same', 'desc S')
+    await skill(path.join(agents, 'off'), 'off', 'desc O')
+
     await c.skillsDir(src, L('a', src, ['claude']))
     await c.skillsDir(other, L('b', other, ['codex']), { toggles: [{ name: 'off', enabled: false }] })
+    // Solo fra app diverse: ognuna carica la sua copia, nessun doppione in contesto.
+    expect(Object.fromEntries(c.entities().map((x) => [x.name, x.status])).same).toBe('ok')
+    await c.skillsDir(agents, L('c', agents, ['codex', 'opencode']), { toggles: [{ name: 'off', enabled: false }] })
     const e = Object.fromEntries(c.entities().map((x) => [x.name, x]))
     expect(e.linked.status).toBe('linked')
     expect(e.same.status).toBe('duplicate')
+    // Due copie spente non si caricano: non sono doppioni.
+    expect(e.off.status).toBe('ok')
     expect(e.diff.status).toBe('divergent')
-    expect(e.same.apps.sort()).toEqual(['claude', 'codex'])
+    expect(e.same.apps.sort()).toEqual(['claude', 'codex', 'opencode'])
     expect(e.off.apps).toEqual([])
     expect(c.instances.find((i) => i.name === 'linked' && i.locationId === 'b')?.linked).toBe(true)
   })

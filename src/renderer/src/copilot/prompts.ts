@@ -153,8 +153,8 @@ export function starters({ inv, profiles, usage }: PromptData): string[] {
   if (project) out.push(tr(`Cosa mi suggerisci per ${project}, il progetto che uso di più?`, `What do you suggest for ${project}, the project I use the most?`))
 
   const dup = inv.entities.filter((e) => e.status === 'duplicate')
-  if (dup.length === 1) out.push(tr(`«${dup[0].name}» è copiato identico in più cartelle: conviene unificarlo?`, `“${dup[0].name}” is copied identically in several folders: should I unify it?`))
-  else if (dup.length) out.push(tr(`Conviene unificare i ${dup.length} elementi copiati identici in più cartelle?`, `Should I unify the ${dup.length} items copied identically in several folders?`))
+  if (dup.length === 1) out.push(tr(`«${dup[0].name}» è caricato due volte dalla stessa app: quale copia tengo?`, `“${dup[0].name}” is loaded twice by the same app: which copy should I keep?`))
+  else if (dup.length) out.push(tr(`Quali copie tengo dei ${dup.length} elementi caricati due volte dalla stessa app?`, `Which copies should I keep of the ${dup.length} items loaded twice by the same app?`))
 
   if (!out.length)
     out.push(
@@ -202,12 +202,12 @@ const STATUS_TEXT: Partial<Record<EntityStatus, { one: string; what: string; ask
     ]
   },
   duplicate: {
-    one: tr('un elemento duplicato (copie identiche in più cartelle)', 'one duplicate item (identical copies in several folders)'),
-    what: tr('elementi duplicati (copie identiche in più cartelle)', 'duplicate items (identical copies in several folders)'),
+    one: tr('un elemento duplicato (copie identiche che la stessa app carica due volte)', 'one duplicate item (identical copies the same app loads twice)'),
+    what: tr('elementi duplicati (copie identiche che la stessa app carica due volte)', 'duplicate items (identical copies the same app loads twice)'),
     ask: [
       tr(
-        'Dimmi quali conviene portare nell’archivio di PolyContext e collegare, al posto delle copie, e quali lasciare come sono.',
-        'Tell me which ones to bring into the PolyContext library and link instead of the copies, and which to leave as they are.'
+        'Per ognuno dimmi da dove arrivano le copie che la stessa app carica insieme e quale conviene tenere.',
+        'For each one tell me where the copies the same app loads together come from and which one to keep.'
       ),
       tr('Aspetta che ti dica quali sistemare prima di preparare i piani.', 'Wait for me to tell you which ones to fix before preparing the plans.')
     ]
@@ -248,8 +248,8 @@ export function askEntity(inv: Inventory, e: Entity): string {
           `${k.the} “${e.name}” ${k.is} divergent: ${copies.length} copies with the same name and different content.`
         )
       : tr(
-          `${k.the} «${e.name}» ${k.has} ${copies.length} copie identiche in cartelle diverse.`,
-          `${k.the} “${e.name}” ${k.has} ${copies.length} identical copies in different folders.`
+          `${k.the} «${e.name}» ${k.has} ${copies.length} copie identiche, e la stessa app ne carica più di una.`,
+          `${k.the} “${e.name}” ${k.has} ${copies.length} identical copies, and the same app loads more than one.`
         )
   const ask =
     e.status === 'divergent'
@@ -258,8 +258,8 @@ export function askEntity(inv: Inventory, e: Entity): string {
           'Compare the copies, tell me how they differ and which one to keep. Then prepare the plan to align them.'
         )
       : tr(
-          'Dimmi se conviene portarlo nell’archivio di PolyContext e collegare le cartelle, invece di tenere le copie. Se sì, preparami il piano.',
-          'Tell me whether to bring it into the PolyContext library and link the folders, instead of keeping the copies. If so, prepare the plan.'
+          'Dimmi quali copie carica la stessa app e quale conviene tenere. Poi preparami il piano per togliere le altre.',
+          'Tell me which copies the same app loads and which one to keep. Then prepare the plan to remove the others.'
         )
   return [head, tr('Copie:', 'Copies:'), bullets(copies), '', ask].join('\n')
 }

@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { CODEX_BUNDLED_OFF, CODEX_SKILL_OFF, type AppId, type Entity, type EntityStatus, type Instance, type ItemKind, type Level, type Location, type McpServerDef, type ScanIssue, type TokenWeight } from '@shared/types'
+import { CODEX_BUNDLED_OFF, CODEX_SKILL_OFF, isToolApp, type AppId, type Entity, type EntityStatus, type Instance, type ItemKind, type Level, type Location, type McpServerDef, type ScanIssue, type TokenWeight } from '@shared/types'
 import { contentHash, exists, isDir, linkInfo, normalize, readText, sha256 } from '../core/fsutil'
 import { maskDef } from '../core/secrets'
 import { addWeights, estimateWeight } from '../core/tokens'
@@ -203,6 +203,34 @@ export class Collector {
     return inst
   }
 
+  /**
+   * Doppione vero: due copie accese, da posti diversi, che la stessa sessione carica insieme.
+   * Stessa app (gli strumenti in sola lettura tengono la prima per nome), stesso account di Orca
+   * o una copia senza account, e non due progetti diversi.
+   */
+  private loadedTwice(insts: Instance[]): boolean {
+    const on = insts
+      .filter((i) => i.enabled)
+      .map((i) => {
+        const loc = this.locations.get(i.locationId)
+        return {
+          where: i.kind === 'mcp' ? i.id : normalize(i.realPath).toLowerCase(),
+          apps: new Set((loc?.consumers ?? []).filter((a) => !isToolApp(a))),
+          account: loc?.account,
+          project: loc?.level === 'project' ? loc.project?.toLowerCase() : undefined
+        }
+      })
+    return on.some((a, n) =>
+      on.slice(n + 1).some(
+        (b) =>
+          a.where !== b.where &&
+          [...a.apps].some((x) => b.apps.has(x)) &&
+          (!a.account || !b.account || a.account === b.account) &&
+          (!a.project || !b.project || a.project === b.project)
+      )
+    )
+  }
+
   /** Raggruppa le istanze in entità e calcola lo stato. */
   entities(): Entity[] {
     const groups = new Map<string, Instance[]>()
@@ -229,8 +257,9 @@ export class Collector {
       let status: EntityStatus = 'ok'
       if (copies.length > 1) {
         if (hashes.size > 1) status = 'divergent'
-        else if (reals.size > 1) status = 'duplicate'
-        else status = 'linked'
+        else if (this.loadedTwice(insts)) status = 'duplicate'
+        // Copie identiche in app diverse (o in progetti diversi): ognuna ne carica una, nessun doppione in contesto.
+        else if (reals.size === 1) status = 'linked'
       }
       const apps = new Set<AppId>()
       for (const i of insts) if (i.enabled) for (const a of this.locations.get(i.locationId)?.consumers ?? []) apps.add(a)

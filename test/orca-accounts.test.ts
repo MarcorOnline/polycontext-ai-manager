@@ -59,8 +59,9 @@ describe('account e profili di Orca', () => {
     expect(status('foo')).toBe('duplicate')
   })
 
-  it('fra app diverse non cambia nulla', () => {
-    expect(status('imagegen')).toBe('duplicate')
+  it('fra app diverse le copie identiche non sono doppioni, quelle diverse restano divergenti', () => {
+    // Codex Desktop legge ~/.codex, Orca la home dell'account: nessuna sessione le carica insieme.
+    expect(status('imagegen')).toBe('ok')
     expect(status('openai-docs')).toBe('divergent')
   })
 
