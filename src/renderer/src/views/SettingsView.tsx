@@ -195,7 +195,8 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
             </span>
           </label>
           <label className="check wide">
-            <input type="checkbox" checked={s.copilot.autoApply} onChange={(e) => void save({ copilot: { ...s.copilot, autoApply: e.target.checked } })} />
+            {/* Solo la chiave cambiata: il main fonde `copilot`, e modello e ragionamento scelti nel pannello di Poly restano. */}
+            <input type="checkbox" checked={s.copilot.autoApply} onChange={(e) => void save({ copilot: { autoApply: e.target.checked } as Settings['copilot'] })} />
             {tr('Applica senza chiedere i piani a basso rischio', 'Apply low-risk plans without asking')}
           </label>
         </div>

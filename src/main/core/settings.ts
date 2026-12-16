@@ -17,8 +17,8 @@ export const DEFAULT_SETTINGS: Settings = {
   ssotPath: path.join(os.homedir(), 'polycontext'),
   sync: { watch: true, autoRealign: true, notify: true },
   // Motore, modello e ragionamento si scelgono nella chat del copilota, dai modelli che offre il motore installato.
-  // Applicare senza chiedere i piani a basso rischio è una scelta dell'utente: spenta finché non la accende.
-  copilot: { engine: 'claude', model: null, effort: null, autoApply: false },
+  // I piani a basso rischio si applicano senza chiedere (decisione di Marco: l'app parte a piena potenza); chi non li vuole spegne l'impostazione.
+  copilot: { engine: 'claude', model: null, effort: null, autoApply: true },
   mascot: true,
   language: 'auto',
   scout: { videoCookies: '', agentSkill: true, agentSkillOffered: false }
@@ -37,7 +37,7 @@ function sanitize(raw: Settings): Settings {
       engine: COPILOT_ENGINES.includes(s.copilot.engine as CopilotEngine) ? s.copilot.engine : 'claude',
       model: typeof s.copilot.model === 'string' && s.copilot.model ? s.copilot.model : null,
       effort,
-      autoApply: s.copilot.autoApply === true
+      autoApply: s.copilot.autoApply !== false
     },
     ssotPath: path.resolve(s.ssotPath || DEFAULT_SETTINGS.ssotPath),
     projectRoots: uniq(s.projectRoots.map((r) => path.resolve(r))),
@@ -57,6 +57,12 @@ function sanitize(raw: Settings): Settings {
   }
 }
 
+/**
+ * Formato del file. Dal 2 `copilot.autoApply: false` è una scelta dell'utente: la 0.8.6 lo salvava come default,
+ * quindi nei file di prima l'applicazione automatica si riaccende.
+ */
+const FORMAT = 2
+
 export class SettingsStore {
   private current: Settings = DEFAULT_SETTINGS
 
@@ -64,8 +70,9 @@ export class SettingsStore {
 
   async load(): Promise<Settings> {
     try {
-      const raw = JSON.parse(await fs.readFile(this.file, 'utf8')) as Partial<Settings>
-      this.current = sanitize({ ...DEFAULT_SETTINGS, ...raw, copilot: { ...DEFAULT_SETTINGS.copilot, ...(raw.copilot ?? {}) }, sync: { ...DEFAULT_SETTINGS.sync, ...(raw.sync ?? {}) }, scout: { ...DEFAULT_SETTINGS.scout, ...(raw.scout ?? {}) } })
+      const raw = JSON.parse(await fs.readFile(this.file, 'utf8')) as Partial<Settings> & { format?: number }
+      const old = (raw.format ?? 1) < FORMAT ? { autoApply: true } : {}
+      this.current = sanitize({ ...DEFAULT_SETTINGS, ...raw, copilot: { ...DEFAULT_SETTINGS.copilot, ...(raw.copilot ?? {}), ...old }, sync: { ...DEFAULT_SETTINGS.sync, ...(raw.sync ?? {}) }, scout: { ...DEFAULT_SETTINGS.scout, ...(raw.scout ?? {}) } })
     } catch {
       this.current = { ...DEFAULT_SETTINGS }
     }
@@ -80,7 +87,7 @@ export class SettingsStore {
     const prev = this.current
     this.current = sanitize({ ...prev, ...patch, copilot: { ...prev.copilot, ...(patch.copilot ?? {}) }, sync: { ...prev.sync, ...(patch.sync ?? {}) }, scout: { ...prev.scout, ...(patch.scout ?? {}) } })
     await fs.mkdir(path.dirname(this.file), { recursive: true })
-    await fs.writeFile(this.file, JSON.stringify(this.current, null, 2))
+    await fs.writeFile(this.file, JSON.stringify({ ...this.current, format: FORMAT }, null, 2))
     return { prev, next: this.current }
   }
 }

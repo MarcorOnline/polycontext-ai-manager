@@ -370,14 +370,14 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
                     The AI assistant is the <b>{eng.app}</b> installed on this computer, with your sign-in. It reads what PolyContext has found and the configuration files
                     (with secrets masked), and can search the web. It changes nothing on its own: if you ask for a change it prepares a plan, which you preview here with
                     the diff and apply yourself, with a backup.
-                    {state.options.autoApply && ' Low-risk plans are applied right away, as you chose in Settings: Undo puts things back.'}
+                    {state.options.autoApply && ' Low-risk plans are applied right away (you can turn this off in Settings): Undo puts things back.'}
                   </p>
                 ) : (
                   <p>
                     L’assistente AI è il <b>{eng.app}</b> installato su questo computer, con il tuo accesso. Legge quello che PolyContext ha rilevato e i file di
                     configurazione (con i segreti mascherati), e può cercare sul web. Non modifica nulla da sé: se gli chiedi una modifica prepara un piano, che vedi qui in
                     anteprima con il diff e applichi tu, con il backup.
-                    {state.options.autoApply && ' I piani a basso rischio li applica subito, come hai scelto nelle Impostazioni: Annulla rimette le cose com’erano.'}
+                    {state.options.autoApply && ' I piani a basso rischio li applica subito (si spegne dalle Impostazioni): Annulla rimette le cose com’erano.'}
                   </p>
                 )}
                 <div className="cp-starters">

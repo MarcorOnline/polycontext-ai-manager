@@ -1,0 +1,33 @@
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { SettingsStore } from '../src/main/core/settings'
+
+const fileWith = async (content: unknown) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-settings-'))
+  const file = path.join(dir, 'settings.json')
+  if (content !== undefined) await fs.writeFile(file, JSON.stringify(content))
+  return file
+}
+
+describe('applicazione automatica dei piani a basso rischio', () => {
+  it('è accesa al primo avvio e con le impostazioni di prima', async () => {
+    expect((await new SettingsStore(await fileWith(undefined)).load()).copilot.autoApply).toBe(true)
+    // 0.8.5: la chiave non c'era.
+    expect((await new SettingsStore(await fileWith({ onboarded: true, copilot: { engine: 'claude', model: 'opus' } })).load()).copilot.autoApply).toBe(true)
+    // 0.8.6: false era il default salvato, non una scelta.
+    expect((await new SettingsStore(await fileWith({ onboarded: true, copilot: { engine: 'claude', model: 'opus', autoApply: false } })).load()).copilot.autoApply).toBe(true)
+  })
+
+  it('resta spenta se l’utente la spegne', async () => {
+    const file = await fileWith({ onboarded: true, copilot: { engine: 'claude', model: 'opus', autoApply: false } })
+    const store = new SettingsStore(file)
+    await store.load()
+    await store.update({ copilot: { ...store.get().copilot, autoApply: false } })
+    expect(JSON.parse(await fs.readFile(file, 'utf8'))).toMatchObject({ format: 2, copilot: { autoApply: false } })
+    expect((await new SettingsStore(file).load()).copilot.autoApply).toBe(false)
+    await store.update({ copilot: { ...store.get().copilot, autoApply: true } })
+    expect((await new SettingsStore(file).load()).copilot.autoApply).toBe(true)
+  })
+})

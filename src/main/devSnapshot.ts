@@ -151,6 +151,16 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   // Assistente AI, solo con il motore finto (POLYCONTEXT_FAKE_COPILOT=1): con quello vero partirebbe Claude Code.
   // Con il finto il pannello è aperto dall'avvio, con Opus preselezionato e le domande calcolate dall'inventario.
   if (process.env.POLYCONTEXT_FAKE_COPILOT === '1') {
+    // L'applicazione automatica è accesa di default: si spegne da Impostazioni finché i piani finti devono restare da decidere (fino a 20n).
+    const autoApply = async (on: boolean) => {
+      await click('.nav', tr('Impostazioni', 'Settings'))
+      await wait(400)
+      await win.webContents.executeJavaScript(
+        `(() => { const l = [...document.querySelectorAll('label.check')].find((x) => x.textContent.includes(${JSON.stringify(tr('Applica senza chiedere', 'Apply low-risk plans'))})); const i = l?.querySelector('input'); if (i && i.checked !== ${on}) i.click(); l?.scrollIntoView({ block: 'center' }) })()`
+      )
+      await wait(400)
+    }
+    await autoApply(false)
     await click('.nav', 'Dashboard')
     // Il segnale locale arriva dopo suggerimenti e candidati.
     await win.webContents.executeJavaScript(`new Promise((r) => { const t = Date.now(); const f = () => (document.querySelector('.cp-signal.worth') || Date.now() - t > 15000 ? r(null) : setTimeout(f, 200)); f() })`)
@@ -264,15 +274,7 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await win.webContents.executeJavaScript(`[...document.querySelectorAll('.cp-plan')].at(-1)?.scrollIntoView({ block: 'start' })`)
     await wait(300)
     await shot('20n-modifica-diff')
-    // L'applicazione automatica, accesa da Impostazioni: il piano dopo è già applicato, con Annulla.
-    const autoApply = async (on: boolean) => {
-      await click('.nav', tr('Impostazioni', 'Settings'))
-      await wait(400)
-      await win.webContents.executeJavaScript(
-        `(() => { const l = [...document.querySelectorAll('label.check')].find((x) => x.textContent.includes(${JSON.stringify(tr('Applica senza chiedere', 'Apply low-risk plans'))})); const i = l?.querySelector('input'); if (i && i.checked !== ${on}) i.click(); l?.scrollIntoView({ block: 'center' }) })()`
-      )
-      await wait(400)
-    }
+    // L'applicazione automatica, riaccesa da Impostazioni: il piano dopo è già applicato, con Annulla.
     await autoApply(true)
     await shot('20o-impostazione-applica-senza-chiedere')
     await click('.nav', 'Dashboard')
