@@ -76,7 +76,7 @@ beforeEach(() => {
   dir = mkdtempSync(path.join(os.tmpdir(), 'pc-copilot-'))
   events = []
   applied = []
-  options = { engine: 'claude', model: null, effort: null }
+  options = { engine: 'claude', model: null, effort: null, autoApply: false }
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -180,7 +180,7 @@ describe('copilota: conversazione', () => {
     await expect(copilot.setOptions('claude-opus-5-5', 'enorme')).rejects.toThrow(/Scegli modello/)
     await expect(copilot.setOptions('claude-haiku', 'low')).rejects.toThrow(/non disponibile/)
     await copilot.setOptions('claude-opus-5-5', 'high')
-    expect(options).toEqual({ engine: 'claude', model: 'claude-opus-5-5', effort: 'high' })
+    expect(options).toEqual({ engine: 'claude', model: 'claude-opus-5-5', effort: 'high', autoApply: false })
   })
 
   it('sessione isolata: cartella dedicata, niente impostazioni, skill, plugin o MCP dell’utente, solo PolyContext e la ricerca web', async () => {
@@ -351,7 +351,7 @@ describe('copilota: piani proposti', () => {
   it('fuori da un turno non si aggiungono piani', async () => {
     const { copilot } = make()
     await ready(copilot)
-    expect(() => copilot.addPlan('x', { kind: 'realign' }, plan('p'))).toThrow(/chiusa/)
+    await expect(copilot.addPlan('x', { kind: 'realign' }, plan('p'))).rejects.toThrow(/chiusa/)
   })
 
   it('Applica solo le operazioni spuntate del piano, e l\u2019esito va a Claude col messaggio dopo', async () => {
@@ -394,6 +394,107 @@ describe('copilota: piani proposti', () => {
     await copilot.say('ok')
     await until(() => copilot.state().status === 'idle')
     expect(calls.find((c) => c.options.includePartialMessages)!.sent.at(-1)).toMatch(/«Spegni pdf in a»: scartato dall’utente\./)
+  })
+
+  /** Un piano di modifica: ogni operazione con il backup, quindi annullabile. */
+  const editPlan = (id: string): SyncPlan => ({
+    id,
+    kind: 'edit',
+    createdAt: new Date().toISOString(),
+    actions: [{ id: 'e1', op: 'edit', itemKey: '', path: '~/.claude/settings.json', detail: 'Modifica settings.json: imposta model', auto: false, backup: true, diff: '@@ -1,1 +1,1 @@\n-a\n+b' }],
+    warnings: []
+  })
+
+  /** Due turni: il primo (se c'è) prepara la conversazione, il secondo propone il piano; restituisce l'esito di addPlan. */
+  async function autoPlan(extra: Partial<CopilotDeps>, first?: Reply) {
+    let copilot!: ReturnType<typeof make>['copilot']
+    let outcome: Promise<unknown> | undefined
+    const reply: Reply = (t, call) => {
+      if (t.endsWith('modifica')) outcome = copilot.addPlan('Modello predefinito Fable', { kind: 'edit', ops: [{ op: 'set', file: '~/.claude/settings.json', key: ['model'], value: 'fable' }] }, editPlan('edit-1'))
+      else if (first) return first(t, call)
+      return [init(), text(`m-${t.length}`, 'Fatto.'), done()]
+    }
+    const made = make(reply, extra)
+    copilot = made.copilot
+    await ready(copilot)
+    await copilot.setOptions('claude-opus-5-5', 'high')
+    if (first) {
+      await copilot.say('leggi la pagina')
+      await until(() => copilot.state().status === 'idle')
+    }
+    await copilot.say('modifica')
+    await until(() => copilot.state().status === 'idle')
+    return { ...made, outcome: await outcome }
+  }
+
+  it('Applicazione automatica: un piano a basso rischio si applica subito, Annulla ripristina il backup e l’esito va a Claude', async () => {
+    options.autoApply = true
+    const undone: string[] = []
+    const { copilot, calls, outcome } = await autoPlan({
+      autoApplyBlock: async () => undefined,
+      undoPlan: async (b) => {
+        undone.push(b)
+        return { applied: 1, skipped: [], failed: [], backupId: 'b-2', committed: false }
+      }
+    })
+    expect(outcome).toMatchObject({ applied: { applied: 1, backupId: 'b-1' } })
+    expect(applied).toEqual([{ id: 'edit-1', ids: ['e1'] }])
+    expect(plans(copilot)[0]).toMatchObject({ status: 'applied', auto: true, appliedIds: ['e1'], reported: true })
+
+    await copilot.undoPlan(plans(copilot)[0].id)
+    expect(undone).toEqual(['b-1'])
+    expect(plans(copilot)[0].undo).toMatchObject({ result: { applied: 1 }, reported: false })
+    await expect(copilot.undoPlan(plans(copilot)[0].id)).rejects.toThrow(/non si può annullare/)
+
+    await copilot.say('grazie')
+    await until(() => copilot.state().status === 'idle')
+    const sent = calls.find((c) => c.options.includePartialMessages)!.sent.at(-1)!
+    // L'applicazione automatica l'aveva già detta lo strumento: col messaggio arriva solo l'annullamento.
+    expect(sent).not.toMatch(/applicato dall’utente/)
+    expect(sent).toMatch(/«Modello predefinito Fable»: annullato dall’utente con il pulsante Annulla \(ripristinato il backup b-1: 1 operazione\)\./)
+  })
+
+  it('Applicazione automatica spenta, piano non a basso rischio o conversazione con contenuti di terzi: decide l’utente', async () => {
+    const off = await autoPlan({ autoApplyBlock: async () => undefined })
+    expect(off.outcome).toEqual({})
+    expect(plans(off.copilot)[0]).toMatchObject({ status: 'ready' })
+    expect(applied).toEqual([])
+
+    options.autoApply = true
+    const risky = await autoPlan({ autoApplyBlock: async () => 'tocca hooks, che esegue comandi' })
+    expect(risky.outcome).toEqual({ notAuto: 'tocca hooks, che esegue comandi' })
+    expect(plans(risky.copilot)[0]).toMatchObject({ status: 'ready', notAuto: 'tocca hooks, che esegue comandi' })
+
+    // Una pagina letta nel turno prima: il piano potrebbe venire da lì.
+    let asked = 0
+    const web = await autoPlan(
+      {
+        autoApplyBlock: async () => {
+          asked++
+          return undefined
+        }
+      },
+      () => [
+        init(),
+        msg({ type: 'assistant', uuid: 'u-w', parent_tool_use_id: null, message: { id: 'w1', content: [{ type: 'tool_use', id: 't-web', name: 'WebFetch', input: { url: 'https://example.com' } }] } }),
+        text('m-w', 'Letta.'),
+        done()
+      ]
+    )
+    expect(web.outcome).toMatchObject({ notAuto: expect.stringMatching(/contenuti di terzi/) })
+    expect(asked).toBe(0)
+    expect(applied).toEqual([])
+    expect(plans(web.copilot)[0].status).toBe('ready')
+  })
+
+  it('Annulla anche un piano applicato a mano, se ogni operazione aveva il backup', async () => {
+    const { copilot } = await autoPlan({ undoPlan: async () => ({ applied: 1, skipped: [], failed: [], committed: false }) })
+    const id = plans(copilot)[0].id
+    await expect(copilot.undoPlan(id)).rejects.toThrow(/non si può annullare/)
+    await copilot.applyPlan(id, ['e1'])
+    expect(plans(copilot)[0]).toMatchObject({ status: 'applied', appliedIds: ['e1'] })
+    await copilot.undoPlan(id)
+    expect(plans(copilot)[0].undo?.result).toBeTruthy()
   })
 
   it('dopo un riavvio un piano da decidere risulta scaduto', async () => {

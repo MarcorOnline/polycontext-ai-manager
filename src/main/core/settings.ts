@@ -17,7 +17,8 @@ export const DEFAULT_SETTINGS: Settings = {
   ssotPath: path.join(os.homedir(), 'polycontext'),
   sync: { watch: true, autoRealign: true, notify: true },
   // Motore, modello e ragionamento si scelgono nella chat del copilota, dai modelli che offre il motore installato.
-  copilot: { engine: 'claude', model: null, effort: null },
+  // Applicare senza chiedere i piani a basso rischio è una scelta dell'utente: spenta finché non la accende.
+  copilot: { engine: 'claude', model: null, effort: null, autoApply: false },
   mascot: true,
   language: 'auto',
   scout: { videoCookies: '', agentSkill: true, agentSkillOffered: false }
@@ -35,7 +36,8 @@ function sanitize(raw: Settings): Settings {
     copilot: {
       engine: COPILOT_ENGINES.includes(s.copilot.engine as CopilotEngine) ? s.copilot.engine : 'claude',
       model: typeof s.copilot.model === 'string' && s.copilot.model ? s.copilot.model : null,
-      effort
+      effort,
+      autoApply: s.copilot.autoApply === true
     },
     ssotPath: path.resolve(s.ssotPath || DEFAULT_SETTINGS.ssotPath),
     projectRoots: uniq(s.projectRoots.map((r) => path.resolve(r))),

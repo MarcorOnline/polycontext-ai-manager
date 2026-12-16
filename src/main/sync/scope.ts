@@ -67,6 +67,10 @@ export type RepoEdit =
   | { kind: 'toml'; file: string; keys: [string, string]; value: Json | undefined; exclude?: ExcludeRef }
   /** Voce [[skills.config]] di Codex per nome: enabled undefined la toglie (src/main/sync/userDefaults.ts). */
   | { kind: 'skillToggle'; file: string; name: string; enabled: boolean | undefined }
+  /** Chiave di un file di configurazione (ripristino di proponi_modifica): value { v } la imposta, assente la toglie. */
+  | { kind: 'doc'; file: string; key: string[]; value?: { v: unknown } }
+  /** Il file intero (ripristino di proponi_modifica): text assente lo toglie. */
+  | { kind: 'text'; file: string; text?: string }
 
 export interface PlannedEdit {
   /** repo: file del repo o voce del progetto; trust: fiducia di Codex; user: default a livello utente. */

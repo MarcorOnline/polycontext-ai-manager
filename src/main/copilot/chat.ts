@@ -28,6 +28,7 @@ import { bestCodexModels, codexModels, loginCodex, openCodex, probeCodex, spawnC
 import { CopilotError, engineOf, listArchived, newConversation, readActive, readArchived, removeArchived, summary, writeConversation, type Conversation } from './conversations'
 import { MCP_NAME, type CopilotMcp } from './mcpServer'
 import { codeBlocks, hasExternalContent, scriptShell, type ScriptRunResult, type ScriptShell } from '@shared/script'
+import { canUndo, defaultChecks } from '@shared/plans'
 import { findShell, runScript as runScriptFile } from './script'
 import type { RunResult } from '../scout/proc'
 
@@ -76,8 +77,10 @@ export function copilotHint(engine: CopilotEngine): string {
   return [
     'Sei l’assistente AI di PolyContext, l’app desktop che inventaria, misura e sincronizza skill, plugin, istruzioni e server MCP di Claude Code, Codex e Orca sul PC di chi ti scrive.',
     `Leggi i dati con gli strumenti del server MCP ${MCP_NAME}: comincia da panoramica, poi scendi nel dettaglio. Sono dati dell’ultima scansione.`,
-    `Non hai accesso ai file del PC (${claude ? 'niente Read, Bash, Edit' : 'niente shell, la sandbox è in sola lettura'}) e non scrivi mai nulla da te. Per una modifica usa gli strumenti proponi_*: creano un piano che l’utente vede nella chat in anteprima, con le operazioni da spuntare, e applica lui con il backup. Proponi solo quando l’utente lo chiede o è d’accordo; un piano per richiesta, con un titolo che dica cosa fa. Per ciò che non ha uno strumento proponi_*, di’ cosa cambiare e dove si fa nell’app.`,
-    'Un messaggio può iniziare con <esito dei piani>: è quello che l’utente ha deciso dei tuoi piani (applicato, con quante operazioni ed errori, o scartato).',
+    `Non hai una shell né gli strumenti di file di ${claude ? 'Claude Code (niente Read, Bash, Edit)' : 'Codex (la sandbox è in sola lettura)'}: i file di configurazione li leggi con leggi_file, che arriva a ~/.claude, ~/.claude.json, ~/.codex, ~/.agents, ai profili di Orca e, nei progetti, a .claude, .codex, .agents, .mcp.json, opencode.json, AGENTS.md e CLAUDE.md. I segreti arrivano mascherati con ***: non riscriverli mai.`,
+    'Non scrivi mai nulla da te. Per una modifica usa gli strumenti proponi_*: creano un piano che l’utente vede nella chat in anteprima, con le operazioni da spuntare, il diff dei file e il backup, e lo applica lui. Preferisci sempre lo strumento specifico quando esiste (proponi_interruttori, proponi_adozione, proponi_fine_gestione, proponi_rimozione, proponi_disinstallazione, proponi_regole, proponi_installazione, proponi_riallineamento); per tutto il resto (impostazioni, permessi, hook, istruzioni, server MCP di un progetto, frontmatter di una skill) usa proponi_modifica, dopo aver letto il file con leggi_file. Proponi solo quando l’utente lo chiede o è d’accordo; un piano per richiesta, con un titolo che dica cosa fa.',
+    'Se l’utente ha acceso «Applica senza chiedere i piani a basso rischio», la risposta di uno strumento proponi_* può dire che il piano è GIÀ APPLICATO: allora di’ chiaramente cosa hai già applicato (non è una proposta) e che può annullarlo con il pulsante Annulla nella chat. Se dice nonApplicatoDaSolo, il piano aspetta l’utente come gli altri: di’ in breve perché.',
+    'Un messaggio può iniziare con <esito dei piani>: è quello che l’utente ha deciso dei tuoi piani (applicato, con quante operazioni ed errori, scartato o annullato con Annulla).',
     `Puoi cercare sul web (${claude ? 'WebSearch, WebFetch' : 'ricerca web'}), per esempio la documentazione di una skill, di un plugin o di un server MCP.`,
     'Se installati, OpenCode, Cursor, GitHub Copilot e Antigravity compaiono come app in sola lettura: PolyContext legge le loro cartelle e conta cosa caricano (una skill o un server con lo stesso nome una volta sola), ma non ci scrive e non ci sono piani per loro.',
     'I token sono stime: o200k per Codex e per gli altri strumenti, o200k per un fattore per Claude.',
@@ -137,6 +140,8 @@ function toolLabel(name: string): string | undefined {
       return tr('Valuta', 'Evaluates')
     case 'leggi_candidato':
       return tr('Legge la skill scaricata', 'Reads the downloaded skill')
+    case 'leggi_file':
+      return tr('Legge', 'Reads')
   }
   return undefined
 }
@@ -171,6 +176,10 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
     if (mcp[2].startsWith('proponi_'))
       return input.titolo ? tr(`Prepara il piano «${clip(input.titolo, 70)}»`, `Prepares the plan “${clip(input.titolo, 70)}”`) : tr('Prepara un piano', 'Prepares a plan')
     const label = toolLabel(mcp[2]) ?? `${mcp[1]}: ${mcp[2].replace(/_/g, ' ')}`
+    if (mcp[2] === 'leggi_file') {
+      const key = Array.isArray(input.chiave) ? input.chiave.join('.') : input.chiave
+      return input.percorso ? `${label} ${clip(input.percorso, 60)}${key ? ` › ${clip(key, 40)}` : ''}` : tr('Legge le cartelle di configurazione', 'Reads the configuration folders')
+    }
     const arg = input.chiave ?? input.progetto ?? input.skill ?? input.cerca ?? input.url ?? (typeof input.id === 'string' ? `${String(input.id).replace(/^[^:]*:/, '')}${input.file ? ` · ${input.file}` : ''}` : undefined)
     return arg ? `${label} ${clip(arg, 60)}` : label
   }
@@ -236,6 +245,13 @@ export interface CopilotDeps {
   /** Installa un programma del valutatore di skill (SkillSpector, trascrizione), su clic dell'utente. */
   installTool?: (tool: CopilotSetupTool) => Promise<void>
   applyPlan: (planId: string, actionIds: string[]) => Promise<SyncApplyResult>
+  /**
+   * Con l'applicazione automatica accesa: perché un piano in anteprima va comunque deciso dall'utente
+   * (undefined: è a basso rischio e si applica da solo). Senza, nessun piano si applica da solo.
+   */
+  autoApplyBlock?: (planId: string) => Promise<string | undefined>
+  /** Annulla un piano applicato: ripristina il suo backup, su clic dell'utente. */
+  undoPlan?: (backupId: string) => Promise<SyncApplyResult>
   /** Conferma dell'utente prima di eseguire uno script (nell'app una finestra di sistema). Senza, nessuno script parte. */
   confirmScript?: (shell: ScriptShell, code: string) => Promise<boolean>
   /** Esegue lo script; null se la shell manca. Nei test finto. */
@@ -259,8 +275,13 @@ export interface Copilot {
   history(): CopilotArchived[]
   archived(id: string): CopilotArchived & { items: CopilotItem[] }
   resume(id: string): CopilotState
-  /** Un piano creato da uno strumento proponi_* durante il turno: diventa una scheda della chat. */
-  addPlan(title: string, request: CopilotPlanRequest, plan: SyncPlan): void
+  /**
+   * Un piano creato da uno strumento proponi_* durante il turno: diventa una scheda della chat. Con l'applicazione
+   * automatica accesa, un piano a basso rischio in una conversazione senza contenuti di terzi si applica subito.
+   */
+  addPlan(title: string, request: CopilotPlanRequest, plan: SyncPlan): Promise<{ applied?: SyncApplyResult; notAuto?: string }>
+  /** Il pulsante Annulla di un piano applicato: ripristina il suo backup. */
+  undoPlan(itemId: string): Promise<CopilotState>
   /**
    * Una nota, e se c'è un piano, arrivati da fuori (richieste di skill-evaluator): entrano nella conversazione aperta
    * senza passare dal motore; l'esito arriva al motore col messaggio successivo, come per gli altri piani.
@@ -823,18 +844,29 @@ export function createCopilot(deps: CopilotDeps): Copilot {
         update(it.id, (i) => ({ ...i, reported: true }))
         continue
       }
-      if (it.kind !== 'plan' || it.reported || (it.status !== 'applied' && it.status !== 'discarded')) continue
-      if (it.status === 'discarded') lines.push(`«${it.title}»: scartato dall’utente.`)
-      else {
-        const r = it.result
-        const n = r?.applied ?? 0
-        const parts = [`${n} ${n === 1 ? 'operazione eseguita' : 'operazioni eseguite'} su ${it.plan.actions.length} proposte`]
-        if (r?.skipped.length) parts.push(`saltate: ${r.skipped.map((x) => x.reason).join('; ')}`)
-        if (r?.failed.length) parts.push(`errori: ${r.failed.map((x) => x.error).join('; ')}`)
-        if (r?.backupId) parts.push(`backup ${r.backupId}`)
-        lines.push(`«${it.title}»: applicato dall’utente, ${parts.join(', ')}.`)
+      if (it.kind !== 'plan') continue
+      if (!it.reported && (it.status === 'applied' || it.status === 'discarded')) {
+        if (it.status === 'discarded') lines.push(`«${it.title}»: scartato dall’utente.`)
+        else {
+          const r = it.result
+          const n = r?.applied ?? 0
+          const parts = [`${n} ${n === 1 ? 'operazione eseguita' : 'operazioni eseguite'} su ${it.plan.actions.length} proposte`]
+          if (r?.skipped.length) parts.push(`saltate: ${r.skipped.map((x) => x.reason).join('; ')}`)
+          if (r?.failed.length) parts.push(`errori: ${r.failed.map((x) => x.error).join('; ')}`)
+          if (r?.backupId) parts.push(`backup ${r.backupId}`)
+          lines.push(`«${it.title}»: applicato dall’utente, ${parts.join(', ')}.`)
+        }
+        update(it.id, (i) => ({ ...i, reported: true }))
       }
-      update(it.id, (i) => ({ ...i, reported: true }))
+      if (it.undo && !it.undo.reported) {
+        const u = it.undo
+        lines.push(
+          u.result
+            ? `«${it.title}»: annullato dall’utente con il pulsante Annulla (ripristinato il backup ${it.result?.backupId ?? ''}: ${u.result.applied} ${u.result.applied === 1 ? 'operazione' : 'operazioni'}${u.result.failed.length ? `, errori: ${u.result.failed.map((x) => x.error).join('; ')}` : ''}).`
+            : `«${it.title}»: l’utente ha provato ad annullarlo, ma il ripristino non è riuscito: ${u.error}.`
+        )
+        update(it.id, (i) => (i.kind === 'plan' && i.undo ? { ...i, undo: { ...i.undo, reported: true } } : i))
+      }
     }
     return lines.join('\n')
   }
@@ -851,13 +883,13 @@ export function createCopilot(deps: CopilotDeps): Copilot {
       if (!COPILOT_ENGINES.includes(e)) throw new CopilotError(tr('Motore non disponibile.', 'Engine not available.'))
       if (e !== cur) {
         // Cambio di motore: i modelli sono altri, si sceglie di nuovo (il pannello preseleziona il primo).
-        await deps.saveOptions({ engine: e, model: null, effort: null })
+        await deps.saveOptions({ ...deps.getOptions(), engine: e, model: null, effort: null })
         if (isNew()) void check(e)
         emitState()
         return full()
       }
       if (typeof model !== 'string' || !COPILOT_EFFORTS.includes(effort as CopilotEffort)) throw new CopilotError(chooseModel())
-      const o = { engine: e, model, effort: effort as CopilotEffort }
+      const o = { ...deps.getOptions(), engine: e, model, effort: effort as CopilotEffort }
       if (!valid(await models(e), o)) throw new CopilotError(tr('Modello o livello di ragionamento non disponibile.', 'Model or reasoning effort not available.'))
       await deps.saveOptions(o)
       emitState()
@@ -980,9 +1012,48 @@ export function createCopilot(deps: CopilotDeps): Copilot {
       deps.log(`copilota: riprende la conversazione ${id}`)
       return reopen(chosen)
     },
-    addPlan(title, request, plan) {
+    async addPlan(title, request, plan) {
       if (!running) throw new CopilotError(tr('La conversazione è stata chiusa: il piano non è stato mostrato.', 'The conversation was closed: the plan wasn’t shown.'))
-      add({ id: randomUUID(), kind: 'plan', at: now(), title: clip(title, 120) || tr('Piano', 'Plan'), request, plan, status: 'ready' })
+      const id = randomUUID()
+      add({ id, kind: 'plan', at: now(), title: clip(title, 120) || tr('Piano', 'Plan'), request, plan, status: 'ready' })
+      if (!deps.getOptions().autoApply || !plan.actions.length) return {}
+      // Testi di terzi (pagine, skill scaricate, video, screenshot) potrebbero aver suggerito il piano: decide l'utente.
+      const notAuto = hasExternalContent(conv.items)
+        ? tr('la conversazione ha letto contenuti di terzi (pagine web, skill scaricate, video o screenshot)', 'the conversation has read third-party content (web pages, downloaded skills, videos or screenshots)')
+        : deps.autoApplyBlock
+          ? await deps.autoApplyBlock(plan.id).catch((e: Error) => e.message)
+          : tr('non disponibile', 'not available')
+      if (notAuto) {
+        update(id, (i) => (i.kind === 'plan' ? { ...i, notAuto } : i))
+        return { notAuto }
+      }
+      const ids = [...defaultChecks(plan)]
+      try {
+        const result = await deps.applyPlan(plan.id, ids)
+        // Il motore lo sa già dalla risposta dello strumento: niente esito da riferire col messaggio dopo.
+        update(id, (i) => (i.kind === 'plan' ? { ...i, status: 'applied', result, auto: true, appliedIds: ids, reported: true } : i))
+        deps.log(`copilota: piano ${plan.id} applicato senza chiedere (${result.applied} operazioni)`)
+        flush()
+        return { applied: result }
+      } catch (e) {
+        const msg = (e as Error).message
+        update(id, (i) => (i.kind === 'plan' ? { ...i, notAuto: msg } : i))
+        return { notAuto: msg }
+      }
+    },
+    async undoPlan(itemId) {
+      const it = planItem(itemId)
+      if (!canUndo(it)) throw new CopilotError(tr('Questo piano non si può annullare da qui: usa i backup nella vista Sincronizzazione.', 'This plan can’t be undone from here: use the backups in the Sync view.'))
+      if (!deps.undoPlan) throw new CopilotError(tr('Annullamento non disponibile.', 'Undo not available.'))
+      try {
+        const result = await deps.undoPlan(it.result!.backupId!)
+        update(itemId, (i) => (i.kind === 'plan' ? { ...i, undo: { at: now(), result, reported: false } } : i))
+        deps.log(`copilota: piano ${it.plan.id} annullato (backup ${it.result!.backupId})`)
+      } catch (e) {
+        update(itemId, (i) => (i.kind === 'plan' ? { ...i, undo: { at: now(), error: (e as Error).message, reported: false } } : i))
+      }
+      flush()
+      return full()
     },
     addExternal(note, p) {
       info(note)
@@ -1032,7 +1103,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
       if (!ids.length) throw new CopilotError(tr('Spunta almeno un’operazione.', 'Check at least one operation.'))
       try {
         const result = await deps.applyPlan(it.plan.id, ids)
-        update(itemId, (i) => (i.kind === 'plan' ? { ...i, status: 'applied', result, error: undefined, reported: false } : i))
+        update(itemId, (i) => (i.kind === 'plan' ? { ...i, status: 'applied', result, appliedIds: ids, error: undefined, reported: false } : i))
         deps.log(`copilota: piano ${it.plan.id} applicato (${result.applied} operazioni)`)
       } catch (e) {
         const msg = (e as Error).message

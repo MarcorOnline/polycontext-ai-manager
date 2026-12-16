@@ -29,11 +29,13 @@ import type {
   SyncItemKind,
   SyncTargetId,
   TargetStatus,
-  UninstallRequest
+  UninstallRequest,
+  EditOp
 } from '@shared/types'
 import { CODEX_BUNDLED_KEY } from '@shared/types'
 import { tr } from '@shared/i18n'
-import { exists, expandHome, isDir, readText } from '../core/fsutil'
+import { defaultChecks } from '@shared/plans'
+import { exists, expandHome, isDir, normalize, readText } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
 import { originText, rewroteThroughLink, skillOrigin } from '../scanner/origin'
 import type { ResolvedPaths } from '../paths/resolver'
@@ -79,6 +81,9 @@ import {
   type McpDef
 } from './mcp'
 import { editRules, loadRules, parseRules, RULES_FILE, rulesYaml } from '../rules/rules'
+import { ConfigPathError, configScope } from './configFiles'
+import { describeOps, docTextFp, docValueFp, executeFileEdit, fileEditFp, planFileEdit, restoreDocText, restoreDocValue, type FileEdit } from './configEdit'
+import { DocEditError } from './docEdit'
 import { gitLayout, setExcluded } from './repo'
 import { claudeSettingEdits, pickString, skillText } from './claudeSettings'
 import { claudeInstallations, installedPlugins, installedPluginsFile, pluginEdits, scopeSettingsFile, type ClaudeInstallation } from './plugins'
@@ -105,7 +110,7 @@ const INSTR_TARGETS: InstructionsTargetId[] = ['codex-agents', 'claude-md']
 const MCP_TARGETS: McpTargetId[] = ['mcp-claude', 'mcp-codex']
 const SKIP_SKILL_DIRS = new Set(['synced', '.system', '.trash', '.staging'])
 const INSTR_FILE = 'instructions/AGENTS.md'
-const OP_ORDER: Record<SyncOp, number> = { scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: 5, rules: 0, remove: 0 }
+const OP_ORDER: Record<SyncOp, number> = { scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: 5, rules: 0, remove: 0, edit: 5 }
 
 type Source = SyncLogEntry['source']
 
@@ -139,6 +144,8 @@ interface Internal {
   rulesText?: string
   /** retire della cartella di una skill rinominata: il nome vecchio da togliere dal manifest. */
   dropSkill?: string
+  /** edit: la modifica a un file di configurazione (proponi_modifica), con l'impronta di quello che cambia. */
+  fileEdit?: FileEdit
 }
 
 /** Elemento adottato spento di default: serve dopo, per le eccezioni nei progetti. */
@@ -1936,6 +1943,78 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     })
   }
 
+  /**
+   * Modifiche ai file di configurazione proposte dal copilota (proponi_modifica): un'operazione per file, con il diff.
+   * Solo nei percorsi che il copilota può leggere, mai nei profili di Orca; il backup tiene le chiavi toccate o il file intero.
+   */
+  planEdit(ops: EditOp[]): Promise<SyncPlan> {
+    return this.exclusive(async () => {
+      const c = await this.ctx()
+      const home = c.paths.home
+      const rec = this.newPlan('edit')
+      const scope = configScope(c.paths, (await this.opts.getProjects?.()) ?? [], c.root)
+      const groups = new Map<string, EditOp[]>()
+      for (const o of ops) {
+        const k = normalize(path.resolve(expandHome(o.file.trim(), home)))
+        groups.set(k, [...(groups.get(k) ?? []), o])
+      }
+      for (const list of groups.values()) {
+        const file = list[0].file
+        let fe: FileEdit | undefined
+        try {
+          fe = await planFileEdit(scope, file, list)
+        } catch (e) {
+          if (e instanceof ConfigPathError) rec.plan.warnings.push(e.message)
+          else if (e instanceof DocEditError) rec.plan.warnings.push(`${file}: ${e.message}`)
+          else rec.plan.warnings.push(tr(`${file}: non riuscito (${(e as Error).message})`, `${file}: failed (${(e as Error).message})`))
+          continue
+        }
+        if (!fe) {
+          rec.plan.warnings.push(tr(`${file}: nessuna modifica, è già così`, `${file}: no change, it is already like that`))
+          continue
+        }
+        const shown = this.tilde(fe.path, home)
+        const via = normalize(fe.real) !== normalize(fe.path) ? tr(` (porta a ${this.tilde(fe.real, home)})`, ` (leads to ${this.tilde(fe.real, home)})`) : ''
+        const detail =
+          fe.kind === 'delete'
+            ? tr(`Elimina ${shown}${via}: il file va nel backup`, `Delete ${shown}${via}: the file goes to the backup`)
+            : fe.kind === 'write'
+              ? fe.creates
+                ? tr(`Crea ${shown}${via}`, `Create ${shown}${via}`)
+                : tr(`Riscrivi ${shown}${via}: la versione di adesso va nel backup`, `Rewrite ${shown}${via}: the current version goes to the backup`)
+              : tr(`${fe.creates ? 'Crea' : 'Modifica'} ${shown}${via}: ${describeOps(list).join('; ')}`, `${fe.creates ? 'Create' : 'Change'} ${shown}${via}: ${describeOps(list).join('; ')}`)
+        this.push(rec, { id: `edit:${fe.path}`, op: 'edit', itemKey: '', path: fe.path, detail, auto: false, backup: true, diff: fe.diff }, { fileEdit: fe })
+      }
+      return rec.plan
+    })
+  }
+
+  /**
+   * Perché un piano in anteprima non si può applicare senza chiedere (undefined: si può). Basso rischio: ogni operazione
+   * spuntata ha il backup e riguarda file non versionati in git, niente da installare o disinstallare, e nelle modifiche
+   * ai file nessuna chiave che esegue comandi, dà permessi o aggiunge server.
+   */
+  async autoApplyBlock(planId: string): Promise<string | undefined> {
+    const rec = this.plans.get(planId)
+    if (!rec) return tr('l’anteprima è scaduta', 'the preview has expired')
+    const kind = rec.plan.kind
+    if (kind === 'install' || kind === 'uninstall') return tr('installa o disinstalla qualcosa', 'it installs or uninstalls something')
+    if (kind === 'restore') return tr('è un ripristino', 'it is a restore')
+    const ids = defaultChecks(rec.plan)
+    const chosen = rec.plan.actions.filter((a) => ids.has(a.id))
+    if (!chosen.length) return tr('nessuna operazione', 'no operations')
+    const home = (await this.opts.getPaths()).home
+    for (const a of chosen) {
+      if (!a.backup) return tr(`«${a.detail}» non ha un backup`, `“${a.detail}” has no backup`)
+      const int = rec.internals.get(a.id) ?? {}
+      const real = int.fileEdit?.real
+      if ((await isTracked(a.path)) || (real && normalize(real) !== normalize(a.path) && (await isTracked(real))))
+        return tr(`${this.tilde(a.path, home)} è versionato in git`, `${this.tilde(a.path, home)} is versioned in git`)
+      if (int.fileEdit?.risky) return `${this.tilde(a.path, home)}: ${int.fileEdit.risky}`
+    }
+    return undefined
+  }
+
   planRestore(backupId: string): Promise<SyncPlan> {
     return this.exclusive(async () => {
       const b = await readBackup(this.backupsRoot, backupId)
@@ -1946,6 +2025,26 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       }
       const home = (await this.opts.getPaths()).home
       for (const [i, e] of b.entries.entries()) {
+        if (e.kind === 'value' && (e.format === 'doc' || e.format === 'text')) {
+          const stored = (await this.backupMcpEntry(b.dir, e.stored)) ?? {}
+          const shown = this.tilde(e.originalPath, home)
+          const key = e.keyPath ?? []
+          const edit: RepoEdit =
+            e.format === 'doc'
+              ? { kind: 'doc', file: e.originalPath, key, value: 'v' in stored ? { v: stored.v } : undefined }
+              : { kind: 'text', file: e.originalPath, text: typeof stored.text === 'string' ? stored.text : undefined }
+          const back = e.format === 'doc' ? 'v' in stored : typeof stored.text === 'string'
+          const detail =
+            e.format === 'doc'
+              ? back
+                ? tr(`Rimetti ${key.join('.')} in ${shown} com'era`, `Put ${key.join('.')} in ${shown} back as it was`)
+                : tr(`Togli ${key.join('.')} da ${shown}: prima non c'era`, `Remove ${key.join('.')} from ${shown}: it wasn't there before`)
+              : back
+                ? tr(`Rimetti ${shown} com'era (la versione di adesso va in un nuovo backup)`, `Put ${shown} back as it was (the current version goes to a new backup)`)
+                : tr(`Togli ${shown}: prima non c'era (va in un nuovo backup)`, `Remove ${shown}: it wasn't there before (it goes to a new backup)`)
+          this.push(rec, { id: `restore:${b.id}:${i}`, op: 'restore', itemKey: '', path: e.originalPath, detail, auto: false, backup: true }, { backupId: b.id, entryIndex: i, edit, editFp: await editFp(edit) })
+          continue
+        }
         if (e.kind === 'value') {
           const prevValue = await this.backupMcpEntry(b.dir, e.stored)
           const edit: RepoEdit =
@@ -2058,7 +2157,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       uninstall: tr('disinstallazione plugin', 'plugin uninstall'),
       rules: tr('regole dei suggerimenti', 'suggestion rules'),
       remove: tr('rimozione dalle app', 'removal from the apps'),
-      install: tr('installazione di skill', 'skill installation')
+      install: tr('installazione di skill', 'skill installation'),
+      edit: tr('modifica dei file di configurazione', 'configuration file changes')
     }[rec.plan.kind]
     if (rec.plan.kind === 'scope' && rec.plan.actions.some((a) => a.op === 'scope') && !rec.plan.actions.some((a) => a.op === 'scope' && ids.has(a.id)))
       throw new Error(tr("Serve anche la modifica dell'archivio: senza, il riallineamento annullerebbe le altre", "The library change is needed too: without it, the realignment would undo the others"))
@@ -2169,6 +2269,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   }
 
   private async isStale(c: Ctx, a: SyncAction, int: Internal): Promise<string | undefined> {
+    if (int.fileEdit) return (await fileEditFp(int.fileEdit)) !== int.fileEdit.fp ? tr('il file è cambiato dopo l’anteprima', 'the file changed after the preview') : undefined
     if (int.uninstall) {
       const now = await claudeInstallations(c.paths).catch(() => undefined)
       if (!now) return tr('installed_plugins.json non è più leggibile', 'installed_plugins.json is no longer readable')
@@ -2212,6 +2313,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   }
 
   private async execute(c: Ctx, a: SyncAction, int: Internal, session: BackupSession): Promise<void> {
+    if (a.op === 'edit') return executeFileEdit(int.fileEdit!, session)
     if (a.op === 'scope') {
       c.manifest = int.manifest!
       return
@@ -2631,6 +2733,10 @@ async function editFp(e: RepoEdit): Promise<string> {
       return entryFp(await readTomlTable(e.file, e.keys).catch(() => 'illeggibile'))
     case 'skillToggle':
       return entryFp(await readSkillToggle(e.file, e.name).catch(() => 'illeggibile'))
+    case 'doc':
+      return docValueFp(e.file, e.key)
+    case 'text':
+      return docTextFp(e.file)
   }
 }
 
@@ -2671,5 +2777,9 @@ async function executeEdit(e: RepoEdit, session: BackupSession): Promise<void> {
       await session.keepValue(e.file, 'toml-skill', ['skills', 'config', e.name], await readSkillToggle(e.file, e.name))
       await writeSkillToggle(e.file, e.name, e.enabled)
       return
+    case 'doc':
+      return restoreDocValue(e.file, e.key, e.value, session)
+    case 'text':
+      return restoreDocText(e.file, e.text, session)
   }
 }

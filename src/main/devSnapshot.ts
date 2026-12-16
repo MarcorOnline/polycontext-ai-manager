@@ -249,6 +249,46 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       await wait(300)
       await shot('20k-valuta-installazioni')
     }
+    // Modifica di un file di configurazione: leggi_file, poi il piano con il diff (segreti mascherati).
+    const say = async (text: string) => {
+      await win.webContents.executeJavaScript(
+        `(() => { const t = document.querySelector('.cp-input textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ${JSON.stringify(text)}); t.dispatchEvent(new Event('input', { bubbles: true })) })()`
+      )
+      await wait(200)
+      await click('.cp-input .btn', tr('Invia', 'Send'))
+      await wait(1500)
+    }
+    await click('.cp-head .btn', tr('Nuova', 'New'))
+    await wait(400)
+    await say(tr('Imposta Fable come modello predefinito di Claude Code', 'Set Fable as the default model for Claude Code'))
+    await win.webContents.executeJavaScript(`[...document.querySelectorAll('.cp-plan')].at(-1)?.scrollIntoView({ block: 'start' })`)
+    await wait(300)
+    await shot('20n-modifica-diff')
+    // L'applicazione automatica, accesa da Impostazioni: il piano dopo è già applicato, con Annulla.
+    const autoApply = async (on: boolean) => {
+      await click('.nav', tr('Impostazioni', 'Settings'))
+      await wait(400)
+      await win.webContents.executeJavaScript(
+        `(() => { const l = [...document.querySelectorAll('label.check')].find((x) => x.textContent.includes(${JSON.stringify(tr('Applica senza chiedere', 'Apply low-risk plans'))})); const i = l?.querySelector('input'); if (i && i.checked !== ${on}) i.click(); l?.scrollIntoView({ block: 'center' }) })()`
+      )
+      await wait(400)
+    }
+    await autoApply(true)
+    await shot('20o-impostazione-applica-senza-chiedere')
+    await click('.nav', 'Dashboard')
+    await wait(400)
+    await say(tr('Tieni le conversazioni di Claude Code per 90 giorni', 'Keep Claude Code conversations for 90 days'))
+    await win.webContents.executeJavaScript(`[...document.querySelectorAll('.cp-plan')].at(-1)?.scrollIntoView({ block: 'start' })`)
+    await wait(300)
+    await shot('20p-applicato-senza-chiedere')
+    await click('.cp-plan .btn', tr('Annulla', 'Undo'))
+    await wait(500)
+    await win.webContents.executeJavaScript(`[...document.querySelectorAll('.cp-plan')].at(-1)?.scrollIntoView({ block: 'start' })`)
+    await wait(300)
+    await shot('20q-annullato')
+    await autoApply(false)
+    await click('.nav', 'Dashboard')
+    await wait(400)
     // Uno screenshot incollato con Ctrl+V: miniatura sopra la casella, poi nel messaggio inviato.
     await click('.cp-head .btn', tr('Nuova', 'New'))
     await wait(400)

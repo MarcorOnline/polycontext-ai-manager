@@ -3,7 +3,8 @@ import { COPILOT_MAX_IMAGES, type CopilotArchived, type CopilotEffort, type Copi
 import { lang, locale, tr } from '@shared/i18n'
 import { ScoutForm } from './ScoutForm'
 import { PLACEHOLDER } from './prompts'
-import { checkGroup, defaultChecks, PlanChecklist, RiskConfirm, riskyChecked, toggleCheck, type PlanChecks } from '../views/SyncView'
+import { checkGroup, defaultChecks, DiffView, PlanChecklist, RiskConfirm, riskyChecked, toggleCheck, type PlanChecks } from '../views/SyncView'
+import { canUndo } from '@shared/plans'
 import { Markdown } from './Markdown'
 import { hasExternalContent } from '@shared/script'
 
@@ -366,13 +367,17 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
               <div className="cp-intro">
                 {lang() === 'en' ? (
                   <p>
-                    The AI assistant is the <b>{eng.app}</b> installed on this computer, with your sign-in. It reads what PolyContext has found and can search the web.
-                    It changes nothing on its own: if you ask for a change it prepares a plan, which you preview here and apply yourself, with a backup.
+                    The AI assistant is the <b>{eng.app}</b> installed on this computer, with your sign-in. It reads what PolyContext has found and the configuration files
+                    (with secrets masked), and can search the web. It changes nothing on its own: if you ask for a change it prepares a plan, which you preview here with
+                    the diff and apply yourself, with a backup.
+                    {state.options.autoApply && ' Low-risk plans are applied right away, as you chose in Settings: Undo puts things back.'}
                   </p>
                 ) : (
                   <p>
-                    L’assistente AI è il <b>{eng.app}</b> installato su questo computer, con il tuo accesso. Legge quello che PolyContext ha rilevato e può cercare sul web.
-                    Non modifica nulla da sé: se gli chiedi una modifica prepara un piano, che vedi qui in anteprima e applichi tu, con il backup.
+                    L’assistente AI è il <b>{eng.app}</b> installato su questo computer, con il tuo accesso. Legge quello che PolyContext ha rilevato e i file di
+                    configurazione (con i segreti mascherati), e può cercare sul web. Non modifica nulla da sé: se gli chiedi una modifica prepara un piano, che vedi qui in
+                    anteprima con il diff e applichi tu, con il backup.
+                    {state.options.autoApply && ' I piani a basso rischio li applica subito, come hai scelto nelle Impostazioni: Annulla rimette le cose com’erano.'}
                   </p>
                 )}
                 <div className="cp-starters">
@@ -844,6 +849,24 @@ const PLAN_STATUS: Record<Extract<CopilotItem, { kind: 'plan' }>['status'], stri
   discarded: tr('scartato', 'discarded')
 }
 
+/** Le operazioni eseguite di un piano applicato, con il diff dei file: si vede cosa è cambiato (anche senza aver chiesto). */
+function AppliedList({ item }: { item: PlanItem }) {
+  const r = item.result
+  const ids = item.appliedIds ? new Set(item.appliedIds) : undefined
+  const done = item.plan.actions.filter((a) => (!ids || ids.has(a.id)) && !r?.failed.some((f) => f.id === a.id) && !r?.skipped.some((x) => x.id === a.id))
+  if (!done.length || !done.some((a) => a.diff)) return null
+  return (
+    <ul className="plan-list">
+      {done.map((a) => (
+        <li key={a.id}>
+          <span className="small">{a.detail}</span>
+          {a.diff && <DiffView diff={a.diff} />}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /** Un piano proposto da Claude: le stesse operazioni da spuntare della finestra dei piani, applicate solo con un clic. */
 function PlanCard({ item, call, checks, locked }: { item: PlanItem; call?: Call; checks: PlanChecks; locked?: boolean }) {
   const [working, setBusy] = useState(false)
@@ -865,8 +888,13 @@ function PlanCard({ item, call, checks, locked }: { item: PlanItem; call?: Call;
       <div className="cp-plan-head">
         <b>{item.title}</b>
         {item.from && <span className="tag">{tr(`da ${item.from}`, `from ${item.from}`)}</span>}
-        <span className="tag">{PLAN_STATUS[item.status]}</span>
+        <span className={`tag${item.auto && !item.undo?.result ? ' auto' : ''}`}>
+          {item.undo?.result ? tr('annullato', 'undone') : item.auto ? tr('applicato senza chiedere', 'applied without asking') : PLAN_STATUS[item.status]}
+        </span>
       </div>
+      {item.status === 'ready' && item.notAuto && (
+        <p className="small muted">{tr(`Da decidere anche con l’applicazione automatica: ${item.notAuto}.`, `To decide even with automatic apply: ${item.notAuto}.`)}</p>
+      )}
       {(item.status === 'ready' || item.status === 'expired') && (
         <>
           {ready && (
@@ -893,6 +921,7 @@ function PlanCard({ item, call, checks, locked }: { item: PlanItem; call?: Call;
           )}
         </p>
       )}
+      {item.status === 'applied' && <AppliedList item={item} />}
       {r && (
         <div className="small">
           <b>
@@ -912,7 +941,37 @@ function PlanCard({ item, call, checks, locked }: { item: PlanItem; call?: Call;
           ))}
         </div>
       )}
+      {item.undo && (
+        <div className="small">
+          {item.undo.result ? (
+            <>
+              <b>{tr('Annullato:', 'Undone:')}</b>{' '}
+              {tr(`ripristinato il backup ${r?.backupId ?? ''}`, `backup ${r?.backupId ?? ''} restored`)}
+              {item.undo.result.backupId && tr(` · lo stato di prima dell’annullamento è nel backup ${item.undo.result.backupId}`, ` · the state before undoing is in backup ${item.undo.result.backupId}`)}
+              {item.undo.result.failed.map((x) => (
+                <div key={x.id} className="divergent">
+                  {tr('Errore:', 'Error:')} {x.error}
+                </div>
+              ))}
+            </>
+          ) : (
+            <span className="divergent">{tr(`Annullamento non riuscito: ${item.undo.error}`, `Undo failed: ${item.undo.error}`)}</span>
+          )}
+        </div>
+      )}
       {item.error && <p className="warn-text small">{item.error}</p>}
+      {call && canUndo(item) && (
+        <div className="row end">
+          <button
+            className="btn small"
+            disabled={busy}
+            title={tr('Rimette com’erano i file che il piano ha cambiato, dal suo backup', 'Puts the files the plan changed back as they were, from its backup')}
+            onClick={() => void act(() => window.api.copilotUndoPlan(item.id))}
+          >
+            {tr('Annulla', 'Undo')}
+          </button>
+        </div>
+      )}
       {confirm && (
         <RiskConfirm
           items={risky}

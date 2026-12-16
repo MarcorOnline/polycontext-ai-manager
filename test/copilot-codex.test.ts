@@ -96,7 +96,7 @@ let options: CopilotOptions
 beforeEach(() => {
   dir = mkdtempSync(path.join(os.tmpdir(), 'pc-codex-'))
   events = []
-  options = { engine: 'codex', model: null, effort: null }
+  options = { engine: 'codex', model: null, effort: null, autoApply: false }
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -176,10 +176,10 @@ describe('copilota con Codex: conversazione', () => {
   })
 
   it('cambiando motore azzera modello e ragionamento; i modelli si leggono con model/list', async () => {
-    options = { engine: 'claude', model: 'claude-opus-5-5', effort: 'high' }
+    options = { engine: 'claude', model: 'claude-opus-5-5', effort: 'high', autoApply: false }
     const { copilot, fake } = make()
     await copilot.setOptions(null, null, 'codex')
-    expect(options).toEqual({ engine: 'codex', model: null, effort: null })
+    expect(options).toEqual({ engine: 'codex', model: null, effort: null, autoApply: false })
     expect(copilot.state().engine).toBe('codex')
     const models = await copilot.models()
     expect(models.map((m) => m.value)).toEqual(['gpt-6.2-sol', 'gpt-6.2-astra'])
@@ -281,7 +281,7 @@ describe('copilota con Codex: conversazione', () => {
     await readyCodex(copilot)
     await copilot.say('ciao')
     await until(() => fake.servers.some((x) => x.got.some((m) => m.method === 'turn/start')))
-    options = { engine: 'claude', model: null, effort: null }
+    options = { engine: 'claude', model: null, effort: null, autoApply: false }
     expect(copilot.state(true).engine).toBe('codex')
     copilot.reset()
     expect(copilot.state(true).engine).toBe('claude')

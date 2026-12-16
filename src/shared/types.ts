@@ -444,7 +444,7 @@ export interface SyncStatus {
   reinstalled?: string[]
 }
 
-export type SyncOp = 'adopt' | 'link' | 'replace' | 'pull' | 'push' | 'stub' | 'retire' | 'unmanage' | 'restore' | 'scope' | 'unlink' | 'repo' | 'trust' | 'user' | 'uninstall' | 'rules' | 'remove'
+export type SyncOp = 'adopt' | 'link' | 'replace' | 'pull' | 'push' | 'stub' | 'retire' | 'unmanage' | 'restore' | 'scope' | 'unlink' | 'repo' | 'trust' | 'user' | 'uninstall' | 'rules' | 'remove' | 'edit'
 
 export interface SyncAction {
   id: string
@@ -460,11 +460,13 @@ export interface SyncAction {
   backup: boolean
   /** Testo che verrà scritto (es. il nuovo rules.yaml), da mostrare in anteprima. */
   preview?: string
+  /** Diff unificato del file (righe -, + e @@), con i segreti mascherati: le modifiche ai file di configurazione. */
+  diff?: string
 }
 
 export interface SyncPlan {
   id: string
-  kind: 'adopt' | 'realign' | 'unmanage' | 'restore' | 'scope' | 'uninstall' | 'rules' | 'remove' | 'install'
+  kind: 'adopt' | 'realign' | 'unmanage' | 'restore' | 'scope' | 'uninstall' | 'rules' | 'remove' | 'install' | 'edit'
   createdAt: string
   actions: SyncAction[]
   warnings: string[]
@@ -589,7 +591,8 @@ export interface BackupInfo {
   id: string
   createdAt: string
   label: string
-  entries: { originalPath: string; kind: 'dir' | 'file' | 'link' | 'mcp' | 'value' | 'absent'; linkTarget?: string; mcpName?: string; keyPath?: string[] }[]
+  /** whole: kind value con il file intero (scritto o eliminato da una modifica del copilota). */
+  entries: { originalPath: string; kind: 'dir' | 'file' | 'link' | 'mcp' | 'value' | 'absent'; linkTarget?: string; mcpName?: string; keyPath?: string[]; whole?: boolean }[]
 }
 
 export interface AdoptCopy {
@@ -786,6 +789,11 @@ export interface CopilotOptions {
   /** null finché non si sceglie: la prima conversazione chiede modello e ragionamento. */
   model: string | null
   effort: CopilotEffort | null
+  /**
+   * Applica senza chiedere i piani a basso rischio: ogni operazione con il backup, nessun file versionato in git,
+   * niente da installare, e una conversazione che non ha letto contenuti di terzi. Spenta di default.
+   */
+  autoApply: boolean
 }
 
 export interface CopilotModel {
@@ -832,6 +840,20 @@ export type CopilotPlanRequest =
   | { kind: 'uninstall'; requests: UninstallRequest[] }
   | { kind: 'rules'; change: RulesChange }
   | { kind: 'install'; requests: InstallRequest[] }
+  | { kind: 'edit'; ops: EditOp[] }
+
+/**
+ * Una modifica a un file di configurazione (proponi_modifica): file è il percorso come l'ha scritto il copilota
+ * (anche con ~), key il percorso della chiave dentro il file. set, unset, push e pull lasciano intatto il resto
+ * del file; write e delete valgono per il file intero.
+ */
+export type EditOp =
+  | { op: 'set'; file: string; key: string[]; value: unknown }
+  | { op: 'unset'; file: string; key: string[] }
+  | { op: 'push'; file: string; key: string[]; value: unknown }
+  | { op: 'pull'; file: string; key: string[]; value: unknown }
+  | { op: 'write'; file: string; text: string }
+  | { op: 'delete'; file: string }
 
 /**
  * Segnale locale del copilota, calcolato senza agente: quando vale la pena chiedere un'analisi.
@@ -863,6 +885,14 @@ export interface CopilotPlan {
   result?: SyncApplyResult
   error?: string
   reported?: boolean
+  /** Applicato senza chiedere (piano a basso rischio, con l'impostazione accesa). */
+  auto?: boolean
+  /** Con l'applicazione automatica accesa: perché questo piano aspetta comunque l'utente. */
+  notAuto?: string
+  /** Le operazioni scelte quando è stato applicato. */
+  appliedIds?: string[]
+  /** Annullato dall'utente: il ripristino del backup del piano (o l'errore). reported: l'esito è arrivato al motore. */
+  undo?: { at: string; result?: SyncApplyResult; error?: string; reported?: boolean }
 }
 
 /** Contesto occupato: tokens su max (oltre cui Claude Code compatta da solo). */

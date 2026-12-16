@@ -10,6 +10,7 @@ import { DEFAULT_SETTINGS } from '../src/main/core/settings'
 import type { ResolvedPaths } from '../src/main/paths/resolver'
 import { scan } from '../src/main/scanner'
 import { SyncEngine } from '../src/main/sync/engine'
+import { configScope } from '../src/main/sync/configFiles'
 import { startCopilotMcp, type CopilotMcp } from '../src/main/copilot/mcpServer'
 import { copilotTools, FILE_LIMIT, type CopilotSource, type CopilotTool } from '../src/main/copilot/tools'
 
@@ -100,10 +101,13 @@ beforeAll(async () => {
                 ? await engine.planUninstall(req.requests)
                 : req.kind === 'rules'
                   ? await engine.planRules(req.change)
-                  : await engine.planRealign()
+                  : req.kind === 'edit'
+                    ? await engine.planEdit(req.ops)
+                    : await engine.planRealign()
       proposed.push({ title, req, plan })
-      return plan
-    }
+      return { plan }
+    },
+    configScope: async () => configScope(paths, inv.projects.map((p) => p.path), settings.ssotPath)
   }
   tools = copilotTools(src)
   mcp = await startCopilotMcp(tools, { version: 'test' })
@@ -243,6 +247,41 @@ describe('strumenti di proposta del copilota', () => {
     expect(bad.piano).toMatch(/nessuna operazione/)
     expect(bad.avvisi.join(' ')).toMatch(/non sono valide: .*unused vale solo con off/)
     await expect(run('proponi_regole', { titolo: 'Niente da fare' })).rejects.toThrow(/almeno una/)
+  })
+
+  it('leggi_file: le cartelle da cui partire, i segreti mascherati, i percorsi fuori rifiutati', async () => {
+    const roots = await run('leggi_file')
+    expect(roots.utente.claudeJson).toBe(path.join(home, '.claude.json'))
+    expect(Object.keys(roots.progetti)).toContain(repoA())
+    const r = await run('leggi_file', { percorso: '~/.claude.json' })
+    expect(r.testo).not.toContain(SECRET)
+    expect(r.testo).toContain('"Authorization":"***"')
+    expect((await run('leggi_file', { percorso: path.join(repoA(), 'CLAUDE.md') })).testo).toBe('# Repo A\nIstruzioni del repo.\n')
+    expect((await run('leggi_file', { percorso: '~/.claude.json', chiave: 'mcpServers.github.url' })).valore).toBe('"https://api.example.com/mcp"')
+    await expect(run('leggi_file', { percorso: path.join(home, 'repos') })).rejects.toThrow(/fuori dalle cartelle/)
+  })
+
+  it('proponi_modifica: operazioni controllate, piano con il diff, niente scritto', async () => {
+    const before = await fs.readFile(path.join(repoA(), 'CLAUDE.md'), 'utf8')
+    const r = await run('proponi_modifica', {
+      titolo: 'Istruzioni del repo A',
+      operazioni: [{ tipo: 'scrivi_file', file: path.join(repoA(), 'CLAUDE.md'), testo: '# Repo A\nIstruzioni del repo.\nUsa pnpm.\n' }]
+    })
+    expect(r.piano).toMatch(/anteprima/)
+    const last = proposed.at(-1)!
+    expect(last.req).toEqual({ kind: 'edit', ops: [{ op: 'write', file: path.join(repoA(), 'CLAUDE.md'), text: '# Repo A\nIstruzioni del repo.\nUsa pnpm.\n' }] })
+    expect(last.plan.actions[0].diff).toBe('@@ -1,2 +1,3 @@\n # Repo A\n Istruzioni del repo.\n+Usa pnpm.')
+    expect(await fs.readFile(path.join(repoA(), 'CLAUDE.md'), 'utf8')).toBe(before)
+
+    await run('proponi_modifica', { titolo: 'Permessi', operazioni: [{ tipo: 'aggiungi_a_lista', file: path.join(repoA(), '.claude', 'settings.json'), chiave: ['permissions', 'allow'], valore: 'Bash(npm test)' }] })
+    expect(proposed.at(-1)!.req).toEqual({ kind: 'edit', ops: [{ op: 'push', file: path.join(repoA(), '.claude', 'settings.json'), key: ['permissions', 'allow'], value: 'Bash(npm test)' }] })
+    expect(proposed.at(-1)!.plan.actions[0].detail).toMatch(/^Crea .*settings\.json: aggiungi "Bash\(npm test\)" a permissions\.allow/)
+
+    await expect(run('proponi_modifica', { titolo: 'Senza valore', operazioni: [{ tipo: 'imposta', file: '~/.claude/settings.json', chiave: 'model' }] })).rejects.toThrow(/manca valore/)
+    await expect(run('proponi_modifica', { titolo: 'Senza chiave', operazioni: [{ tipo: 'togli_chiave', file: '~/.claude/settings.json' }] })).rejects.toThrow(/serve una chiave/)
+    const out = await run('proponi_modifica', { titolo: 'Fuori', operazioni: [{ tipo: 'imposta', file: path.join(home, 'altrove.json'), chiave: 'a', valore: 1 }] })
+    expect(out.piano).toMatch(/nessuna operazione/)
+    expect(out.avvisi.join(' ')).toMatch(/fuori dalle cartelle/)
   })
 
   it('errori chiari: candidato inesistente, copia sbagliata, progetto fuori inventario', async () => {

@@ -84,6 +84,8 @@ export interface PolyApi {
   copilotRunScript(itemId: string, lang: string, code: string): Promise<ScriptRunResult | { error: string }>
   /** Rifà l'anteprima scaduta con la stessa richiesta. */
   copilotRefreshPlan(itemId: string): Promise<CopilotState | { error: string }>
+  /** Annulla un piano applicato nella chat: ripristina il suo backup (solo se ogni operazione ne aveva uno). */
+  copilotUndoPlan(itemId: string): Promise<CopilotState | { error: string }>
   /** Richiesta di installare un programma del valutatore (SkillSpector): installa o rifiuta, su clic. */
   copilotToolSetup(itemId: string, choice: 'install' | 'skip'): Promise<CopilotState | { error: string }>
   /** La skill skill-evaluator per Claude e Codex: stato nell'archivio e piano per installarla o aggiornarla (si applica con applyPlan). */

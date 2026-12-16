@@ -18,6 +18,7 @@ import type {
   RulesChange,
   SkillUsage,
   SuggestionsResult,
+  SyncApplyResult,
   SyncPlan,
   SyncStatus,
   SyncTargetId,
@@ -25,6 +26,9 @@ import type {
 } from '@shared/types'
 import { normalize, readJson, readText } from '../core/fsutil'
 import { maskSecrets } from '../core/secrets'
+import { ConfigPathError, configRoots, readConfig, type ConfigScope } from '../sync/configFiles'
+import { DocEditError } from '../sync/docEdit'
+import type { EditOp } from '@shared/types'
 import { mcpUseCounts } from '@shared/budget'
 import type { Scout } from '../scout/scout'
 import { similarSkills } from '../scout/overlap'
@@ -56,8 +60,19 @@ export interface CopilotSource {
   spector?: { installed(): boolean; ask(): void; check(id: string): Promise<SpectorResult> }
   /** Un video (yt-dlp, ffmpeg, whisper): didascalia, sottotitoli o trascrizione, link e fotogrammi in base64. */
   video?(url: string): Promise<{ info: Record<string, unknown>; frames: { data: string; mimeType: string }[] }>
-  /** Crea il piano e lo mostra nella chat. Non applica nulla. */
-  propose(title: string, req: CopilotPlanRequest): Promise<SyncPlan>
+  /**
+   * Crea il piano e lo mostra nella chat. Lo applica solo se l'utente ha acceso l'applicazione automatica e il piano
+   * è a basso rischio (applied); altrimenti notAuto dice perché no, con l'impostazione accesa.
+   */
+  propose(title: string, req: CopilotPlanRequest): Promise<ProposeResult>
+  /** Le cartelle di configurazione che leggi_file e proponi_modifica possono toccare. */
+  configScope(): Promise<ConfigScope>
+}
+
+export interface ProposeResult {
+  plan: SyncPlan
+  applied?: SyncApplyResult
+  notAuto?: string
 }
 
 export interface CopilotTool {
@@ -113,9 +128,20 @@ const planTitle = () =>
     )
 
 /** Quello che arriva a Claude da un piano: lo vede anche l'utente, nella chat, con le operazioni da spuntare. */
-function planReply(plan: SyncPlan) {
+function planReply({ plan, applied, notAuto }: ProposeResult) {
   if (!plan.actions.length)
     return { piano: 'nessuna operazione: è già tutto così, oppure la richiesta non si può fare', ...(plan.warnings.length ? { avvisi: plan.warnings } : {}) }
+  if (applied)
+    return {
+      piano: 'GIÀ APPLICATO senza chiedere: l’utente ha acceso «Applica senza chiedere i piani a basso rischio» e questo piano lo è (tutto con il backup, nessun file versionato in git).',
+      operazioni: plan.actions.slice(0, 40).map((a) => a.detail),
+      eseguite: applied.applied,
+      ...(applied.skipped.length ? { saltate: applied.skipped.map((x) => x.reason) } : {}),
+      ...(applied.failed.length ? { errori: applied.failed.map((x) => x.error) } : {}),
+      ...(applied.backupId ? { backup: applied.backupId } : {}),
+      ...(plan.warnings.length ? { avvisi: plan.warnings } : {}),
+      nota: 'Di’ all’utente in una o due frasi cosa hai già applicato (non è una proposta) e che può annullarlo con il pulsante Annulla nella chat; segnala errori e operazioni saltate.'
+    }
   return {
     piano: 'pronto in anteprima nella chat: l\'utente sceglie le operazioni e lo applica, lo scarta o lo rigenera. Non è ancora applicato.',
     operazioni: plan.actions.slice(0, 40).map((a) => a.detail),
@@ -123,8 +149,45 @@ function planReply(plan: SyncPlan) {
     conBackup: plan.actions.filter((a) => a.backup).length,
     ...(plan.warnings.length ? { avvisi: plan.warnings } : {}),
     ...(plan.notes?.length ? { effetto: plan.notes } : {}),
+    ...(notAuto ? { nonApplicatoDaSolo: `l’applicazione automatica è accesa, ma questo piano la richiede all’utente: ${notAuto}` } : {}),
     nota: 'Non ripetere l\'elenco delle operazioni: l\'utente lo vede. Riassumi in una frase cosa fa il piano e perché, e segnala gli avvisi.'
   }
+}
+
+/** Una chiave: 'a.b.c' oppure una lista, se un nome contiene un punto. */
+function keyPath(v: unknown, what: string): string[] {
+  const k = Array.isArray(v) ? v.map(String) : typeof v === 'string' ? v.split('.') : []
+  if (!k.length || k.some((x) => !x)) throw new ToolError(tr(`${what}: serve una chiave, come "permissions.allow" o ["projects", "C:/x", "allowedTools"]`, `${what}: a key is required, like "permissions.allow" or ["projects", "C:/x", "allowedTools"]`))
+  return k
+}
+
+const OP_TYPES = ['imposta', 'togli_chiave', 'aggiungi_a_lista', 'togli_da_lista', 'scrivi_file', 'elimina_file'] as const
+
+/** Le operazioni di proponi_modifica, controllate: ognuna con quello che le serve. */
+function editOps(list: { tipo: (typeof OP_TYPES)[number]; file: string; chiave?: unknown; valore?: unknown; testo?: string }[]): EditOp[] {
+  return list.map((o, i) => {
+    const what = `operazioni[${i}] (${o.tipo})`
+    const file = o.file.trim()
+    const needValue = () => {
+      if (o.valore === undefined) throw new ToolError(tr(`${what}: manca valore`, `${what}: valore is missing`))
+      return o.valore
+    }
+    switch (o.tipo) {
+      case 'imposta':
+        return { op: 'set', file, key: keyPath(o.chiave, what), value: needValue() }
+      case 'togli_chiave':
+        return { op: 'unset', file, key: keyPath(o.chiave, what) }
+      case 'aggiungi_a_lista':
+        return { op: 'push', file, key: keyPath(o.chiave, what), value: needValue() }
+      case 'togli_da_lista':
+        return { op: 'pull', file, key: keyPath(o.chiave, what), value: needValue() }
+      case 'scrivi_file':
+        if (typeof o.testo !== 'string') throw new ToolError(tr(`${what}: manca testo`, `${what}: testo is missing`))
+        return { op: 'write', file, text: o.testo }
+      case 'elimina_file':
+        return { op: 'delete', file }
+    }
+  })
 }
 const APPS = ['claude', 'codex', 'orca-claude', 'orca-codex', 'opencode', 'cursor', 'copilot', 'antigravity'] as const
 
@@ -755,6 +818,57 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           return { candidate: x.id, verdict: VERDICTS[x.verdetto], reason: x.motivo, targets, ...(offExcept ? { offExcept } : {}) }
         })
         return planReply(await src.propose(String(a.titolo), { kind: 'install', requests }))
+      }
+    },
+    {
+      name: 'leggi_file',
+      description: [
+        "Legge un file di configurazione, o elenca una cartella, con i segreti mascherati (***). Percorsi ammessi: ~/.claude (settings.json, CLAUDE.md, skill, agenti, comandi, hook), ~/.claude.json, ~/.codex (config.toml, AGENTS.md, skill), ~/.agents, i profili di Orca (sola lettura) e, nei progetti dell'inventario, le cartelle .claude, .codex e .agents e i file .mcp.json, opencode.json, AGENTS.md e CLAUDE.md. Non si leggono chat, cronologie, log e credenziali.",
+        "Senza percorso restituisce le cartelle da cui partire. Con chiave legge solo quel valore (utile per ~/.claude.json, che è grande); i testi lunghi si leggono a pezzi con daRiga."
+      ].join(' '),
+      input: {
+        percorso: z.string().optional().describe('percorso assoluto o con ~/ (es. ~/.claude/settings.json); assente: le cartelle ammesse'),
+        chiave: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(12)]).optional().describe('solo JSON, TOML, YAML e frontmatter Markdown: "permissions.allow", o una lista se un nome contiene un punto'),
+        daRiga: z.number().int().min(1).optional().describe('per i testi lunghi: da quale riga continuare')
+      },
+      async run(a) {
+        const scope = await src.configScope()
+        if (typeof a.percorso !== 'string' || !a.percorso.trim()) return configRoots(scope)
+        try {
+          return await readConfig(scope, a.percorso, { ...(a.chiave !== undefined ? { key: keyPath(a.chiave, 'chiave') } : {}), ...(typeof a.daRiga === 'number' ? { fromLine: a.daRiga } : {}) })
+        } catch (e) {
+          if (e instanceof ConfigPathError || e instanceof DocEditError) throw new ToolError(e.message)
+          throw e
+        }
+      }
+    },
+    {
+      name: 'proponi_modifica',
+      description: [
+        "Prepara un piano che modifica file di configurazione, per quello che gli altri proponi_* non coprono (impostazioni, permessi, hook, istruzioni, server MCP di un progetto…): se esiste uno strumento specifico (interruttori, adozione, fine gestione, rimozione, regole, disinstallazione, installazione, riallineamento) usa quello.",
+        "Stessi percorsi di leggi_file, tranne i profili di Orca, che si leggono soltanto; file JSON, TOML, YAML e Markdown (del Markdown le chiavi sono quelle del frontmatter). Leggi prima il file con leggi_file.",
+        "Operazioni: imposta (chiave = valore, crea le chiavi che mancano), togli_chiave, aggiungi_a_lista (se non c'è già), togli_da_lista, scrivi_file (il testo intero: file nuovi o da riscrivere, mai ~/.claude.json né file con segreti), elimina_file. Chiave: 'permissions.allow', o una lista se un nome contiene un punto (['projects', 'C:/x', 'allowedTools']).",
+        "Le operazioni su chiavi cambiano solo quei valori: il resto del file, commenti e formattazione restano com'erano. Applicandolo si mettono prima nel backup le chiavi toccate o il file intero; si ripristina dalla vista Sincronizzazione. L'anteprima mostra il diff.",
+        "I segreti li vedi come ***: non metterli mai nei valori. Un piano per richiesta; per un file, o operazioni su chiavi o una sola fra scrivi_file ed elimina_file."
+      ].join(' '),
+      input: {
+        titolo: title,
+        operazioni: z
+          .array(
+            z.object({
+              tipo: z.enum(OP_TYPES),
+              file: z.string().min(2).describe('percorso assoluto o con ~/'),
+              chiave: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(12)]).optional().describe('per imposta, togli_chiave, aggiungi_a_lista e togli_da_lista'),
+              valore: z.unknown().optional().describe('un valore JSON (testo, numero, true/false, lista, oggetto): per imposta, aggiungi_a_lista e togli_da_lista'),
+              testo: z.string().max(200_000).optional().describe('per scrivi_file: il contenuto intero del file')
+            })
+          )
+          .min(1)
+          .max(40)
+      },
+      async run(a) {
+        const ops = editOps(a.operazioni as Parameters<typeof editOps>[0])
+        return planReply(await src.propose(String(a.titolo), { kind: 'edit', ops }))
       }
     },
     {

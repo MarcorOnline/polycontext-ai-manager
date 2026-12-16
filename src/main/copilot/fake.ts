@@ -126,7 +126,38 @@ const fakeInstallPlan = (): SyncPlan => ({
   ]
 })
 
-type AddPlan = (title: string, req: CopilotPlanRequest, plan: SyncPlan) => void
+const SETTINGS = '~/.claude/settings.json'
+const editPlan = (detail: string, diff: string) => (): SyncPlan => ({
+  id: `edit-finto-${Date.now().toString(36)}`,
+  kind: 'edit',
+  createdAt: new Date().toISOString(),
+  actions: [{ id: `edit:${SETTINGS}`, op: 'edit', itemKey: '', path: SETTINGS, detail, auto: false, backup: true, diff }],
+  warnings: []
+})
+const EDIT_TITLE = 'Fable come modello predefinito di Claude Code'
+const EDIT_REQUEST: CopilotPlanRequest = { kind: 'edit', ops: [{ op: 'set', file: SETTINGS, key: ['model'], value: 'fable' }] }
+const fakeEditPlan = editPlan(
+  `Modifica ${SETTINGS}: imposta model = "fable"`,
+  ['@@ -1,6 +1,6 @@', ' {', '   "$schema": "https://json.schemastore.org/claude-code-settings.json",', '-  "model": "opus",', '+  "model": "fable",', '   "env": {', '     "ANTHROPIC_API_KEY": "***"'].join('\n')
+)
+const EDIT_ANSWER = [
+  `Ho letto \`${SETTINGS}\`: il modello predefinito è \`opus\`.`,
+  '',
+  'Ti ho preparato la modifica: cambia solo quella riga, il resto del file (e la chiave in `env`, che vedo mascherata) resta com’è. La vedi qui sopra con il diff; prima di scrivere il valore di adesso va nel backup.'
+].join('\n')
+const AUTO_TITLE = 'Conversazioni tenute per 90 giorni'
+const AUTO_REQUEST: CopilotPlanRequest = { kind: 'edit', ops: [{ op: 'set', file: SETTINGS, key: ['cleanupPeriodDays'], value: 90 }] }
+const fakeAutoPlan = editPlan(
+  `Modifica ${SETTINGS}: imposta cleanupPeriodDays = 90`,
+  ['@@ -3,5 +3,5 @@', '   "model": "fable",', '-  "cleanupPeriodDays": 30,', '+  "cleanupPeriodDays": 90,', '   "env": {', '     "ANTHROPIC_API_KEY": "***"', '   }'].join('\n')
+)
+const AUTO_ANSWER = [
+  `Fatto: ho già impostato \`cleanupPeriodDays\` a 90 in \`${SETTINGS}\` (era 30).`,
+  '',
+  'Era un piano a basso rischio e l’applicazione automatica è accesa, quindi non ti ho chiesto conferma. Se non ti va bene, **Annulla** nella chat rimette il valore di prima.'
+].join('\n')
+
+type AddPlan = (title: string, req: CopilotPlanRequest, plan: SyncPlan) => unknown
 
 type AskSetup = (tool: CopilotSetupTool) => void
 
@@ -150,11 +181,17 @@ const fakeQuery = (addPlan?: AddPlan, askSetup?: AskSetup) => ({ prompt }: { pro
       }
       const analyze = /Analizza la mia configurazione|Analyze my configuration/.test(said)
       const scout = /Ho trovato in rete queste skill|I found these skills online/.test(said)
+      const edit = /modello predefinito|default model/i.test(said)
+      const auto = /90 giorni|90 days/i.test(said)
       const [title, req, plan, answer, tool] = scout
         ? [SCOUT_TITLE, SCOUT_REQUEST, fakeInstallPlan, SCOUT_ANSWER, 'proponi_installazione']
         : analyze
           ? [RULES_TITLE, RULES_REQUEST, fakeRulesPlan, RULES_ANSWER, 'proponi_regole']
-          : [PLAN_TITLE, PLAN_REQUEST, fakePlan, ANSWER, 'proponi_interruttori']
+          : edit
+            ? [EDIT_TITLE, EDIT_REQUEST, fakeEditPlan, EDIT_ANSWER, 'proponi_modifica']
+            : auto
+              ? [AUTO_TITLE, AUTO_REQUEST, fakeAutoPlan, AUTO_ANSWER, 'proponi_modifica']
+              : [PLAN_TITLE, PLAN_REQUEST, fakePlan, ANSWER, 'proponi_interruttori']
       if (scout) askSetup?.('skillspector')
       if (scout && /instagram\.com|tiktok\.com|youtu/.test(said)) askSetup?.('whisper')
       yield { type: 'system', subtype: 'init', session_id: session, model: 'claude-opus-5-5' } as unknown as SDKMessage
@@ -162,7 +199,10 @@ const fakeQuery = (addPlan?: AddPlan, askSetup?: AskSetup) => ({ prompt }: { pro
         type: 'assistant',
         uuid: 'a1',
         parent_tool_use_id: null,
-        message: { id: 'm1', content: [{ type: 'tool_use', id: 'tool-1', name: 'mcp__polycontext__panoramica', input: {} }] }
+        message: {
+          id: 'm1',
+          content: [edit || auto ? { type: 'tool_use', id: 'tool-1', name: 'mcp__polycontext__leggi_file', input: { percorso: SETTINGS } } : { type: 'tool_use', id: 'tool-1', name: 'mcp__polycontext__panoramica', input: {} }]
+        }
       } as unknown as SDKMessage
       await wait(150)
       yield {
@@ -176,7 +216,7 @@ const fakeQuery = (addPlan?: AddPlan, askSetup?: AskSetup) => ({ prompt }: { pro
         parent_tool_use_id: null,
         message: { id: 'm3', content: [{ type: 'tool_use', id: 'tool-2', name: `mcp__polycontext__${tool}`, input: { titolo: title } }] }
       } as unknown as SDKMessage
-      addPlan?.(title, req, plan())
+      await addPlan?.(title, req, plan())
       yield {
         type: 'user',
         parent_tool_use_id: null,
@@ -213,6 +253,13 @@ export function fakeCopilot(addPlan?: AddPlan, askSetup?: AskSetup): Partial<Cop
       throw new Error('motore finto: niente installazioni')
     },
     startMcp: async () => ({ url: 'http://127.0.0.1:0/mcp', token: 'finto', close: async () => undefined }),
+    // Piani di modifica finti: a basso rischio, applicati e annullati senza toccare file. Gli altri risultano scaduti.
+    autoApplyBlock: async (id) => (id.startsWith('edit-finto') ? undefined : 'piano finto'),
+    applyPlan: async (id, ids) => {
+      if (!id.startsWith('edit-finto')) throw new Error('Anteprima scaduta: rigenerala prima di applicare')
+      return { applied: ids.length, skipped: [], failed: [], backupId: '20261216-104512-k3f9', committed: false }
+    },
+    undoPlan: async () => ({ applied: 1, skipped: [], failed: [], backupId: '20261216-104530-p2x7', committed: false }),
     // Il tasto Esegui: niente finestra di conferma e niente processi, un'uscita scritta qui.
     confirmScript: async () => true,
     execScript: async () => ({ code: 0, out: '1843,27\n', err: '', timedOut: false })

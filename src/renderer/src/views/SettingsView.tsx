@@ -164,8 +164,8 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
         <h2>{tr('Poly · Assistente AI', 'Poly · AI Assistant')}</h2>
         <p className="muted small">
           {tr(
-            'L’assistente AI usa il Claude Code o il Codex installato su questo computer, con il tuo accesso e il tuo abbonamento: nessuna chiave API. Lavora isolato, senza le tue impostazioni, skill, plugin, hook o server MCP: legge solo i dati di PolyContext e può cercare sul web. Non modifica nulla.',
-            'The AI assistant uses the Claude Code or Codex installed on this computer, with your login and your subscription: no API keys. It works in isolation, without your settings, skills, plugins, hooks or MCP servers: it only reads PolyContext data and can search the web. It changes nothing.'
+            'L’assistente AI usa il Claude Code o il Codex installato su questo computer, con il tuo accesso e il tuo abbonamento: nessuna chiave API. Lavora isolato, senza le tue impostazioni, skill, plugin, hook o server MCP: legge i dati di PolyContext e i file di configurazione (~/.claude, ~/.codex, ~/.agents, i profili di Orca e quelli dei progetti, con i segreti mascherati) e può cercare sul web. Non scrive da sé: le modifiche arrivano come piani, con il diff e il backup, ripristinabili dalla vista Sincronizzazione.',
+            'The AI assistant uses the Claude Code or Codex installed on this computer, with your login and your subscription: no API keys. It works in isolation, without your settings, skills, plugins, hooks or MCP servers: it reads PolyContext data and the configuration files (~/.claude, ~/.codex, ~/.agents, the Orca profiles and the project ones, with secrets masked) and can search the web. It doesn’t write on its own: changes come as plans, with the diff and a backup, which can be restored from the Sync view.'
           )}
         </p>
         <div className="form">
@@ -194,7 +194,17 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
                   )}
             </span>
           </label>
+          <label className="check wide">
+            <input type="checkbox" checked={s.copilot.autoApply} onChange={(e) => void save({ copilot: { ...s.copilot, autoApply: e.target.checked } })} />
+            {tr('Applica senza chiedere i piani a basso rischio', 'Apply low-risk plans without asking')}
+          </label>
         </div>
+        <p className="muted small">
+          {tr(
+            'Basso rischio: ogni operazione ha il backup, nessun file è versionato in git, il piano non installa né disinstalla nulla e non tocca comandi, permessi, hook o server. Un piano nato in una conversazione che ha letto contenuti di terzi (pagine web, skill scaricate, video, screenshot) aspetta sempre il tuo clic. Ogni piano applicato così si annulla con Annulla nella chat.',
+            'Low risk: every operation has a backup, no file is versioned in git, the plan installs or uninstalls nothing and doesn’t touch commands, permissions, hooks or servers. A plan born in a conversation that read third-party content (web pages, downloaded skills, videos, screenshots) always waits for your click. Every plan applied this way can be undone with Undo in the chat.'
+          )}
+        </p>
         <p className="muted small">{tr('Le conversazioni stanno nella cartella dati dell’app, in «copilot».', 'Conversations are stored in the app data folder, under “copilot”.')}</p>
       </section>
 

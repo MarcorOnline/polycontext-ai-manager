@@ -66,6 +66,7 @@ const OP_LABEL: Record<string, string> = {
   uninstall: tr('disinstallazione', 'uninstall'),
   rules: tr('regole', 'rules'),
   remove: tr('rimozione', 'removal'),
+  edit: tr('modifica', 'change'),
   commit: 'commit',
   conflict: tr('conflitto', 'conflict')
 }
@@ -78,7 +79,8 @@ const PLAN_TITLE: Record<SyncPlan['kind'], string> = {
   uninstall: tr('Disinstalla plugin', 'Uninstall plugin'),
   rules: tr('Regole dei suggerimenti', 'Suggestion rules'),
   remove: tr('Rimuovi dalle app', 'Remove from the apps'),
-  install: tr('Installa skill', 'Install skills')
+  install: tr('Installa skill', 'Install skills'),
+  edit: tr('Modifica file di configurazione', 'Change configuration files')
 }
 
 interface Draft {
@@ -737,6 +739,7 @@ export function PlanChecklist({ plan, checks, disabled }: { plan: SyncPlan; chec
                 <pre>{a.preview}</pre>
               </details>
             )}
+            {a.diff && <DiffView diff={a.diff} />}
           </li>
         )
       })}
@@ -746,6 +749,28 @@ export function PlanChecklist({ plan, checks, disabled }: { plan: SyncPlan; chec
         </li>
       ))}
     </ul>
+  )
+}
+
+/** Il diff di un file (righe -, + e @@), aperto se è breve. I segreti arrivano già mascherati dal main. */
+export function DiffView({ diff }: { diff: string }) {
+  const lines = diff.split('\n')
+  const added = lines.filter((l) => l.startsWith('+')).length
+  const removed = lines.filter((l) => l.startsWith('-')).length
+  return (
+    <details className="plan-preview plan-diff" open={lines.length <= 30}>
+      <summary className="small">
+        {tr('Modifiche al file', 'Changes to the file')} <span className="diff-add">+{added}</span> <span className="diff-del">−{removed}</span>
+      </summary>
+      <pre>
+        {lines.map((l, i) => (
+          <span key={i} className={l.startsWith('@@') ? 'diff-hunk' : l.startsWith('+') ? 'diff-add' : l.startsWith('-') ? 'diff-del' : undefined}>
+            {l}
+            {'\n'}
+          </span>
+        ))}
+      </pre>
+    </details>
   )
 }
 

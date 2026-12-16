@@ -375,7 +375,7 @@ describe('strumenti del copilota', () => {
       skillUsage: async () => ({ days: 30, uses: [], sessions: [] }),
       propose: async (_t: string, req: unknown) => {
         proposed.push(req)
-        return { id: 'p', kind: 'install', createdAt: '', actions: [{ id: 'a', op: 'adopt', itemKey: 'skill:one', path: '', detail: 'Copia', auto: false, backup: false }], warnings: [] }
+        return { plan: { id: 'p', kind: 'install', createdAt: '', actions: [{ id: 'a', op: 'adopt', itemKey: 'skill:one', path: '', detail: 'Copia', auto: false, backup: false }], warnings: [] } }
       }
     } as unknown as CopilotSource
     const tools = new Map(copilotTools(src).map((t) => [t.name, t]))

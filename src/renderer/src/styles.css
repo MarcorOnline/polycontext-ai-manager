@@ -211,6 +211,10 @@ tr.detail > td { background: var(--bg); padding: 12px 16px 16px 32px; }
 .plan-preview { margin: 4px 0 0 22px; }
 .plan-preview summary { cursor: pointer; color: var(--muted); }
 .plan-preview pre { margin: 4px 0 0; max-height: 220px; overflow: auto; font-size: 11px; background: var(--panel-2); border-radius: 6px; padding: 6px 8px; white-space: pre-wrap; }
+.plan-diff pre { max-height: 320px; white-space: pre; }
+.plan-diff .diff-add { color: var(--ok); }
+.plan-diff .diff-del { color: var(--err); }
+.plan-diff .diff-hunk { color: var(--muted); }
 .plan-note { padding-left: 22px; }
 .toast { border: 0; font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 2px; max-width: 420px; white-space: pre-line; }
 .toast span { font-size: 12px; opacity: 0.85; }
@@ -265,6 +269,7 @@ tr.detail > td { background: var(--bg); padding: 12px 16px 16px 32px; }
 .cp-plan .plan-list { margin: 0; max-height: 260px; font-size: 12px; }
 .cp-plan .issues { margin: 0; padding-left: 18px; }
 .cp-plan-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.cp-plan .tag.auto { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
 .cp-working { font-style: italic; }
 .cp-errtext { white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 12px; color: var(--err); background: color-mix(in srgb, var(--err) 8%, transparent); border-radius: 6px; padding: 7px 9px; margin: 0; }
 .cp-setup { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }

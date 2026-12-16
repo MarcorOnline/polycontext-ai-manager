@@ -215,6 +215,8 @@ export class SyncLog {
 
 // ---------------- Backup ----------------
 
+export type ValueFormat = 'json' | 'toml' | 'toml-skill' | 'doc' | 'text'
+
 interface StoredEntry {
   originalPath: string
   /** absent: file che prima non c'era (rules.yaml nuovo, .orphaned_at scritto da un comando); il ripristino lo toglie. */
@@ -222,8 +224,10 @@ interface StoredEntry {
   /**
    * kind 'value': chiave dentro un file JSON o tabella TOML; stored contiene il valore precedente (null se mancava).
    * toml-skill: voce [[skills.config]] di Codex per nome (keyPath skills/config/<nome>), stored è enabled.
+   * doc: chiave di un file JSON, TOML, YAML o Markdown modificata da proponi_modifica; stored è { v } ({} se mancava).
+   * text: il file intero (keyPath vuoto); stored è { text } ({} se non c'era). Il ripristino scrive al suo posto, senza spezzare i collegamenti.
    */
-  format?: 'json' | 'toml' | 'toml-skill'
+  format?: ValueFormat
   keyPath?: string[]
   linkTarget?: string
   /** kind 'mcp': voce di un file di configurazione; stored contiene la voce precedente (null se non c'era). */
@@ -307,7 +311,7 @@ export class BackupSession {
   }
 
   /** Conserva il valore di una chiave (JSON) o di una tabella (TOML) prima di cambiarlo. */
-  async keepValue(file: string, format: 'json' | 'toml' | 'toml-skill', keyPath: string[], value: unknown): Promise<void> {
+  async keepValue(file: string, format: ValueFormat, keyPath: string[], value: unknown): Promise<void> {
     const same = (e: StoredEntry) => e.kind === 'value' && e.originalPath === file && e.keyPath?.join('\0') === keyPath.join('\0')
     if (this.entries.some(same)) return
     const stored = `${this.entries.length}-value.json`
@@ -335,7 +339,7 @@ export async function listBackups(backupsRoot: string): Promise<BackupInfo[]> {
   }
   for (const n of names) {
     const m = await readBackup(backupsRoot, n)
-    if (m) out.push({ id: m.id, createdAt: m.createdAt, label: m.label, entries: m.entries.map(({ originalPath, kind, linkTarget, mcpName, keyPath }) => ({ originalPath, kind, linkTarget, mcpName, keyPath })) })
+    if (m) out.push({ id: m.id, createdAt: m.createdAt, label: m.label, entries: m.entries.map(({ originalPath, kind, linkTarget, mcpName, keyPath, format }) => ({ originalPath, kind, linkTarget, mcpName, keyPath, ...(format === 'text' ? { whole: true } : {}) })) })
   }
   return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }

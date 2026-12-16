@@ -320,6 +320,7 @@ function registerIpc(): void {
   ipcMain.handle('copilot:runScript', (_e, id: unknown, lang: unknown, code: unknown) => guard(() => service.copilot.runScript(String(id), String(lang ?? ''), String(code ?? ''))))
   ipcMain.handle('copilot:discardPlan', (_e, id: unknown) => guard(() => service.copilot.discardPlan(String(id))))
   ipcMain.handle('copilot:refreshPlan', (_e, id: unknown) => guard(() => service.copilot.refreshPlan(String(id))))
+  ipcMain.handle('copilot:undoPlan', (_e, id: unknown) => guard(() => service.copilot.undoPlan(String(id))))
   ipcMain.handle('scout:agentSkillState', () => service.agentSkillState())
   ipcMain.handle('scout:planAgentSkill', () => service.planAgentSkill())
   ipcMain.handle('scout:tools', () => service.scoutTools())

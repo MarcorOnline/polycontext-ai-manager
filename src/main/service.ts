@@ -22,6 +22,7 @@ import { Scout } from './scout/scout'
 import { findSpector, installSpector, runSpector } from './scout/spector'
 import { analyzeVideo, findFfmpeg, findYtDlp } from './scout/video'
 import { findWhisper, installWhisper } from './scout/whisper'
+import { configScope } from './sync/configFiles'
 import { SyncEngine, type InstallItem } from './sync/engine'
 import { loadManifest } from './sync/store'
 import { collectSkillUsage, emptyUsageCache, type UsageCache } from './usage/skillUsage'
@@ -94,6 +95,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
       })),
       makePlan: (req) => this.copilotPlan(req),
       applyPlan: (id, ids) => this.applyCopilotPlan(id, ids),
+      autoApplyBlock: (id) => this.sync.autoApplyBlock(id),
+      undoPlan: (backupId) => this.undoCopilotPlan(backupId),
       installTool: async (tool) => void (tool === 'whisper' ? await installWhisper(claudeEnv()) : await installSpector(claudeEnv())),
       ...opts.copilot
     })
@@ -408,9 +411,10 @@ export class AppService extends EventEmitter<ServiceEvents> {
       },
       propose: async (title, req) => {
         const plan = await this.copilotPlan(req)
-        if (plan.actions.length) this.copilot.addPlan(title, req, plan)
-        return plan
-      }
+        if (!plan.actions.length) return { plan }
+        return { plan, ...(await this.copilot.addPlan(title, req, plan)) }
+      },
+      configScope: async () => configScope(await resolvePaths(), this.inventory?.projects.map((p) => p.path) ?? [], this.settings.get().ssotPath)
     }
   }
 
@@ -433,6 +437,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
         return this.sync.planRules(req.change, (before, after, names) => this.rulesEffect(before, after, names))
       case 'install':
         return this.planInstall(req.requests)
+      case 'edit':
+        return this.sync.planEdit(req.ops)
     }
   }
 
@@ -480,6 +486,18 @@ export class AppService extends EventEmitter<ServiceEvents> {
   /** Applicato su clic dell'utente nella chat; poi una scansione, perché inventario e conti tornino giusti. */
   private async applyCopilotPlan(planId: string, ids: string[]): Promise<SyncApplyResult> {
     const r = await this.sync.apply(planId, ids)
+    void this.scanNow().catch(() => undefined)
+    return r
+  }
+
+  /** Il pulsante Annulla di un piano nella chat: ripristina tutto il suo backup, poi una scansione. */
+  private async undoCopilotPlan(backupId: string): Promise<SyncApplyResult> {
+    const plan = await this.sync.planRestore(backupId)
+    if (!plan.actions.length) throw new Error(plan.warnings.join('; ') || tr('Niente da ripristinare', 'Nothing to restore'))
+    const r = await this.sync.apply(
+      plan.id,
+      plan.actions.map((a) => a.id)
+    )
     void this.scanNow().catch(() => undefined)
     return r
   }
