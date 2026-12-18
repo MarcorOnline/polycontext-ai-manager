@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import fsSync, { promises as fs } from 'node:fs'
+import type { Diagnostics } from '../core/diagnostics'
 import path from 'node:path'
 import type {
   AdoptCandidate,
@@ -187,6 +188,7 @@ interface Ctx {
 }
 
 export interface SyncEngineOptions {
+  diagnostics?: Diagnostics
   userData: string
   getSettings: () => Settings
   getPaths: () => Promise<ResolvedPaths>
@@ -2146,6 +2148,23 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   }
 
   private async applyRecord(rec: PlanRecord, ids: Set<string>, source: Source): Promise<SyncApplyResult> {
+    const fields = { plan: rec.plan.id, kind: rec.plan.kind, source }
+    const started = Date.now()
+    this.opts.diagnostics?.record('sync.apply', 'start', fields)
+    try {
+      const result = await this.executeRecord(rec, ids, source)
+      const outcome = result.failed.length && !result.applied ? 'error' : result.failed.length || result.skipped.length ? 'partial' : 'ok'
+      this.opts.diagnostics?.record('sync.apply', outcome, {
+        ...fields, durationMs: Date.now() - started, applied: result.applied, failed: result.failed.length, skipped: result.skipped.length
+      })
+      return result
+    } catch (error) {
+      this.opts.diagnostics?.record('sync.apply', 'error', { ...fields, durationMs: Date.now() - started, error })
+      throw error
+    }
+  }
+
+  private async executeRecord(rec: PlanRecord, ids: Set<string>, source: Source): Promise<SyncApplyResult> {
     const result: SyncApplyResult = { applied: 0, skipped: [], failed: [], committed: false }
     const c = await this.ctx()
     const label = {
@@ -2213,6 +2232,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           }
           result.applied++
         } catch (e) {
+          this.opts.diagnostics?.record('sync.action', 'error', { plan: rec.plan.id, source, op: a.op, error: e })
           entry.ok = false
           entry.detail = tr(`${a.detail} — errore: ${(e as Error).message}`, `${a.detail} — error: ${(e as Error).message}`)
           result.failed.push({ id: a.id, error: (e as Error).message })
@@ -2257,6 +2277,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           result.committed = await commitAll(c.root, tr(`PolyContext: ${label}${source === 'utente' ? '' : ` automatico (${source})`}\n\n${summary.join('\n')}`, `PolyContext: ${label}${source === 'utente' ? '' : ` automatic (${source === 'scansione' ? 'scan' : source})`}\n\n${summary.join('\n')}`))
           if (result.committed) logs.push({ at: new Date().toISOString(), source, op: 'commit', itemKey: '', path: c.root, ok: true, detail: tr(`Commit nell'archivio: ${label}`, `Commit in the library: ${label}`) })
         } catch (e) {
+          this.opts.diagnostics?.record('sync.commit', 'error', { plan: rec.plan.id, source, error: e })
           logs.push({ at: new Date().toISOString(), source, op: 'commit', itemKey: '', path: c.root, ok: false, detail: tr(`Commit non riuscito: ${(e as Error).message}`, `Commit failed: ${(e as Error).message}`) })
         }
       }
@@ -2599,21 +2620,26 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   /** Chiamato dal watcher e dopo ogni scansione: corregge da solo ciò che è sicuro, segnala il resto. */
   verifyAndHeal(source: Source): Promise<SyncStatus> {
     return this.exclusive(async () => {
+      const started = Date.now()
+      let issues = 0
+      let error: unknown
       try {
         const settings = this.opts.getSettings()
         let st = await this.computeStatus()
-        if (!st.ssotExists) return this.computeAndEmit()
+        if (!st.ssotExists) return await this.computeAndEmit()
         const paths = await this.opts.getPaths()
         const rec = await this.buildRealign(st, paths)
         let autos = rec.plan.actions.filter((a) => a.auto)
         if (autos.length && settings.sync.autoRealign) {
           const { ok, stuck } = this.throttleAuto(autos)
+          issues += stuck.length
           if (stuck.length)
             this.notice('warn', tr('Configurazione riscritta di continuo', 'Configuration keeps being rewritten'), tr(`${stuck.map((a) => a.detail).join('\n')}\nUn'app sta annullando la modifica: chiudila e usa Riallinea.`, `${stuck.map((a) => a.detail).join('\n')}\nAn app is undoing the change: close it and use Realign.`), stuck.map((a) => a.id).join())
           autos = ok
         }
         if (autos.length && settings.sync.autoRealign) {
           const res = await this.applyRecord(rec, new Set(autos.map((a) => a.id)), source)
+          issues += res.failed.length + res.skipped.length
           if (res.applied)
             this.notice('info', tr(`Riallineati ${res.applied} elementi`, `Realigned ${res.applied} items`), autos.map((a) => a.detail).slice(0, 4).join('\n'))
           if (res.failed.length) this.notice('warn', tr('Riallineamento non completo', 'Realignment incomplete'), res.failed.map((f) => f.error).join('\n'))
@@ -2637,11 +2663,21 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         }
         // Modifiche fatte direttamente nell'archivio (o tramite le junction).
         const message = rewrites.length ? `PolyContext: ${[...new Set(rewrites.map((r) => tr(`${r.key.slice(6)} riscritta da ${r.label}`, `${r.key.slice(6)} rewritten by ${r.label}`)))].join(', ')}` : tr('PolyContext: modifiche nell’archivio', 'PolyContext: library changes')
-        const committed = await commitAll(this.root, message).catch(() => false)
+        issues += conflicts.length + rewrites.length
+        const committed = await commitAll(this.root, message).catch((error) => {
+          issues++
+          this.opts.diagnostics?.record('sync.commit', 'error', { source, error })
+          return false
+        })
         if (committed) await this.log.append([{ at: new Date().toISOString(), source, op: 'commit', itemKey: '', path: this.root, ok: true, detail: tr("Commit delle modifiche nell'archivio", 'Commit of the library changes') }])
-        return this.computeAndEmit()
+        return await this.computeAndEmit()
       } catch (e) {
-        return this.computeAndEmit((e as Error).message)
+        error = e
+        return await this.computeAndEmit((e as Error).message)
+      } finally {
+        this.opts.diagnostics?.record('sync.verify', error ? 'error' : issues ? 'partial' : 'ok', {
+          source, issues, error, durationMs: Date.now() - started
+        })
       }
     })
   }

@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs'
+import type { Diagnostics } from '../core/diagnostics'
 import path from 'node:path'
 import type { VideoCookieBrowser } from '@shared/types'
 import { tr } from '@shared/i18n'
@@ -76,7 +77,7 @@ export function explain(err: string, cookies: VideoCookieBrowser): string {
 export async function analyzeVideo(
   url: string,
   dir: string,
-  opts: { env: Record<string, string>; cookies: VideoCookieBrowser; whisper?: string | null; run?: typeof runTool }
+  opts: { env: Record<string, string>; cookies: VideoCookieBrowser; whisper?: string | null; run?: typeof runTool; diagnostics?: Diagnostics }
 ): Promise<VideoResult> {
   const run = opts.run ?? runTool
   let u: URL
@@ -126,7 +127,10 @@ export async function analyzeVideo(
     return { r, infoFile, fail: r.code !== 0 && !infoFile }
   }
   let a = await attempt('')
-  if (a.fail && opts.cookies && !a.r.timedOut && needsLogin(a.r.err || a.r.out)) a = await attempt(opts.cookies)
+  if (a.fail && opts.cookies && !a.r.timedOut && needsLogin(a.r.err || a.r.out)) {
+    opts.diagnostics?.record('video.retry', 'error', { error: a.r.err || a.r.out, exitCode: a.r.code })
+    a = await attempt(opts.cookies)
+  }
   const { r, infoFile } = a
   const files = await fs.readdir(dir)
   if (a.fail) throw new Error(r.timedOut ? tr('yt-dlp: tempo scaduto (4 minuti)', 'yt-dlp: timed out (4 minutes)') : explain(r.err || r.out, opts.cookies))
@@ -147,7 +151,10 @@ export async function analyzeVideo(
       ['-hide_banner', '-loglevel', 'error', '-i', path.join(dir, video), '-vf', `fps=1/${step.toFixed(2)},scale='min(768,iw)':-2`, '-frames:v', String(n), '-q:v', '5', path.join(dir, 'frame_%02d.jpg')],
       { timeoutMs: 2 * 60_000, env: opts.env, cwd: dir }
     )
-    if (fr.code !== 0) warnings.push(tr(`ffmpeg non è riuscito a estrarre i fotogrammi: ${tail(fr.err, 2)}`, `ffmpeg couldn't extract the frames: ${tail(fr.err, 2)}`))
+    if (fr.code !== 0) {
+      opts.diagnostics?.record('video.frames', 'error', { exitCode: fr.code, error: fr.timedOut ? 'timeout' : fr.err })
+      warnings.push(tr(`ffmpeg non è riuscito a estrarre i fotogrammi: ${tail(fr.err, 2)}`, `ffmpeg couldn't extract the frames: ${tail(fr.err, 2)}`))
+    }
     for (const f of (await fs.readdir(dir)).filter((x) => /^frame_\d+\.jpg$/.test(x)).sort()) frames.push(path.join(dir, f))
   } else if (video && !ffmpeg) warnings.push(tr('ffmpeg non c’è: niente fotogrammi, solo la copertina. Installalo per guardare il video.', 'ffmpeg isn’t installed: no frames, only the cover. Install it to watch the video.'))
   else if (!video) warnings.push(tr('Video non scaricato: solo didascalia e copertina.', 'Video not downloaded: caption and cover only.'))
@@ -163,6 +170,7 @@ export async function analyzeVideo(
         transcript = (await transcribe(opts.whisper, path.join(dir, video), dir, opts.env)).slice(0, 8000) || undefined
         if (!transcript) warnings.push(tr('Nel video non si sente parlare: niente trascrizione.', 'No speech in the video: no transcript.'))
       } catch (e) {
+        opts.diagnostics?.record('video.transcribe', 'error', { error: e })
         warnings.push(tr(`Trascrizione non riuscita: ${(e as Error).message}`, `Transcription failed: ${(e as Error).message}`))
       }
     } else needsTranscriber = true

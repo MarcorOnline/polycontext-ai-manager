@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { Diagnostics } from '../src/main/core/diagnostics'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -100,8 +101,9 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-function make(fake = fakeCodex(), codexBin: ClaudeBin | null = BIN) {
+function make(fake = fakeCodex(), codexBin: ClaudeBin | null = BIN, diagnostics?: Diagnostics) {
   const copilot = createCopilot({
+    diagnostics,
     dir,
     version: '0.5.1',
     send: (e) => events.push(e),
@@ -186,6 +188,30 @@ describe('copilota con Codex: conversazione', () => {
     expect(fake.servers[0].got.map((m) => m.method)).toEqual(['initialize', 'initialized', 'model/list'])
     expect(fake.servers[0].killed).toBe(true)
     await expect(copilot.setOptions('gpt-6-luna', 'low')).rejects.toThrow(/non disponibile/)
+  })
+
+  it('registra il retry di Codex e la cancellazione di uno strumento in corso', async () => {
+    const { copilot, fake } = make(undefined, BIN, new Diagnostics(dir, '0.8.8'))
+    await readyCodex(copilot)
+    fake.servers.length = 0
+    await copilot.say('riservato')
+    await until(() => fake.servers[0]?.got.some((m) => m.method === 'turn/start'))
+    const s = fake.servers[0]
+    s.note('turn/started', { threadId: 'thr-1', turn: { id: 'turn-1' } })
+    s.note('error', { threadId: 'thr-1', error: { message: 'timeout riservato' }, willRetry: true })
+    s.note('item/started', { threadId: 'thr-1', turnId: 'turn-1', item: { type: 'webSearch', id: 'call', query: 'riservato' } })
+    await copilot.stop()
+    copilot.close()
+    const folder = path.join(dir, 'diagnostics')
+    const raw = readdirSync(folder).sort().map(name => readFileSync(path.join(folder, name), 'utf8')).join('')
+    expect(raw).not.toContain('riservato')
+    expect(raw.trim().split('\n').map(line => JSON.parse(line))).toMatchObject([
+      { event: 'chat.turn', outcome: 'start', engine: 'codex' },
+      { event: 'chat.retry', cause: 'timeout' },
+      { event: 'chat.tool', outcome: 'start', tool: 'WebSearch' },
+      { event: 'chat.tool', outcome: 'cancelled' },
+      { event: 'chat.turn', outcome: 'cancelled', model: 'gpt-6.2-sol' }
+    ])
   })
 
   it('apre una sessione isolata, in sola lettura, e trasforma le notifiche in righe della chat', async () => {

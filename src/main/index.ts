@@ -6,6 +6,7 @@ import trayIconPath from '../../resources/tray.png?asset'
 import appIconPath from '../../resources/icon.png?asset'
 import { applyAutostart, launchedAtLogin } from './autostart'
 import { exists } from './core/fsutil'
+import { Diagnostics } from './core/diagnostics'
 import { withToolDirs } from './core/toolPath'
 import { suggestProjectRoots } from './paths/resolver'
 import { CopilotError } from './copilot/chat'
@@ -28,12 +29,22 @@ if (process.platform !== 'win32') process.env.PATH = withToolDirs(process.env.PA
 
 // Solo sviluppo: cartella dati separata (test, snapshot) senza toccare quella reale.
 if (!app.isPackaged && process.env.POLYCONTEXT_USERDATA) app.setPath('userData', process.env.POLYCONTEXT_USERDATA)
+const diagnostics = new Diagnostics(app.getPath('userData'), app.getVersion())
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
+  diagnostics.record('app', 'start')
+  process.on('uncaughtExceptionMonitor', (error) => diagnostics.record('app', 'error', { error }))
+  app.on('render-process-gone', (_event, _contents, details) => {
+    if (details.reason !== 'clean-exit') diagnostics.record('renderer', 'error', { exitCode: details.exitCode })
+  })
+  app.on('will-quit', () => diagnostics.record('app', 'done'))
   app.on('second-instance', () => showWindow())
-  void app.whenReady().then(start)
+  void app.whenReady().then(start).catch((error) => {
+    diagnostics.record('app', 'error', { error })
+    throw error
+  })
 }
 
 /** La conferma del tasto Esegui: una finestra di sistema, che il renderer non può saltare. Predefinito Annulla. */
@@ -58,12 +69,12 @@ async function start(): Promise<void> {
   app.setAppUserModelId('dev.polycontext.manager')
   // Solo sviluppo: POLYCONTEXT_FAKE_COPILOT=1 sostituisce Claude Code con un motore finto (snapshot della UI).
   const fake = !app.isPackaged && process.env.POLYCONTEXT_FAKE_COPILOT === '1' ? (await import('./copilot/fake')).fakeCopilot((t, r, p) => service.copilot.addPlan(t, r, p), (t) => service.copilot.askSetup(t)) : undefined
-  service = new AppService(app.getPath('userData'), { version: app.getVersion(), copilot: { confirmScript, ...fake }, systemLanguages: app.getPreferredSystemLanguages() })
+  service = new AppService(app.getPath('userData'), { diagnostics, version: app.getVersion(), copilot: { confirmScript, ...fake }, systemLanguages: app.getPreferredSystemLanguages() })
   await service.init()
   updates = new UpdateChecker(app.getVersion(), (status) => {
     send('ev:updates', status)
     if (!quitting) refreshTray()
-  })
+  }, diagnostics)
   registerIpc()
   forwardEvents()
   createTray()
@@ -310,6 +321,7 @@ function registerIpc(): void {
     try {
       return await fn()
     } catch (e) {
+      diagnostics.record('chat.request', 'error', { error: e })
       if (!(e instanceof CopilotError)) console.error(e)
       return { error: (e as Error).message }
     }

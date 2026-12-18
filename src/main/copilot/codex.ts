@@ -307,6 +307,7 @@ export interface CodexUi {
   has(id: string): boolean
   info(text: string): void
   error(text: string): void
+  retry?(restart: boolean, error: unknown): void
   /** Fine del turno (o della compattazione). */
   idle(): void
   session(threadId: string, model: string | null): void
@@ -403,7 +404,7 @@ export function openCodex(o: CodexOpen): CodexDriver {
           if (ui.has(item.id)) ui.update(item.id, (i) => (i.kind === 'assistant' ? { ...i, text: text || i.text, done: true } : i))
           else if (text.trim()) ui.add({ id: item.id, kind: 'assistant', text, done: true, at: new Date().toISOString() })
         } else if (item.type === 'mcpToolCall') {
-          ui.update(item.id, (i) => (i.kind === 'tool' ? { ...i, result: mcpResultText(item), error: item.status === 'failed' || !!item.error } : i))
+          ui.update(item.id, (i) => (i.kind === 'tool' ? { ...i, result: mcpResultText(item), error: item.status === 'failed' || !!item.error || (item.result as Json | undefined)?.isError === true } : i))
         } else if (item.type === 'webSearch') {
           ui.update(item.id, (i) => (i.kind === 'tool' ? { ...i, result: String(item.query ?? '') || tr('fatto', 'done'), error: false } : i))
         } else if (item.type === 'commandExecution' || item.type === 'fileChange') {
@@ -425,6 +426,7 @@ export function openCodex(o: CodexOpen): CodexDriver {
       }
       case 'error': {
         const e = p.error as { message?: string } | undefined
+        if (p.willRetry) ui.retry?.(false, e?.message)
         if (!p.willRetry && e?.message) ui.error(`Codex: ${e.message}`)
         return
       }
@@ -473,6 +475,7 @@ export function openCodex(o: CodexOpen): CodexDriver {
         r = await rpc.request('thread/resume', { ...params, threadId: o.threadId, excludeTurns: true })
       } catch (e) {
         if (!LOST.test((e as Error).message)) throw e
+        ui.retry?.(true, e)
         ui.info(
           tr(
             'Codex non trova più la sessione precedente: il messaggio riparte da una sessione vuota. Qui la conversazione resta da rileggere.',

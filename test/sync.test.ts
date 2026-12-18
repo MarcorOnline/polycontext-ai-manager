@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Settings } from '../src/shared/types'
 import { DEFAULT_SETTINGS } from '../src/main/core/settings'
+import { Diagnostics } from '../src/main/core/diagnostics'
 import type { ResolvedPaths } from '../src/main/paths/resolver'
 import { SyncEngine } from '../src/main/sync/engine'
 import { inspect, pointsTo, removeLink } from '../src/main/sync/fsops'
@@ -52,7 +53,7 @@ beforeAll(async () => {
   await fs.mkdir(path.join(home, '.codex'), { recursive: true })
   await fs.writeFile(path.join(home, '.codex', 'AGENTS.md'), '# Regole\n\nUsa AGENTS.md.\n')
   await fs.writeFile(path.join(home, '.claude', 'CLAUDE.md'), '@../.codex/AGENTS.md\n')
-  engine = new SyncEngine({ userData, getSettings: () => settings, getPaths: async () => paths })
+  engine = new SyncEngine({ userData, diagnostics: new Diagnostics(userData, '0.8.8'), getSettings: () => settings, getPaths: async () => paths })
   await engine.init()
 })
 
@@ -98,6 +99,15 @@ describe('sincronizzazione', () => {
     const res = await engine.apply(plan.id, plan.actions.map((a) => a.id))
     expect(res.failed).toEqual([])
     expect(res.applied).toBe(4)
+    const dir = path.join(userData, 'diagnostics')
+    const raw = (await Promise.all((await fs.readdir(dir)).sort().map(name => read(path.join(dir, name))))).join('')
+    const rows = raw.trim().split('\n').map(l => JSON.parse(l)).filter(r => r.event === 'sync.apply')
+    expect(rows).toMatchObject([
+      { outcome: 'start', source: 'utente', kind: 'adopt' },
+      { outcome: 'ok', applied: 4, failed: 0, skipped: 0, plan: rows[0].plan }
+    ])
+    expect(raw).not.toContain('hf-cli')
+    expect(raw).not.toContain(plan.id)
     adoptBackup = res.backupId
     expect(await read(P.ssotMd())).toContain('versione uno')
     expect(await pointsTo(P.claude(), P.ssot())).toBe(true)

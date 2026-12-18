@@ -9,6 +9,7 @@ import { analysisPrompt, computeSignal, readLastAnalysis, writeLastAnalysis } fr
 import { copilotTools, type CopilotSource } from './copilot/tools'
 import { isDir, normalize, readText } from './core/fsutil'
 import { SettingsStore } from './core/settings'
+import type { Diagnostics } from './core/diagnostics'
 import { setClaudeEstimateFactor } from './core/tokens'
 import { ProfileCache } from './profiler/cache'
 import { profileServer } from './profiler/mcpProfiler'
@@ -67,13 +68,14 @@ export class AppService extends EventEmitter<ServiceEvents> {
   /** copilot: in sviluppo, motore finto al posto di Claude Code (snapshot della UI). */
   constructor(
     private userData: string,
-    private opts: { version: string; copilot?: Partial<CopilotDeps>; systemLanguages?: string[] } = { version: '0.0.0' }
+    private opts: { version: string; diagnostics?: Diagnostics; copilot?: Partial<CopilotDeps>; systemLanguages?: string[] } = { version: '0.0.0' }
   ) {
     super()
     this.settings = new SettingsStore(path.join(userData, 'settings.json'))
     this.profiles = new ProfileCache(path.join(userData, 'mcp-profile-cache.json'))
     this.sync = new SyncEngine({
       userData,
+      diagnostics: opts.diagnostics,
       getSettings: () => this.settings.get(),
       getPaths: () => resolvePaths(),
       getProjects: () => this.inventory?.projects.map((p) => p.path) ?? [],
@@ -83,16 +85,23 @@ export class AppService extends EventEmitter<ServiceEvents> {
     this.scout = new Scout(path.join(userData, 'scout'))
     this.copilot = createCopilot({
       dir: this.copilotDir,
+      diagnostics: opts.diagnostics,
       version: opts.version,
       send: (e) => this.emit('copilot', e),
       log: (m) => console.log(m),
       getOptions: () => this.settings.get().copilot,
       saveOptions: async (o) => void (await this.updateSettings({ copilot: o })),
       // Il server MCP parte al primo messaggio e resta acceso finché l'app è aperta.
-      startMcp: () => (this.mcp ??= startCopilotMcp(copilotTools(this.copilotSource()), { version: opts.version, log: (m) => console.log(m) }).catch((e) => {
-        this.mcp = undefined
-        throw e
-      })),
+      startMcp: () => {
+        if (this.mcp) return this.mcp
+        const tools = copilotTools(this.copilotSource())
+        opts.diagnostics?.registerTools(tools)
+        this.mcp = startCopilotMcp(tools, { version: opts.version, log: (m) => console.log(m) }).catch((e) => {
+          this.mcp = undefined
+          throw e
+        })
+        return this.mcp
+      },
       makePlan: (req) => this.copilotPlan(req),
       applyPlan: (id, ids) => this.applyCopilotPlan(id, ids),
       autoApplyBlock: (id) => this.sync.autoApplyBlock(id),
@@ -148,20 +157,35 @@ export class AppService extends EventEmitter<ServiceEvents> {
 
   private async doScan(): Promise<void> {
     const s = this.settings.get()
+    const started = Date.now()
+    const log = this.opts.diagnostics
+    let step: ScanPhase['step'] | undefined
+    log?.record('scan', 'start')
     this.setStatus({ running: true, error: undefined })
     try {
-      const { inventory, mcpDefs } = await scan({ roots: s.projectRoots, excludeDirs: s.excludeDirs, maxDepth: s.maxDepth, onPhase: (p) => this.emit('scanPhase', p) })
+      const { inventory, mcpDefs } = await scan({
+        roots: s.projectRoots, excludeDirs: s.excludeDirs, maxDepth: s.maxDepth,
+        onPhase: (p) => {
+          step = p.step
+          this.emit('scanPhase', p)
+        }
+      })
+      step = undefined
       this.inventory = inventory
       this.mcpDefs = mcpDefs
       this.facts = undefined
       await fs.writeFile(this.inventoryFile, JSON.stringify(inventory))
       this.emit('inventory', inventory)
       this.setStatus({ running: false, lastScanAt: inventory.scannedAt })
+      log?.record('scan', inventory.issues.length ? 'partial' : 'ok', {
+        durationMs: Date.now() - started, projects: inventory.projects.length, issues: inventory.issues.length
+      })
       // Ogni scansione periodica verifica anche l'archivio: copre le modifiche sfuggite al watcher.
       void this.sync.verifyAndHeal('scansione')
       void this.processInbox()
-      void this.refreshUsage().catch(() => undefined)
+      void this.refreshUsage().catch((error) => log?.record('usage', 'error', { error }))
     } catch (e) {
+      log?.record('scan', 'error', { durationMs: Date.now() - started, step, error: e })
       this.setStatus({ running: false, error: (e as Error).message })
     } finally {
       this.schedule()
@@ -385,7 +409,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
       video: async (url) => {
         const dir = path.join(this.userData, 'scout', `video-${Date.now().toString(36)}`)
         const env = claudeEnv()
-        const r = await analyzeVideo(url, dir, { env, cookies: this.settings.get().scout.videoCookies, whisper: findWhisper(env) })
+        const r = await analyzeVideo(url, dir, { env, cookies: this.settings.get().scout.videoCookies, whisper: findWhisper(env), diagnostics: this.opts.diagnostics })
         if (r.needsTranscriber) this.copilot.askSetup('whisper')
         const frames = await Promise.all(r.frames.map(async (f) => ({ data: (await fs.readFile(f)).toString('base64'), mimeType: 'image/jpeg' })))
         return {
@@ -655,7 +679,13 @@ export class AppService extends EventEmitter<ServiceEvents> {
       try {
         const result = await profileServer(def, { timeoutMs: s.mcpTimeoutSec * 1000, configHash: hash })
         await this.profiles.set(result)
+        this.opts.diagnostics?.record('profile', result.ok ? 'ok' : 'error', {
+          durationMs: result.durationMs, profileError: result.errorKind, error: result.error
+        })
         this.emit('profileProgress', { configHash: hash, serverName: def.name, state: 'done', result })
+      } catch (error) {
+        this.opts.diagnostics?.record('profile', 'error', { error })
+        throw error
       } finally {
         this.profiling.delete(hash)
       }

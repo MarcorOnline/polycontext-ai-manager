@@ -1,3 +1,5 @@
+import type { Diagnostics } from '../core/diagnostics'
+import { ChatDiagnostics } from './diagnostics'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
@@ -225,6 +227,7 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
 }
 
 export interface CopilotDeps {
+  diagnostics?: Diagnostics
   /** userData/copilot: conversazioni e cartella di lavoro. */
   dir: string
   version: string
@@ -355,9 +358,11 @@ export function createCopilot(deps: CopilotDeps): Copilot {
   try {
     conv = readActive(deps.dir)
   } catch (e) {
+    deps.diagnostics?.record('chat.load', 'error', { error: e })
     loadError = tr(`Impossibile leggere la conversazione salvata: ${(e as Error).message}`, `Could not read the saved conversation: ${(e as Error).message}`)
     conv = newConversation()
   }
+  const trace = deps.diagnostics && new ChatDiagnostics(deps.diagnostics, () => conv)
   let running = false
   let problem: string | null = null
   /** problem è l'errore di salvataggio: sparisce al primo salvataggio riuscito. */
@@ -405,7 +410,10 @@ export function createCopilot(deps: CopilotDeps): Copilot {
     probing[e] ??= probes[e]()
       .then(
         (b) => void (bins[e] = b),
-        () => void (bins[e] = null)
+        (error) => {
+          deps.diagnostics?.record('chat.probe', 'error', { engine: e, error })
+          bins[e] = null
+        }
       )
       .finally(() => {
         probing[e] = undefined
@@ -425,6 +433,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
         emitState()
       }
     } catch (e) {
+      deps.diagnostics?.record('chat.save', 'error', { conversation: conv.id, error: e })
       saveFailed = true
       problem = tr(`Impossibile salvare la conversazione: ${(e as Error).message}`, `Could not save the conversation: ${(e as Error).message}`)
       deps.log(`copilota: ${problem}`)
@@ -454,17 +463,22 @@ export function createCopilot(deps: CopilotDeps): Copilot {
   }
   function add(item: CopilotItem) {
     conv.items.push(item)
+    trace?.item(item)
     emitItem(item)
   }
   function update(id: string, fn: (i: CopilotItem) => CopilotItem, soon = false) {
     const k = conv.items.findIndex((i) => i.id === id)
     if (k < 0) return
-    conv.items[k] = fn(conv.items[k])
+    const before = conv.items[k]
+    conv.items[k] = fn(before)
+    trace?.item(conv.items[k], before)
     emitItem(conv.items[k], soon)
   }
   const setRunning = (r: boolean) => {
     if (running === r) return
     running = r
+    if (r) trace?.start()
+    else trace?.finish()
     emitState()
   }
   const info = (text: string) => add({ id: randomUUID(), kind: 'info', text, at: now() })
@@ -491,6 +505,8 @@ export function createCopilot(deps: CopilotDeps): Copilot {
           conv.model = m.model
           saveSoon()
           emitState()
+        } else if (m.subtype === 'api_retry') {
+          trace?.retry(false, m.error, m.attempt, m.error_status ?? undefined)
         } else if (m.subtype === 'compact_boundary') {
           info(
             m.compact_metadata?.trigger === 'manual'
@@ -613,6 +629,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
           const msg = (e as Error)?.message ?? String(e)
           const lost = /no conversation found|(?:session|conversation).{0,90}(?:not found|does not exist|could not be found)|(?:could not|cannot|unable to) find (?:the )?(?:session|conversation)/i
           if (resume && !resumed && lost.test(`${msg}\n${tail}`)) {
+            trace?.retry(true, e)
             conv.sessionId = null
             info(
               tr(
@@ -664,6 +681,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
         has: (id) => conv.items.some((i) => i.id === id),
         info: (t) => mine() && info(t),
         error: (t) => mine() && error(t),
+        retry: (restart, err) => mine() && trace?.retry(restart, err),
         idle: () => mine() && setRunning(false),
         session: (id, model) => {
           if (!mine()) return
@@ -727,6 +745,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
       return bestCodexModels(await codexModels(bin, env(), work, deps.version, spawnFn))
     })().catch((err) => {
       catalogs[e] = undefined
+      deps.diagnostics?.record('chat.models', 'error', { engine: e, error: err })
       throw err instanceof CopilotError
         ? err
         : new CopilotError(tr(`Impossibile leggere i modelli di ${ENGINE_NAME[e]}: ${(err as Error).message}`, `Could not read the ${ENGINE_NAME[e]} models: ${(err as Error).message}`))
@@ -744,6 +763,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
   }
 
   function closeQuery() {
+    trace?.finish(true)
     const old = q
     q = null
     starting = false
@@ -813,6 +833,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
       catalogs[e] = undefined
       deps.log(`copilota: ${ENGINE_NAME[e]} pronto`)
     } catch (e) {
+      deps.diagnostics?.record('chat.setup', 'error', { engine: engine(), error: e })
       setup = { running: false, step: setup?.step ?? 'install', url: null, error: (e as Error).message }
       deps.log(`copilota: ${setup.error}`)
     } finally {
@@ -961,6 +982,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
       return full()
     },
     async stop() {
+      trace?.finish(true)
       if (q) {
         const query = q
         if (starting) closeQuery()
@@ -1139,6 +1161,9 @@ export function createCopilot(deps: CopilotDeps): Copilot {
         })
       deps.log(`copilota: eseguo uno script ${shell} (${code.split('\n').length} righe)`)
       const r = await exec(shell, code)
+      deps.diagnostics?.record('chat.script', r?.code === 0 && !r.timedOut ? 'ok' : 'error', {
+        conversation: conv.id, exitCode: r?.code, error: r?.timedOut ? 'timeout' : !r ? 'not found' : undefined
+      })
       if (!r) throw new CopilotError(tr(`${shell === 'bash' ? 'Bash (Git Bash)' : shell} non è installato su questo PC.`, `${shell === 'bash' ? 'Bash (Git Bash)' : shell} is not installed on this PC.`))
       return { shell, ...r }
     },

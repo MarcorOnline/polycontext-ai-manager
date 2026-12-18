@@ -306,6 +306,15 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
         <button className="pathlink" onClick={() => void window.api.reveal(ctx.info.userDataPath)}>
           {ctx.info.userDataPath}
         </button>
+        <p className="muted small">
+          {tr(
+            'Poly conserva su questo PC fino a 30 giorni di diagnostica. Registra operazioni, durate ed errori, senza il testo delle chat o dei file.',
+            'Poly keeps up to 30 days of diagnostics on this computer. It records operations, durations and errors without chat or file contents.'
+          )}
+        </p>
+        <button className="btn small" onClick={() => void window.api.reveal(`${ctx.info.userDataPath}/diagnostics`)}>
+          {tr('Mostra cartella diagnostica', 'Show diagnostics folder')}
+        </button>
       </section>
     </div>
   )

@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { Diagnostics } from '../src/main/core/diagnostics'
 import os from 'node:os'
 import path from 'node:path'
 import type { Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
@@ -123,7 +124,42 @@ async function ready(c: ReturnType<typeof make>['copilot']) {
   await until(() => c.state().status !== 'checking')
 }
 
+function diagnostics() {
+  const folder = path.join(dir, 'diagnostics')
+  return readdirSync(folder).sort().flatMap(name => readFileSync(path.join(folder, name), 'utf8').trim().split('\n').map(l => JSON.parse(l)))
+}
+
 describe('copilota: Claude Code installato', () => {
+  it('correla tentativi, tool e turno senza registrare la chat o i dati dello strumento', async () => {
+    const log = new Diagnostics(dir, '0.8.8')
+    log.registerTools([{ name: 'leggi_file' }])
+    const { copilot } = make(() => [
+      init('riservato'),
+      msg({ type: 'system', subtype: 'api_retry', attempt: 2, error_status: 429, error: 'rate_limit' }),
+      msg({ type: 'assistant', message: { id: 'm', content: [{ type: 'tool_use', id: 'riservato', name: 'mcp__polycontext__leggi_file', input: { percorso: 'riservato' } }] } }),
+      msg({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'riservato', content: 'timeout riservato', is_error: true }] } }),
+      text('m2', 'riservato'), done()
+    ], { diagnostics: log })
+    await ready(copilot)
+    await copilot.setOptions('claude-opus-5-5', 'high')
+    await copilot.say('riservato')
+    await until(() => copilot.state().status === 'idle')
+    copilot.close()
+    const rows = diagnostics()
+    expect(JSON.stringify(rows)).not.toContain('riservato')
+    expect(rows).toMatchObject([
+      { event: 'chat.turn', outcome: 'start', engine: 'claude' },
+      { event: 'chat.retry', attempt: 2, http: 429 },
+      { event: 'chat.tool', outcome: 'start', tool: 'mcp__polycontext__leggi_file' },
+      { event: 'chat.tool', outcome: 'error', cause: 'timeout', durationMs: expect.any(Number) },
+      { event: 'chat.turn', outcome: 'partial', model: 'claude-opus-5-5' }
+    ])
+    expect(rows[0].turn).toBeTruthy()
+    expect(rows.every(row => row.turn === rows[0].turn)).toBe(true)
+    expect(rows[2].call).toBeTruthy()
+    expect(rows[2].call).toBe(rows[3].call)
+  })
+
   it('senza Claude Code propone di installarlo, senza accesso di accedere', async () => {
     const missing = make(undefined, { probe: async () => null }).copilot
     expect(missing.state().status).toBe('checking')
@@ -431,6 +467,7 @@ describe('copilota: piani proposti', () => {
     options.autoApply = true
     const undone: string[] = []
     const { copilot, calls, outcome } = await autoPlan({
+      diagnostics: new Diagnostics(dir, '0.8.8'),
       autoApplyBlock: async () => undefined,
       undoPlan: async (b) => {
         undone.push(b)
@@ -444,6 +481,14 @@ describe('copilota: piani proposti', () => {
     await copilot.undoPlan(plans(copilot)[0].id)
     expect(undone).toEqual(['b-1'])
     expect(plans(copilot)[0].undo).toMatchObject({ result: { applied: 1 }, reported: false })
+    const rows = diagnostics().filter(row => row.plan)
+    expect(rows).toMatchObject([
+      { event: 'chat.plan', kind: 'edit', outcome: 'ready' },
+      { event: 'chat.plan', outcome: 'applied', automatic: true, applied: 1 },
+      { event: 'chat.undo', outcome: 'ok' }
+    ])
+    expect(rows.every(row => row.plan === rows[0].plan)).toBe(true)
+    expect(JSON.stringify(rows)).not.toContain('settings.json')
     await expect(copilot.undoPlan(plans(copilot)[0].id)).rejects.toThrow(/non si può annullare/)
 
     await copilot.say('grazie')

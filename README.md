@@ -82,6 +82,12 @@ The interface is available in English and Italian: it follows your system langua
 
 The app stays in the tray and rescans every 30 minutes. If a scan starts while you're working elsewhere, Poly, the mascot, pops up in a corner of the screen and tells you what it found.
 
+## Local diagnostics
+
+Go to **Settings → App data → Show diagnostics folder** to find PolyContext’s JSON Lines logs. On Windows they live in `%APPDATA%\PolyContext\diagnostics`. Each line includes the UTC timestamp, app version, session and outcome. To investigate a problem, look for `error` or `partial` and follow the same turn (`turn`), tool call (`call`) or plan (`plan`).
+
+Logs stay on your device. They include timings, error categories, model and tool names, without messages, arguments, text output or file contents. On the first event of each day PolyContext removes logs outside the last 30 UTC days. It keeps up to two 2 MiB files per day, with earlier entries in `YYYY-MM-DD.1.jsonl`. The sync log and saved conversations are separate.
+
 ## Safety
 
 PolyContext touches files you use every day, so it follows strict rules:

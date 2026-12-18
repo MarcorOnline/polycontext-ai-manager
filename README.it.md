@@ -82,6 +82,12 @@ L'interfaccia è in italiano e in inglese: segue la lingua del sistema e si camb
 
 L'app resta nella tray e ripete la scansione ogni 30 minuti. Se la scansione parte mentre lavori altrove, Poly, la mascotte, compare in un angolo dello schermo e ti dice cosa ha trovato.
 
+## Diagnostica locale
+
+In **Impostazioni → Dati dell’app → Mostra cartella diagnostica** trovi i registri JSON Lines di PolyContext. Su Windows sono in `%APPDATA%\PolyContext\diagnostics`. Ogni riga riporta l’ora UTC, la versione dell’app, la sessione e l’esito di un’operazione. Per ricostruire un problema cerca `error` o `partial` e segui lo stesso turno (`turn`), strumento (`call`) o piano (`plan`).
+
+I registri restano sul dispositivo. Includono durate, categorie di errore, modello e nomi degli strumenti, senza messaggi, parametri, risultati testuali o contenuti dei file. Al primo evento della giornata PolyContext elimina i registri più vecchi degli ultimi 30 giorni UTC. Conserva fino a due file da 2 MiB per giorno, con le righe precedenti in `AAAA-MM-GG.1.jsonl`. Il registro di sincronizzazione e le conversazioni salvate restano separati.
+
 ## Sicurezza
 
 PolyContext tocca file che usi tutti i giorni, quindi segue regole rigide:
