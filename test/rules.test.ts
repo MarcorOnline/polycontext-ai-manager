@@ -341,12 +341,21 @@ rules:
   it('skill del repo con lo stesso nome di una del plugin acceso qui: avviso in cima, spegne il plugin nel file personale', async () => {
     const inv = fakeInventory()
     inv.instances.push({ id: 'pa/p1', kind: 'skill', name: 'p1', locationId: 'pa', path: 'pa/p1', realPath: 'pa/p1', linked: false, contentHash: '', enabled: true })
-    const run = () => suggest({ inv, usage: fakeUsage(), manifest: fakeManifest(), rules: { file: '', exists: false, rules: [{ ...DEFAULT_RULES[0], unused: 14 }], builtin: true }, evidence: (r, w) => facts.evidence(r, w), now })
+    const usage = fakeUsage()
+    const run = () => suggest({ inv, usage, manifest: fakeManifest(), rules: { file: '', exists: false, rules: [{ ...DEFAULT_RULES[0], unused: 14 }], builtin: true }, evidence: (r, w) => facts.evidence(r, w), now })
     const res = await run()
     const s = byKey(res.byRepo[A])['plugin:pl@m']
     // Vince sulla regola sull'uso, che in a proponeva già di spegnere il plugin.
     expect(s).toMatchObject({ rule: SHADOW_RULE, action: 'off', duplicate: true, changes: [{ key: 'plugin:pl@m', repo: A, value: 'off', personal: true }] })
-    expect(s.reason).toBe('la skill del repo p1 ha lo stesso nome di una del plugin: Claude le carica tutte e due, /p1 lancia quella del repo, ma quando sceglie da solo può prendere quella del plugin. Spento qui, mancano anche la skill p2')
+    expect(s.reason).toContain('La presenza di entrambi i nomi nella stessa sessione è da verificare. Spento qui, mancano anche la skill p2')
+    usage.observations = [
+      { family: 'claude', cwd: A + '/sub', t: ago(1), names: ['p1', 'pl:p1'] },
+      { family: 'codex', cwd: A, t: ago(1), names: ['p1', 'pl:p1'] },
+      { family: 'claude', cwd: A, t: ago(1), names: ['p1', 'other:p1'] }
+    ]
+    expect(byKey((await run()).byRepo[A])['plugin:pl@m'].reason).toContain('per 0 skill su 1')
+    usage.observations[2].names.push('pl:p1')
+    expect(byKey((await run()).byRepo[A])['plugin:pl@m'].reason).toContain('per 1 skill su 1')
     expect(s.effects.map((e) => e.app)).toEqual(['claude'])
     // b non ha skill sue: resta il suggerimento della regola sull'uso, senza avviso.
     expect(byKey(res.byRepo[B])['plugin:pl@m'].duplicate).toBeUndefined()

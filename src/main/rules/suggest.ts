@@ -1,7 +1,8 @@
-import { CODEX_BUNDLED_KEY, type AppId, type Instance, type Inventory, type ProjectInfo, type ProjectOverride, type RepoSuggestion, type Rule, type RulesInfo, type RuleWhen, type SkillUsage, type SuggestionEffect, type SuggestionsResult } from '@shared/types'
+import { CODEX_BUNDLED_KEY, type AppId, type Instance, type Inventory, type ProjectInfo, type ProjectOverride, type RepoSuggestion, type Rule, type RulesInfo, type RuleWhen, type SkillObservation, type SkillUsage, type SuggestionEffect, type SuggestionsResult } from '@shared/types'
 import { appBudget, inProject, mcpUsageKeys, mcpUsageName, usageName } from '@shared/budget'
 import type { Manifest } from '../sync/store'
 import { isActive, overrideOf } from '../sync/scope'
+import { normalize } from '../core/fsutil'
 import { keyMatches } from './rules'
 import { tr } from '@shared/i18n'
 
@@ -136,6 +137,7 @@ export async function suggest(input: SuggestInput): Promise<SuggestionsResult> {
   const byRepo: SuggestionsResult['byRepo'] = {}
   const stuck: SuggestionsResult['stuck'] = {}
   const plugins = pluginStates(inv)
+  const listings = new Map(usage?.observations?.filter((x) => x.family === 'claude').map((x) => [normalize(x.cwd), x]))
 
   for (const p of inv.projects) {
     const repo = p.path
@@ -153,7 +155,7 @@ export async function suggest(input: SuggestInput): Promise<SuggestionsResult> {
     }
 
     // Prima delle regole: sulla stessa chiave vince il primo suggerimento.
-    shadowRule(inv, p, plugins, add)
+    shadowRule(inv, p, plugins, add, listings.get(normalize(repo)))
     for (const rule of rules.rules) {
       if (rule.unused !== undefined) {
         if (usage) usageRule(rule, rule.unused, usage, now, p, skills(), m, inv, add, stuckHere)
@@ -448,12 +450,14 @@ export const SHADOW_RULE = 'skill con lo stesso nome (sempre attiva)'
 const pluginOf = (i: Instance) => (i.source?.startsWith('plugin:') ? i.source.slice(7) : undefined)
 
 /**
- * Skill del repo con lo stesso nome di una skill di un plugin acceso qui. Claude Code le carica tutte e due (quella del
- * plugin come <plugin>:<nome>, verificato sulla documentazione il 10/12/2026): /<nome> lancia quella del repo, ma quando il
- * modello sceglie da solo, dalla descrizione, può prendere quella del plugin. Si propone di spegnere il plugin nel repo,
- * nel file personale: quello condiviso è del team, e a chi non ha le stesse copie nel repo toglierebbe tutte e due.
+ * Una collisione nell'inventario non dimostra che entrambi i nomi arrivino al modello.
+ * L'ultima lista disponibile della stessa cartella qualifica l'avviso senza cambiare il piano.
  */
-function shadowRule(inv: Inventory, p: ProjectInfo, plugins: PluginState[], add: (s: Omit<RepoSuggestion, 'id' | 'repo' | 'ignored'>) => void) {
+function shadowRule(
+  inv: Inventory, p: ProjectInfo, plugins: PluginState[],
+  add: (s: Omit<RepoSuggestion, 'id' | 'repo' | 'ignored'>) => void,
+  listing?: SkillObservation
+) {
   const local = new Map<string, string>()
   const byPlugin = new Map<string, Map<string, string>>()
   for (const app of APPS.claude) {
@@ -468,6 +472,15 @@ function shadowRule(inv: Inventory, p: ProjectInfo, plugins: PluginState[], add:
   for (const [id, skills] of byPlugin) {
     const same = [...skills.keys()].filter((n) => local.has(n)).map((n) => local.get(n)!).sort()
     if (!same.length) continue
+    const names = new Set(listing?.names.map((n) => n.toLowerCase()))
+    const plugin = id.split('@')[0].toLowerCase()
+    const pairs = same.filter((n) => names.has(usageName(n)) && names.has(plugin + ':' + usageName(n)))
+    const evidence = listing
+      ? tr(
+          `Nell’ultima lista Claude di questa cartella (${listing.t.slice(0, 10)} UTC) compaiono insieme il nome semplice e quello del plugin per ${pairs.length} skill su ${same.length}`,
+          `The latest Claude list for this folder (${listing.t.slice(0, 10)} UTC) shows both the plain and plugin names for ${pairs.length} of ${same.length} skills`
+        )
+      : tr('La presenza di entrambi i nomi nella stessa sessione è da verificare', 'There is no session list here to verify that both names appear together')
     const rest = [...skills].filter(([n]) => !local.has(n)).map(([, name]) => name).sort()
     const mcp = [...new Set(inv.instances.filter((i) => i.kind === 'mcp' && pluginOf(i) === id).map((i) => i.name))].sort()
     const lost = [
@@ -484,10 +497,10 @@ function shadowRule(inv: Inventory, p: ProjectInfo, plugins: PluginState[], add:
       rule: tr(SHADOW_RULE, 'same-name skill (always on)'),
       reason: tr(
         `${same.length === 1 ? `la skill del repo ${same[0]} ha lo stesso nome di una` : `${same.length} skill del repo hanno lo stesso nome di skill`} del plugin` +
-          `${same.length === 1 ? '' : ` (${same.join(', ')})`}: Claude le carica tutte e due, /${same[0]} lancia quella del repo, ma quando sceglie da solo può prendere quella del plugin` +
+          `${same.length === 1 ? '' : ` (${same.join(', ')})`}. ${evidence}` +
           (lost.length ? `. Spento qui, mancano anche ${lost.join(' e ')}` : ''),
         `${same.length === 1 ? `the repo skill ${same[0]} has the same name as one` : `${same.length} repo skills have the same name as skills`} of the plugin` +
-          `${same.length === 1 ? '' : ` (${same.join(', ')})`}: Claude loads both, /${same[0]} runs the repo one, but when it picks on its own it may take the plugin one` +
+          `${same.length === 1 ? '' : ` (${same.join(', ')})`}. ${evidence}` +
           (lost.length ? `. Turning it off here also drops ${lost.join(' and ')}` : '')
       ),
       changes: [{ key, repo: p.path, value: 'off', personal: true }],

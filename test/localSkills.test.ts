@@ -207,7 +207,7 @@ describe('installatori che riscrivono una skill già portata fuori', () => {
   it('segnala la copia rimessa nel repo accanto alla skill dell’archivio', async () => {
     await skill(path.join(H.loose(), '.claude', 'skills'), 'gemella')
     const st = await engine.refresh()
-    expect(st.reinstalled?.join('\n')).toMatch(/^gemella: copia in .*loose.*: qui viene caricata due volte, con la copia generale dell’archivio/m)
+    expect(st.reinstalled?.join('\n')).toMatch(/^gemella: copia in .*loose.*: qui potrebbe essere caricata insieme alla copia generale dell’archivio\. Verifica quale copia usa il progetto/m)
   })
 })
 

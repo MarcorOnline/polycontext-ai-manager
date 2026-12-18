@@ -91,6 +91,13 @@ OpenCode, Cursor, GitHub Copilot (CLI) e Antigravity compaiono come app solo se 
 5. stderr ed errori passano da `maskSecrets`. Gli errori sono classificati: `auth`, `timeout`, `spawn`, `protocol`.
 6. Cache per hash della configurazione (env e header inclusi), in `userData/mcp-profile-cache.json`.
 
+## Sonda skill
+
+- **Previsione** da `appBudget` per progetto, app e singolo profilo Orca. `src/shared/skillProbe.ts` confronta nomi distinti, compreso il prefisso del plugin e `anthropic-skills:` per le skill sincronizzate da claude.ai. Un nome semplice può corrispondere a una skill di plugin solo se il riferimento è univoco. I conteggi non identificano la copia fisica né dimostrano l’uso della skill.
+- **Sessione** da `src/main/usage/skillListings.ts`, nello stesso passaggio incrementale degli usi (cache v4, finestra di 30 giorni). Claude espone `attachment.skill_listing` con `isInitial` e `names`. Codex espone `<skills_instructions>` nei messaggi developer. Si conserva l’ultimo elenco riconosciuto per cartella esatta e famiglia, escludendo i subagenti riconoscibili. Mancano le aggiunte successive di Claude e i formati non riconosciuti. Una sessione può risalire a prima delle ultime modifiche e le cronologie condivise non attestano app e account. Gli avvisi per skill omonime nel repo e nel plugin indicano quante coppie di nomi risultano insieme nell’ultima lista Claude disponibile. Nessun effetto su usi, piani e applicazione.
+- **Sonda attiva** in `src/main/profiler/skillProbe.ts`. Dopo conferma del gruppo di cartelle, il renderer accoda le richieste. Il main accetta una sola CLI alla volta, solo per progetti dell’inventario. Usa il profilo standard senza le variabili delle home Orca. Claude Code usa il protocollo stream-json con `initialize` e `reload_skills`, hook disabilitati nelle impostazioni di sessione, MCP in modalità strict, nessun tool o persistenza della chat. Codex usa `app-server` con `features.hooks=false`, `initialize`, `initialized` e [`skills/list`](https://learn.chatgpt.com/docs/app-server) sulla singola cartella, solo voci abilitate. Nessun turno di inferenza richiesto. Le CLI possono usare configurazioni di progetto, rete e cache. Avviarle solo in cartelle fidate.
+- **Limiti** di 20 secondi per processo e 8 MiB per buffer di lettura. `killTree` anche in caso di annullamento. Risultati attivi in memoria fino alla chiusura dell’app, senza descrizioni o errori grezzi. Una lista parziale non produce un elenco di assenze. Il catalogo della CLI non riproduce le iniezioni di Orca, l’account o il budget di una specifica chat.
+
 ## Scheduler e avvio
 
 - Al primo avvio un wizard chiede le root dei progetti (propone le cartelle rilevate).

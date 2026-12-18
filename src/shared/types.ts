@@ -153,7 +153,20 @@ export interface McpUse {
   t: string
 }
 
+/** Nomi dichiarati dal client, distinti dalle invocazioni di skill. */
+export interface SkillObservation {
+  family: SkillUse['family']
+  cwd: string
+  t: string
+  names: string[]
+}
+
+export interface SkillProbeResult extends SkillObservation {
+  error?: 'missing' | 'timeout' | 'failed' | 'cancelled' | 'partial'
+}
+
 export interface SkillUsage {
+  observations?: SkillObservation[]
   days: number
   computedAt: string
   durationMs: number

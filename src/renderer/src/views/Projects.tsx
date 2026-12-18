@@ -78,7 +78,7 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
             <th>{tr('Marker', 'Markers')}</th>
             <th className="num">{tr('Elementi', 'Items')}</th>
             {apps.map((a) => (
-              <th key={a} className="num" title={tr('Contesto totale a inizio sessione in questa repo (utente + progetto)', 'Total context at session start in this repo (user + project)')}>
+              <th key={a} className="num" title={tr('Contesto stimato a inizio sessione in questo repo (utente + progetto)', 'Estimated context at session start in this repo (user + project)')}>
                 {APP_LABELS[a].replace(' Desktop', '').replace('GitHub ', '')}
               </th>
             ))}
@@ -128,6 +128,7 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                 {isOpen && (
                   <tr className="detail">
                     <td colSpan={3 + apps.length}>
+                      <button className="btn" onClick={() => ctx.goto('probe', p.path)}>{tr('Verifica con la sonda skill', 'Check with the skill probe')}</button>
                       <SuggestionsPanel ctx={ctx} inv={inv} repo={p.path} all={sugg?.byRepo[p.path] ?? []} sugg={sugg} reload={loadSugg} />
                       <RepoSwitches repo={p.path} />
                       <SkillUsePanel ctx={ctx} inv={inv} p={p} />
@@ -306,8 +307,8 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
                     <div
                       className="small warn-text"
                       title={tr(
-                        'Claude carica sia le skill del repo sia quelle del plugin con lo stesso nome: quando sceglie da solo può prendere quella del plugin',
-                        'Claude loads both the repo skills and the plugin skills with the same name: when it picks on its own it may take the plugin one'
+                        'Se entrambi i nomi compaiono nella sessione, Claude può scegliere la skill del plugin. Controlla la sonda prima di spegnerlo.',
+                        'If both names appear in the session, Claude might choose the plugin skill. Check the probe before disabling it.'
                       )}
                     >
                       {tr('skill doppie nel repo', 'duplicate skills in the repo')}

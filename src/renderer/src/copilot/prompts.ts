@@ -82,12 +82,12 @@ export function starters({ inv, profiles, usage }: PromptData): string[] {
     out.push(
       n === 1
         ? tr(
-            `Perché in ${APP_LABELS[doubled.app]} la skill «${doubled.doubleLoaded[0]}» è caricata due volte, e quale copia tengo?`,
-            `Why is the skill “${doubled.doubleLoaded[0]}” loaded twice in ${APP_LABELS[doubled.app]}, and which copy should I keep?`
+            `La skill «${doubled.doubleLoaded[0]}» compare in più cartelle. Come verifico quali copie carica ${APP_LABELS[doubled.app]}?`,
+            `The skill “${doubled.doubleLoaded[0]}” appears in multiple folders. How can I check which copies ${APP_LABELS[doubled.app]} loads?`
           )
         : tr(
-            `Perché in ${APP_LABELS[doubled.app]} ${n} skill sono caricate due volte, e quali copie tengo?`,
-            `Why are ${n} skills loaded twice in ${APP_LABELS[doubled.app]}, and which copies should I keep?`
+            `${n} skill compaiono in più cartelle. Come verifico quali copie carica ${APP_LABELS[doubled.app]}?`,
+            `${n} skills appear in multiple folders. How can I check which copies ${APP_LABELS[doubled.app]} loads?`
           )
     )
   }
@@ -129,12 +129,12 @@ export function starters({ inv, profiles, usage }: PromptData): string[] {
     out.push(
       apps.length > 1
         ? tr(
-            `${APP_LABELS[heavy.app]} carica ${kTok(heavy.n)} token a inizio sessione, più di ${other ?? 'tutte le altre'}: cosa pesa di più e cosa posso togliere?`,
-            `${APP_LABELS[heavy.app]} loads ${kTok(heavy.n)} tokens at session start, more than ${other ?? 'all the others'}: what weighs the most and what can I remove?`
+            `Per ${APP_LABELS[heavy.app]} la stima iniziale è di ${kTok(heavy.n)} token, più di ${other ?? 'tutte le altre'}. Cosa pesa di più e come lo verifico?`,
+            `The estimate for ${APP_LABELS[heavy.app]} at session start is ${kTok(heavy.n)} tokens, more than ${other ?? 'all the others'}. What weighs the most and how can I verify that?`
           )
         : tr(
-            `${APP_LABELS[heavy.app]} carica ${kTok(heavy.n)} token a inizio sessione: cosa pesa di più e cosa posso togliere?`,
-            `${APP_LABELS[heavy.app]} loads ${kTok(heavy.n)} tokens at session start: what weighs the most and what can I remove?`
+            `Per ${APP_LABELS[heavy.app]} la stima iniziale è di ${kTok(heavy.n)} token. Cosa pesa di più e come lo verifico?`,
+            `The estimate for ${APP_LABELS[heavy.app]} at session start is ${kTok(heavy.n)} tokens. What weighs the most and how can I verify that?`
           )
     )
   }
@@ -153,8 +153,8 @@ export function starters({ inv, profiles, usage }: PromptData): string[] {
   if (project) out.push(tr(`Cosa mi suggerisci per ${project}, il progetto che uso di più?`, `What do you suggest for ${project}, the project I use the most?`))
 
   const dup = inv.entities.filter((e) => e.status === 'duplicate')
-  if (dup.length === 1) out.push(tr(`«${dup[0].name}» è caricato due volte dalla stessa app: quale copia tengo?`, `“${dup[0].name}” is loaded twice by the same app: which copy should I keep?`))
-  else if (dup.length) out.push(tr(`Quali copie tengo dei ${dup.length} elementi caricati due volte dalla stessa app?`, `Which copies should I keep of the ${dup.length} items loaded twice by the same app?`))
+  if (dup.length === 1) out.push(tr(`Come verifico se la stessa app carica più copie di «${dup[0].name}»?`, `How can I check whether the same app loads multiple copies of “${dup[0].name}”?`))
+  else if (dup.length) out.push(tr(`Come verifico quali dei ${dup.length} duplicati vengono caricati insieme?`, `How can I check which of the ${dup.length} duplicates load together?`))
 
   if (!out.length)
     out.push(
@@ -167,7 +167,12 @@ export function starters({ inv, profiles, usage }: PromptData): string[] {
 
 // ---------------- Pulsanti «Chiedi a Poly» ----------------
 
-/** Skill caricate due volte con lo stesso nome in un'app. */
+const verifyCopies = () => tr(
+  'Spiegami come verificare quali copie vengono caricate nella stessa sessione. Aspetta che ti confermi il risultato prima di proporre rimozioni.',
+  'Explain how I can check which copies load in the same session. Wait for me to confirm the result before proposing removals.'
+)
+
+/** Skill con lo stesso nome in più cartelle di un'app. */
 export function askDoubleLoaded(inv: Inventory, app: AppId, names: string[]): string {
   const insts = instMap(inv)
   const locs = locMap(inv)
@@ -181,13 +186,13 @@ export function askDoubleLoaded(inv: Inventory, app: AppId, names: string[]): st
   })
   return [
     tr(
-      `In ${APP_LABELS[app]} ${names.length === 1 ? '1 skill è caricata' : `${names.length} skill sono caricate`} due volte con lo stesso nome:`,
-      `In ${APP_LABELS[app]} ${names.length === 1 ? '1 skill is' : `${names.length} skills are`} loaded twice with the same name:`
+      `Per ${APP_LABELS[app]} l’inventario segnala ${names.length} skill in più cartelle.`,
+      `For ${APP_LABELS[app]}, the inventory lists ${names.length} ${names.length === 1 ? 'skill' : 'skills'} in multiple folders.`
     ),
     bullets(lines),
     '',
-    tr('Per ognuna dimmi da dove arrivano le due copie, se sono uguali o diverse e quale conviene tenere.', 'For each one tell me where the two copies come from, whether they are the same or different, and which one to keep.'),
-    tr('Poi preparami il piano per togliere i doppioni.', 'Then prepare the plan to remove the duplicates.')
+    tr('Confronta origine e contenuto delle copie. Indicami cosa controllare nella sonda e cosa resta incerto anche se i nomi coincidono.', 'Compare the origins and contents of the copies. Tell me what to check in the probe and what remains uncertain even if the names match.'),
+    verifyCopies()
   ].join('\n')
 }
 
@@ -202,14 +207,11 @@ const STATUS_TEXT: Partial<Record<EntityStatus, { one: string; what: string; ask
     ]
   },
   duplicate: {
-    one: tr('un elemento duplicato (copie identiche che la stessa app carica due volte)', 'one duplicate item (identical copies the same app loads twice)'),
-    what: tr('elementi duplicati (copie identiche che la stessa app carica due volte)', 'duplicate items (identical copies the same app loads twice)'),
+    one: tr('un elemento con copie identiche per la stessa app', 'one item with identical copies for the same app'),
+    what: tr('elementi con copie identiche per la stessa app', 'items with identical copies for the same app'),
     ask: [
-      tr(
-        'Per ognuno dimmi da dove arrivano le copie che la stessa app carica insieme e quale conviene tenere.',
-        'For each one tell me where the copies the same app loads together come from and which one to keep.'
-      ),
-      tr('Aspetta che ti dica quali sistemare prima di preparare i piani.', 'Wait for me to tell you which ones to fix before preparing the plans.')
+      tr('Per ogni elemento dimmi da dove arrivano le copie.', 'For each item tell me where the copies come from.'),
+      verifyCopies()
     ]
   }
 }
@@ -248,8 +250,8 @@ export function askEntity(inv: Inventory, e: Entity): string {
           `${k.the} “${e.name}” ${k.is} divergent: ${copies.length} copies with the same name and different content.`
         )
       : tr(
-          `${k.the} «${e.name}» ${k.has} ${copies.length} copie identiche, e la stessa app ne carica più di una.`,
-          `${k.the} “${e.name}” ${k.has} ${copies.length} identical copies, and the same app loads more than one.`
+          `${k.the} «${e.name}» ${k.has} ${copies.length} copie identiche nell’inventario.`,
+          `${k.the} “${e.name}” ${k.has} ${copies.length} identical copies in the inventory.`
         )
   const ask =
     e.status === 'divergent'
@@ -257,10 +259,7 @@ export function askEntity(inv: Inventory, e: Entity): string {
           'Confronta le copie, dimmi in cosa differiscono e quale conviene tenere. Poi preparami il piano per allinearle.',
           'Compare the copies, tell me how they differ and which one to keep. Then prepare the plan to align them.'
         )
-      : tr(
-          'Dimmi quali copie carica la stessa app e quale conviene tenere. Poi preparami il piano per togliere le altre.',
-          'Tell me which copies the same app loads and which one to keep. Then prepare the plan to remove the others.'
-        )
+      : verifyCopies()
   return [head, tr('Copie:', 'Copies:'), bullets(copies), '', ask].join('\n')
 }
 

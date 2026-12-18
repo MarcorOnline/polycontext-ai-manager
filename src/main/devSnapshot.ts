@@ -42,6 +42,10 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await wait(600)
     await shot(`${String(i + 1).padStart(2, '0')}-${t.toLowerCase().replace(/\s+/g, '-')}`)
   }
+  await click('.nav', tr('Sonda skill', 'Skill probe'))
+  await win.webContents.executeJavaScript('window.api.getSkillUsage().then(() => true, () => false)')
+  await wait(400)
+  await shot('03b-sonda-skill')
   // La scheda del valutatore di skill (la chat accanto, con gli esempi, solo con il copilota finto).
   await click('.nav', tr('Valutatore di skill', 'Skill evaluator'))
   await wait(600)

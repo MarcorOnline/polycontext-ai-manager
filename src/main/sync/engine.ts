@@ -234,7 +234,7 @@ export function targetPath(paths: ResolvedPaths, t: SyncTargetId, name: string):
   }
 }
 
-/** Le due cartelle Codex si escludono: la stessa skill in entrambe verrebbe caricata due volte. */
+/** Le due cartelle Codex si escludono per evitare copie della stessa skill in entrambe. */
 function codexAlternative(targets: SyncTargetId[]): SkillTargetId | undefined {
   if (targets.includes('agents')) return 'codex'
   if (targets.includes('codex')) return 'agents'
@@ -379,16 +379,16 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           const origin = originText(await skillOrigin(full, (await readText(md)) ?? '', proj))
           const dflt = c.manifest.skills[name].default ?? 'on'
           const effect = !isActive(c.manifest, key, proj)
-            ? tr('qui resta accesa, anche se nell’archivio è spenta per questo progetto', 'it stays on here, even though the library has it off for this project')
+            ? tr('qui potrebbe restare attiva anche se nell’archivio è spenta per questo progetto', 'it may stay on here even though the library has it off for this project')
             : dflt === 'on'
-              ? tr('qui viene caricata due volte, con la copia generale dell’archivio', 'it gets loaded twice here, along with the library’s general copy')
+              ? tr('qui potrebbe essere caricata insieme alla copia generale dell’archivio', 'it could load here alongside the library’s general copy')
               : tr('occupa il posto del collegamento all’archivio', 'it takes the place of the link to the library')
           const where = this.tilde(full, home)
           const tracked = await isTracked(full)
           reinstalled.push(
             tr(
-              `${name}: copia in ${where}${origin ? `, installata da ${origin}` : ''}${tracked ? ', versionata in git' : ''}: ${effect}. Spostala nel backup, o smetti di gestire la skill se deve restare dell'installatore`,
-              `${name}: copy in ${where}${origin ? `, installed by ${origin}` : ''}${tracked ? ', tracked in git' : ''}: ${effect}. Move it to the backup, or stop managing the skill if it should stay with the installer`
+              `${name}: copia in ${where}${origin ? `, installata da ${origin}` : ''}${tracked ? ', versionata in git' : ''}: ${effect}. Verifica quale copia usa il progetto prima di spostarla nel backup o lasciarne la gestione all’installatore`,
+              `${name}: copy in ${where}${origin ? `, installed by ${origin}` : ''}${tracked ? ', tracked in git' : ''}: ${effect}. Check which copy the project uses before moving it to backup or leaving it to the installer`
             )
           )
         }
@@ -1164,7 +1164,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         if ((await inspect(p)).kind !== 'missing') {
           this.push(
             rec,
-            { op: 'retire', itemKey: req.key, target: alt, path: p, detail: tr(`Sposta nel backup la copia in ${this.tilde(p, home)}: Codex la caricherebbe due volte`, `Move the copy in ${this.tilde(p, home)} to the backup: Codex would load it twice`), auto: false, backup: true },
+            { op: 'retire', itemKey: req.key, target: alt, path: p, detail: tr(`Sposta nel backup la copia in ${this.tilde(p, home)} per evitare un possibile doppio caricamento in Codex`, `Move the copy in ${this.tilde(p, home)} to backup to prevent Codex from potentially loading it twice`), auto: false, backup: true },
             { fp: await fingerprint(p) }
           )
         }
@@ -1410,7 +1410,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         }
       }
       for (const d of item.duplicates) {
-        this.push(rec, { op: 'retire', itemKey: item.key, path: d, detail: tr(`Sposta nel backup il doppione ${this.tilde(d, home)}: Codex caricherebbe la skill due volte`, `Move the duplicate ${this.tilde(d, home)} to the backup: Codex would load the skill twice`), auto: false, backup: true }, { fp: await fingerprint(d) })
+        this.push(rec, { op: 'retire', itemKey: item.key, path: d, detail: tr(`Sposta nel backup il doppione ${this.tilde(d, home)} per evitare un possibile doppio caricamento in Codex`, `Move the duplicate ${this.tilde(d, home)} to backup to prevent Codex from potentially loading the skill twice`), auto: false, backup: true }, { fp: await fingerprint(d) })
       }
     }
     // Interruttori per repo: collegamenti mancanti (es. worktree nuovi), residui, valori cambiati a mano.

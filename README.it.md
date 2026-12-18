@@ -38,9 +38,10 @@ PolyContext legge tutto questo, te lo mostra in un unico posto e ti propone le c
 
 | | |
 |---|---|
-| 🔍 **Inventario** | Skill, plugin, istruzioni e server MCP a livello di macchina, utente e progetto. Ogni elemento è segnato come *collegato*, *duplicato* o *divergente*, con le app che lo caricano. |
-| 📊 **Peso sul contesto** | Token per app e per repo: cosa è sempre in contesto e cosa si carica solo su richiesta. |
+| 🔍 **Inventario** | Skill, plugin, istruzioni e server MCP a livello di macchina, utente e progetto. Ogni elemento è segnato come *collegato*, *duplicato* o *divergente*, con le app che potrebbero caricarlo. |
+| 📊 **Peso sul contesto** | Stima dei token per app e per repo, divisi tra contesto iniziale e contenuti caricati su richiesta. |
 | 🧪 **MCP Profiler** | Avvia un server MCP solo quando lo chiedi, legge i suoi strumenti e misura quanto pesano gli schemi. Usa un timeout e chiude tutti i processi del server alla fine. |
+| 🔎 **Sonda skill** | Confronta la previsione dei file con l’ultima lista di skill registrata da Claude o Codex nella stessa cartella negli ultimi 30 giorni. Puoi anche interrogare le CLI installate per un progetto o tutti quelli filtrati, senza inviare prompt. |
 | 🔗 **Sincronizzazione** | Un archivio unico (`~/polycontext`, versionato con git) da cui skill, istruzioni e server MCP vengono collegati o tradotti per ogni app. I segreti restano nelle variabili d'ambiente. Un server MCP che non serve più esce da tutte le app con un piano solo. |
 | 🎚️ **Interruttori per progetto** | Ogni elemento si accende o si spegne repo per repo. I suggerimenti arrivano da regole (`rules.yaml`) e dall'uso reale letto dalle cronologie. |
 | 🤖 **Poly · Assistente AI** | Un assistente dentro l'app, che usa il Claude Code o il Codex già installato, con il tuo abbonamento e **senza chiavi API**. Risponde a domande sulla tua configurazione, legge i tuoi file di configurazione (con i segreti mascherati) e propone piani, anche qualsiasi modifica a quei file, con il diff: li applichi tu. |
@@ -71,8 +72,8 @@ Per l'assistente AI serve [Claude Code](https://docs.claude.com/en/docs/claude-c
 ## Come si usa
 
 1. **Primo avvio.** Scegli le cartelle che contengono i tuoi progetti. PolyContext propone quelle che trova.
-2. **Dashboard.** Guarda quanto pesa ogni app, quali skill sono caricate due volte e dove le copie divergono.
-3. **Inventario e MCP Profiler.** Apri un elemento per vedere dove sta, chi lo carica e quanti token costa. Misura i server MCP con un clic.
+2. **Dashboard.** Controlla il peso stimato per app, le skill presenti in più cartelle e le copie divergenti.
+3. **Inventario, MCP Profiler e Sonda skill.** Controlla i percorsi e il peso stimato. Misura i server MCP con un clic. Nella sonda scegli il profilo Desktop o Orca da confrontare con la sessione e apri il conteggio per vedere i nomi in comune e le differenze. L’account effettivo può essere sconosciuto. La sonda attiva usa il profilo standard della CLI e può aggiornare cache o contattare servizi remoti. Il catalogo può differire dalla sessione, ad esempio per skill aggiunte dal client.
 4. **Progetti.** Per ogni repo: cosa è acceso, cosa conviene spegnere e quanti token risparmi.
 5. **Sincronizzazione.** Porta nell'archivio le skill e i server MCP sparsi. Ogni modifica arriva come **piano**: guardi l'anteprima, scegli le operazioni e applichi.
 6. **Poly.** Chiedi per esempio *«quali skill non uso mai?»* o premi **Analizza**. L'assistente prepara un piano nella chat, e lo applichi solo tu. I piani ancora da decidere sono riepilogati in fondo alla chat, dove puoi applicarne diversi, o tutti, insieme. Poly può anche cambiare un'impostazione per te (*«tieni le conversazioni di Claude Code per 90 giorni»*): legge il file e ti mostra la modifica come diff. I piani a basso rischio li applica subito, ognuno con il pulsante **Annulla** nella chat; si spegne in Impostazioni.
@@ -93,11 +94,11 @@ I registri restano sul dispositivo. Includono durate, categorie di errore, model
 PolyContext tocca file che usi tutti i giorni, quindi segue regole rigide:
 
 - **Niente scritture senza un piano approvato.** Ogni modifica si vede prima in anteprima. Quello che verrebbe sovrascritto finisce in un backup, che si ripristina dalla UI.
-- **La scansione non avvia processi.** Li avviano solo il profiler MCP e l'assistente, e sempre su una tua azione.
+- **La scansione non avvia processi.** Il profiler MCP e la sonda attiva partono solo su tua richiesta.
 - **L'assistente propone, PolyContext applica.** Poly gira isolato: non vede i tuoi plugin, le tue skill o i tuoi server MCP e non scrive file. Può leggere le cartelle di configurazione che PolyContext scansiona (`~/.claude`, `~/.claude.json`, `~/.codex`, `~/.agents`, i profili di Orca e, nei progetti, `.claude`, `.codex`, `.agents`, `.mcp.json`, `opencode.json`, `AGENTS.md`, `CLAUDE.md`), con i segreti mascherati; mai chat, log o credenziali. Può solo proporre un piano, che compare nella chat in anteprima, con il diff per le modifiche ai file, che lasciano com'erano le altre chiavi e la formattazione. Quando premi Applica, è PolyContext a eseguirlo, con il backup di ciò che cambia.
 - **I piani a basso rischio si applicano senza chiedere, già dal primo avvio.** Si spegne in Impostazioni. Poly applica da sé solo i piani a basso rischio: ogni operazione ha il backup, nessun file è versionato in git, non si installa né si disinstalla nulla e non cambiano comandi, permessi, hook o server. Un piano nato in una conversazione in cui Poly ha letto contenuti da fuori (pagine web, skill scaricate, video, screenshot) aspetta sempre il tuo clic. La chat dice cosa ha applicato e offre **Annulla**.
 - **I segreti non vengono salvati.** Valori di `env`, header e token sono mascherati nei log e nella UI. L'archivio contiene solo i nomi delle variabili d'ambiente.
-- **Le conversazioni non vengono lette.** Dalle cronologie delle chat prende solo i nomi delle skill, le cartelle e gli orari.
+- **Il testo delle chat resta fuori dalla cache.** PolyContext estrae dalle cronologie locali i nomi delle skill elencate o usate, i nomi dei server MCP chiamati, le cartelle e gli orari.
 - **Gli script partono solo dopo la tua conferma.** I blocchi di codice nella chat hanno il tasto Copia. Quelli PowerShell, Bash e cmd hanno anche Esegui, che prima mostra lo script in una finestra di conferma. Esegui non c'è nelle conversazioni in cui Poly ha letto contenuti da fuori (pagine web, skill scaricate, video, screenshot incollati): lì copi lo script e lo controlli tu.
 - **Le skill prese in rete restano in quarantena.** Si scaricano senza eseguire nulla. Una skill a rischio alto non è mai spuntata di default, e installarla lo stesso chiede una seconda conferma.
 - **I file di Orca sono in sola lettura**, come quelli di OpenCode, Cursor, GitHub Copilot e Antigravity, tranne l'`opencode.json` di un progetto, che Poly può modificare con un piano.

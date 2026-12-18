@@ -35,12 +35,15 @@ export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   return (
     <div className="stack">
       <section>
-        <h2>{tr('Contesto a inizio sessione (livello macchina + utente)', 'Context at session start (machine + user level)')}</h2>
+        <h2>{tr('Contesto stimato a inizio sessione', 'Estimated context at session start')}</h2>
         <p className="muted small">
           {tr(
-            'Token che ogni app carica prima del tuo primo messaggio, senza contare le istruzioni di progetto. Skill: solo nome e descrizione. MCP: schemi dei tool misurati dal profiler. «≈» indica una stima.',
-            'Tokens each app loads before your first message, not counting project instructions. Skills: name and description only. MCP: tool schemas measured by the profiler. “≈” marks an estimate.'
-          )}
+            'La stima si basa sui file di sistema e dell’utente. Esclude i progetti e conta solo nome e descrizione delle skill e gli schemi MCP misurati dal profiler.',
+            'Estimates use system and user files and exclude projects. Skills count by name and description only. MCP totals include only tool schemas measured by the profiler.'
+          )}{' '}
+          <button className="btn link small" onClick={() => ctx.goto('probe')}>
+            {tr('Verifica le skill con la sonda', 'Check skills with the probe')}
+          </button>
         </p>
         <div className="cards">
           {budgets.map((b) => {
@@ -82,8 +85,8 @@ export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                 </table>
                 {b.doubleLoaded.length > 0 && (
                   <div className="note warn small" title={b.doubleLoaded.join(', ')}>
-                    {tr(`${b.doubleLoaded.length} skill caricate due volte con lo stesso nome`, `${b.doubleLoaded.length} ${b.doubleLoaded.length === 1 ? 'skill' : 'skills'} loaded twice with the same name`)}
-                    <AskButton onAsk={() => ctx.ask(askDoubleLoaded(inv, b.app, b.doubleLoaded))} label={tr('Chiedi a Poly di risolvere', 'Ask Poly to fix')} />
+                    {tr(`${b.doubleLoaded.length} skill in più cartelle`, `${b.doubleLoaded.length} ${b.doubleLoaded.length === 1 ? 'skill' : 'skills'} in multiple folders`)}
+                    <AskButton onAsk={() => ctx.ask(askDoubleLoaded(inv, b.app, b.doubleLoaded))} label={tr('Chiedi a Poly come verificare', 'Ask Poly how to check')} />
                   </div>
                 )}
               </div>
@@ -132,8 +135,8 @@ export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
           )}
           <p className="muted small">
             {tr(
-              'Divergente: stesso nome, contenuto diverso, e almeno una copia da allineare a mano (non conta lo stesso nome fra skill di claude.ai, incluse con Codex o dei plugin). Duplicato: copie identiche che la stessa app carica due volte (le copie di app o account diversi non contano). Collegato: junction o symlink verso la stessa sorgente.',
-              'Diverged: same name, different content, and at least one copy to align by hand (the same name across claude.ai skills, skills bundled with Codex or plugins doesn’t count). Duplicate: identical copies the same app loads twice (copies in different apps or accounts don’t count). Linked: junction or symlink to the same source.'
+              'Gli elementi divergenti hanno lo stesso nome e contenuti diversi. I duplicati sono copie identiche che la stessa app potrebbe caricare insieme. I file da soli non confermano un doppio caricamento. Gli elementi collegati puntano alla stessa sorgente tramite junction o symlink.',
+              'Diverged items share a name but differ in content. Duplicates are identical copies that the same app could load together. Files alone cannot confirm a double load. Linked items point to the same source through a junction or symlink.'
             )}
           </p>
         </div>
@@ -149,7 +152,7 @@ export function Dashboard({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                   <td className="num">{fmtTokens(w!.openai)}</td>
                   <td>
                     <span className={`status ${e.status}`}>{STATUS_LABEL[e.status]}</span>
-                    {(e.status === 'divergent' || e.status === 'duplicate') && <AskButton compact onAsk={() => ctx.ask(askEntity(inv, e))} label={tr(`Chiedi a Poly di risolvere «${e.name}»`, `Ask Poly to fix “${e.name}”`)} />}
+                    {(e.status === 'divergent' || e.status === 'duplicate') && <AskButton compact onAsk={() => ctx.ask(askEntity(inv, e))} label={tr(`Chiedi a Poly di esaminare «${e.name}»`, `Ask Poly to review “${e.name}”`)} />}
                   </td>
                 </tr>
               ))}

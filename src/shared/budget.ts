@@ -77,7 +77,7 @@ export interface AppBudget {
   mcpUnprofiled: number
   /** Elementi utente accesi, spenti o ridotti dalle eccezioni del repo. */
   overridesApplied: number
-  /** Skill caricate due volte dalla stessa app (stesso nome da location diverse). Sempre vuoto per gli strumenti in sola lettura, che tengono la prima. */
+  /** Possibili doppioni nella stessa app (stesso nome da location diverse). Sempre vuoto per gli strumenti in sola lettura, che tengono la prima. */
   doubleLoaded: string[]
   items: { inst: Instance; weight?: TokenWeight; loc: Location }[]
 }

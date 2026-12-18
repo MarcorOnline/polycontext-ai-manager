@@ -1,0 +1,14 @@
+.skill-probe .filters .btn.primary { margin-left: auto; }
+.skill-probe .probe-progress { position: sticky; top: 0; z-index: 1; box-shadow: var(--shadow); }
+.skill-probe .table { table-layout: fixed; }
+.skill-probe th:first-child { width: 34%; }
+.skill-probe th:nth-child(2) { width: 82px; }
+.skill-probe td, .skill-probe li, .skill-probe .probe-progress { overflow-wrap: anywhere; }
+.skill-probe .probe-path { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 5px; }
+.skill-probe summary { cursor: pointer; font-variant-numeric: tabular-nums; }
+.skill-probe summary:hover, .skill-probe summary::marker { color: var(--accent); }
+.skill-probe .probe-lists { max-height: 45vh; overflow-y: auto; }
+.skill-probe .probe-names { margin-top: 8px; }
+.skill-probe .probe-names .mono { margin-top: 3px; }
+.skill-probe .probe-extra { color: var(--link); font-weight: 600; }
+.skill-probe .probe-absent { color: var(--dup); font-weight: 600; }

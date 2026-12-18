@@ -38,9 +38,10 @@ PolyContext reads all of this, shows it in one place and suggests fixes. **It ne
 
 | | |
 |---|---|
-| 🔍 **Inventory** | Skills, plugins, instructions and MCP servers at machine, user and project level. Each item is marked *linked*, *duplicate* or *diverged*, with the apps that load it. |
-| 📊 **Context weight** | Tokens per app and per repo: what is always in context and what loads only on demand. |
+| 🔍 **Inventory** | Skills, plugins, instructions and MCP servers at machine, user and project level. Each item is marked *linked*, *duplicate* or *diverged*, with the apps that may load it. |
+| 📊 **Context weight** | Estimated tokens per app and repo, split between initial context and on-demand content. |
 | 🧪 **MCP Profiler** | Starts an MCP server only when you ask, reads its tools and measures how much their schemas weigh. It uses a timeout and closes all the server's processes at the end. |
+| 🔎 **Skill probe** | Compare the file-based estimate with the latest skill list recorded by Claude or Codex in the same folder over the past 30 days. You can also query the installed CLIs for one project or all filtered projects without sending a prompt. |
 | 🔗 **Sync** | A single library (`~/polycontext`, tracked with git) from which skills, instructions and MCP servers are linked or translated for each app. Secrets stay in environment variables. An MCP server you no longer need comes out of every app in one plan. |
 | 🎚️ **Per-project switches** | Turn each item on or off repo by repo. Suggestions come from rules (`rules.yaml`) and from real usage read from chat histories. |
 | 🤖 **Poly · AI Assistant** | An assistant inside the app that uses the Claude Code or Codex you already have, with your subscription and **no API keys**. It answers questions about your setup, reads your config files (secrets masked) and proposes plans, including any edit to those files, with a diff: you apply them. |
@@ -71,8 +72,8 @@ The AI assistant needs [Claude Code](https://docs.claude.com/en/docs/claude-code
 ## How to use it
 
 1. **First launch.** Pick the folders that contain your projects. PolyContext suggests the ones it finds.
-2. **Dashboard.** See how much each app weighs, which skills are loaded twice and where copies have diverged.
-3. **Inventory and MCP Profiler.** Open an item to see where it lives, who loads it and how many tokens it costs. Measure MCP servers in one click.
+2. **Dashboard.** Check the estimated cost per app, skills found in multiple folders and copies that have diverged.
+3. **Inventory, MCP Profiler and Skill probe.** Check paths and estimated costs. Measure MCP servers in one click. In Skill probe, pick a Desktop or Orca profile to compare with the session and expand the count to see matching names and differences. The actual session account may be unknown. An active probe uses the standard CLI profile and may update caches or contact remote services. The catalog can differ from a session, for example when the client adds skills.
 4. **Projects.** For each repo: what's on, what's worth turning off and how many tokens you save.
 5. **Sync.** Bring scattered skills and MCP servers into the library. Every change comes as a **plan**: you check the preview, pick the operations and apply.
 6. **Poly.** Ask, for example, *"which skills do I never use?"* or press **Analyze**. The assistant prepares a plan in the chat, and only you apply it. Plans still to decide are listed at the bottom of the chat, where you can apply several, or all, at once. Poly can also edit a setting for you (*"keep Claude Code conversations for 90 days"*): it reads the file and shows the change as a diff. Low-risk plans are applied right away, each with an **Undo** button in the chat; you can turn this off in Settings.
@@ -93,11 +94,11 @@ Logs stay on your device. They include timings, error categories, model and tool
 PolyContext touches files you use every day, so it follows strict rules:
 
 - **No writes without an approved plan.** Every change shows up in a preview first. Whatever would be overwritten goes into a backup you can restore from the UI.
-- **Scanning never starts processes.** Only the MCP profiler and the assistant do, and always on your action.
+- **Scanning never starts processes.** The MCP profiler and active skill probe run only on request.
 - **The assistant proposes, PolyContext applies.** Poly runs isolated: it doesn't see your plugins, skills or MCP servers and doesn't write files. It can read the config folders PolyContext scans (`~/.claude`, `~/.claude.json`, `~/.codex`, `~/.agents`, Orca profiles, and in projects `.claude`, `.codex`, `.agents`, `.mcp.json`, `opencode.json`, `AGENTS.md`, `CLAUDE.md`), with secrets masked; never chats, logs or credentials. It can only propose a plan, which appears in the chat as a preview, with the diff for file edits that leave other keys and formatting as they are. When you press Apply, PolyContext carries it out, backing up whatever changes.
 - **Low-risk plans are applied without asking, out of the box.** You can turn this off in Settings. Poly applies by itself only low-risk plans: every operation has a backup, no file is tracked in git, nothing is installed or uninstalled, and no commands, permissions, hooks or servers change. A plan born in a conversation where Poly read outside content (web pages, downloaded skills, videos, screenshots) always waits for your click. The chat says what was applied and offers **Undo**.
 - **Secrets are never stored.** `env` values, headers and tokens are masked in logs and in the UI. The library holds only environment variable names.
-- **Conversations are never read.** From chat histories it takes only skill names, folders and timestamps.
+- **Chat text stays out of the cache.** PolyContext extracts the names of listed or used skills, names of MCP servers called, folders and timestamps from local histories.
 - **Scripts run only after you confirm.** Code blocks in the chat have a Copy button. PowerShell, Bash and cmd blocks also have Run, which shows the script in a confirmation dialog first. Run is not offered in conversations where Poly read outside content (web pages, downloaded skills, videos, pasted screenshots): there you copy the script and check it yourself.
 - **Skills from the web stay in quarantine.** They are downloaded without running anything. A high-risk skill is never ticked by default, and installing it anyway asks for a second confirmation.
 - **Orca's files are read-only**, and so are those of OpenCode, Cursor, GitHub Copilot and Antigravity, apart from a project's `opencode.json`, which Poly can edit through a plan.

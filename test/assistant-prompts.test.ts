@@ -74,8 +74,8 @@ describe('assistente AI: domande iniziali', () => {
     const inv = inventory(['claude', 'codex', 'orca-claude', 'orca-codex'])
     const s = starters({ inv, profiles: new Map() })
     expect(s[0]).toMatch(/^«pdf» ha contenuti diversi fra Claude Desktop: quale versione tengo\?$/)
-    expect(s.some((x) => /Claude Desktop carica 430 token a inizio sessione, più di tutte le altre/.test(x))).toBe(true)
-    expect(s).toContain('«review» è caricato due volte dalla stessa app: quale copia tengo?')
+    expect(s.some((x) => /Claude Desktop la stima iniziale è di 430 token, più di tutte le altre/.test(x))).toBe(true)
+    expect(s).toContain('Come verifico se la stessa app carica più copie di «review»?')
     expect(s.length).toBeLessThanOrEqual(4)
   })
 
@@ -91,17 +91,17 @@ describe('assistente AI: domande iniziali', () => {
     const inv = inventory(['codex'])
     inv.entities = inv.entities.filter((e) => e.status === 'ok')
     inv.instances = inv.instances.filter((i) => i.name === 'solo')
-    expect(starters({ inv, profiles: new Map() })).toEqual(['Codex Desktop carica 30 token a inizio sessione: cosa pesa di più e cosa posso togliere?'])
+    expect(starters({ inv, profiles: new Map() })).toEqual(['Per Codex Desktop la stima iniziale è di 30 token. Cosa pesa di più e come lo verifico?'])
   })
 
-  it('skill caricate due volte e differenze fra strumenti vengono per prime', () => {
+  it('skill in più cartelle e differenze fra strumenti vengono per prime', () => {
     const inv = inventory(['claude', 'orca-claude'])
     // Stessa skill in due cartelle diverse lette da Claude Desktop.
     inv.instances.push({ ...inv.instances.find((i) => i.name === 'solo')!, id: 'solo-2', locationId: 'user:orca-claude', realPath: 'C:/altro/solo' })
     inv.locations.find((l) => l.id === 'user:orca-claude')!.consumers.push('claude')
     inv.drift.push({ title: 'MCP utente diversi fra Claude e Orca · Claude', detail: 'x', paths: [] })
     const s = starters({ inv, profiles: new Map() })
-    expect(s[0]).toBe('Perché in Claude Desktop la skill «solo» è caricata due volte, e quale copia tengo?')
+    expect(s[0]).toBe('La skill «solo» compare in più cartelle. Come verifico quali copie carica Claude Desktop?')
     expect(s[2]).toBe('MCP utente diversi fra Claude e Orca · Claude: cosa conviene allineare?')
   })
 
@@ -127,13 +127,24 @@ describe('assistente AI: richieste «Chiedi a Poly»', () => {
     expect(askStatus({ inv, profiles: new Map() }, 'duplicate')).toContain('- review (skill, 2 copie, acceso in Codex Desktop e Orca · Codex)')
   })
 
-  it('skill caricate due volte: da dove arriva ogni copia accesa', () => {
+  it('per un duplicato o per la lista chiede la verifica prima di proporre rimozioni', () => {
+    const item = askEntity(inv, inv.entities.find((e) => e.status === 'duplicate')!)
+    const list = askStatus({ inv, profiles: new Map() }, 'duplicate')
+    for (const prompt of [item, list]) {
+      expect(prompt).toContain('copie identiche')
+      expect(prompt).toContain('Aspetta che ti confermi il risultato prima di proporre rimozioni.')
+      expect(prompt).not.toMatch(/carica due volte|ne carica più di una/)
+    }
+  })
+
+  it('skill in più cartelle, da dove arriva ogni copia accesa e come verificare', () => {
     const on = inventory(['claude'])
     on.instances.forEach((i) => (i.enabled = true))
     const t = askDoubleLoaded(on, 'claude', ['pdf'])
-    expect(t).toContain('In Claude Desktop 1 skill è caricata due volte con lo stesso nome:')
+    expect(t).toContain('Per Claude Desktop l’inventario segnala 1 skill in più cartelle.')
     expect(t).toContain('- pdf (Utente · claude; Plugin · Claude · plugin:docs@market)')
-    expect(t).toMatch(/preparami il piano per togliere i doppioni\.$/)
+    expect(t).toContain('cosa controllare nella sonda')
+    expect(t).toMatch(/Aspetta che ti confermi il risultato prima di proporre rimozioni\.$/)
   })
 
   it('differenza fra strumenti: dettaglio, file e la nota sulla sola lettura di Orca', () => {

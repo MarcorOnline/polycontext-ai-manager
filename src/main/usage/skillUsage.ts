@@ -1,7 +1,8 @@
 import { createReadStream, promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { McpUse, SkillUsage, SkillUse } from '@shared/types'
+import type { McpUse, SkillObservation, SkillUsage, SkillUse } from '@shared/types'
 import { normalize, realPath } from '../core/fsutil'
+import { claudeListing, codexListing } from './skillListings'
 
 type Family = SkillUse['family']
 
@@ -21,17 +22,20 @@ interface FileState {
   uses: Record<string, string>
   /** "server\u0000cwd" → ultimo uso (ISO): server MCP chiamati, nome come nella cronologia. */
   mcp: Record<string, string>
+  /** Ultimo elenco iniziale per cartella, separato dalle invocazioni. */
+  observations?: Record<string, SkillObservation>
+  subagent?: boolean
 }
 
 export interface UsageCache {
-  /** 2: anche la cartella delle sessioni Claude (serve al conto delle sessioni per repo). 3: anche i server MCP. */
-  v: 3
+  /** 2: cartella delle sessioni Claude. 3: server MCP. 4: elenchi iniziali di skill. */
+  v: 4
   files: Record<string, FileState>
 }
 
-export const emptyUsageCache = (): UsageCache => ({ v: 3, files: {} })
+export const emptyUsageCache = (): UsageCache => ({ v: 4, files: {} })
 
-const CLAUDE_MARKS = [Buffer.from('"Skill"'), Buffer.from('<command-name>'), Buffer.from('"mcp__')]
+const CLAUDE_MARKS = [Buffer.from('"Skill"'), Buffer.from('<command-name>'), Buffer.from('"mcp__'), Buffer.from('"skill_listing"')]
 const CODEX_MARKS = [Buffer.from('SKILL.md'), Buffer.from('<skill>'), Buffer.from('"session_meta"'), Buffer.from('"turn_context"'), Buffer.from('McpToolCall'), Buffer.from('"namespace":"mcp__')]
 const CWD_MARK = Buffer.from('"cwd"')
 const NL = 0x0a
@@ -54,7 +58,7 @@ export async function collectSkillUsage(
     for (const f of await jsonlFiles(real)) files.set(f, d.family)
   }
 
-  const next: UsageCache = { v: 3, files: {} }
+  const next = emptyUsageCache()
   for (const [file, family] of files) {
     let st: import('node:fs').Stats
     try {
@@ -66,7 +70,7 @@ export async function collectSkillUsage(
     const prev = cache.files[file]
     let state: FileState
     if (prev && prev.family === family && prev.size === st.size && prev.mtimeMs === st.mtimeMs) state = prev
-    else if (prev && prev.family === family && st.size > prev.offset && prev.offset <= prev.size) state = await readFrom(file, { ...prev, uses: { ...prev.uses }, mcp: { ...prev.mcp } }, st)
+    else if (prev && prev.family === family && st.size > prev.offset && prev.offset <= prev.size) state = await readFrom(file, { ...prev, uses: { ...prev.uses }, mcp: { ...prev.mcp }, observations: { ...prev.observations } }, st)
     else state = await readFrom(file, { size: 0, mtimeMs: 0, offset: 0, family, uses: {}, mcp: {} }, st)
     next.files[file] = state
   }
@@ -74,8 +78,15 @@ export async function collectSkillUsage(
   const uses: SkillUse[] = []
   const mcp: McpUse[] = []
   const sessions: SkillUsage['sessions'] = []
+  const latest = new Map<string, SkillObservation>()
   for (const s of Object.values(next.files)) {
     if (s.cwd) sessions.push({ family: s.family, cwd: s.cwd, t: new Date(s.mtimeMs).toISOString() })
+    for (const obs of Object.values(s.observations ?? {})) {
+      if (Date.parse(obs.t) < since || Date.parse(obs.t) > now) continue
+      const key = `${obs.family}\u0000${normalize(obs.cwd)}`
+      const prev = latest.get(key)
+      if (!prev || prev.t < obs.t) latest.set(key, obs)
+    }
     for (const [k, t] of Object.entries(s.uses)) {
       if (Date.parse(t) < since) continue
       const [skill, cwd] = k.split('\u0000')
@@ -88,7 +99,7 @@ export async function collectSkillUsage(
     }
   }
   return {
-    usage: { days, computedAt: new Date(now).toISOString(), durationMs: Date.now() - t0, files: Object.keys(next.files).length, uses, mcp, sessions },
+    usage: { days, computedAt: new Date(now).toISOString(), durationMs: Date.now() - t0, files: Object.keys(next.files).length, uses, mcp, sessions, observations: [...latest.values()] },
     cache: next
   }
 }
@@ -154,6 +165,15 @@ async function readFrom(file: string, state: FileState, st: import('node:fs').St
   return { ...state, size: st.size, mtimeMs: st.mtimeMs, offset }
 }
 
+function observe(state: FileState, names: string[] | undefined, cwd: string | undefined, timestamp: unknown) {
+  if (!names || !cwd || state.subagent || typeof timestamp !== 'string' || !Number.isFinite(Date.parse(timestamp))) return
+  const t = new Date(timestamp).toISOString()
+  const key = normalize(cwd)
+  state.observations ??= {}
+  const prev = state.observations[key]
+  if (!prev || prev.t < t) state.observations[key] = { family: state.family, cwd, t, names }
+}
+
 function add(state: FileState, skill: string, cwd: string | undefined, t: unknown, into: 'uses' | 'mcp' = 'uses') {
   const name = skill.trim().replace(/^\//, '')
   if (!name || name.length > 120 || !cwd) return
@@ -166,16 +186,17 @@ function add(state: FileState, skill: string, cwd: string | undefined, t: unknow
 /** "mcp__<server>__<tool>" → server (Claude; i server dei plugin sono "plugin_<plugin>_<server>"). */
 const mcpServerOf = (tool: string): string | undefined => /^mcp__(.+?)__/.exec(tool)?.[1]
 
-const textOf = (content: unknown): string =>
+const textParts = (content: unknown): string[] =>
   typeof content === 'string'
-    ? content
+    ? [content]
     : Array.isArray(content)
-      ? content.map((c) => (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : '')).join('\n')
-      : ''
+      ? content.map((c) => (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : ''))
+      : []
 
 /** Claude Code: strumento Skill, strumenti mcp__<server>__… o comando /nome scritto dall'utente. */
 function claudeLine(o: Record<string, unknown>, state: FileState) {
   const cwd = typeof o.cwd === 'string' ? o.cwd : undefined
+  if (o.type === 'attachment') return observe(state, claudeListing(o), cwd, o.timestamp)
   const msg = o.message as { content?: unknown } | undefined
   if (o.type === 'assistant' && Array.isArray(msg?.content)) {
     for (const c of msg.content as { type?: string; name?: string; input?: { skill?: unknown } }[]) {
@@ -185,7 +206,7 @@ function claudeLine(o: Record<string, unknown>, state: FileState) {
       if (server) add(state, server, cwd, o.timestamp, 'mcp')
     }
   } else if (o.type === 'user') {
-    for (const m of textOf(msg?.content).matchAll(/<command-name>\/?([^<\s]+)<\/command-name>/g)) add(state, m[1], cwd, o.timestamp)
+    for (const m of textParts(msg?.content).join('\n').matchAll(/<command-name>\/?([^<\s]+)<\/command-name>/g)) add(state, m[1], cwd, o.timestamp)
   }
 }
 
@@ -196,6 +217,7 @@ const SKILL_BLOCK = /<skill>\s*<name>([^<]+)<\/name>/g
 function codexLine(o: Record<string, unknown>, state: FileState) {
   const p = o.payload as Record<string, unknown> | undefined
   if (!p) return
+  if (o.type === 'session_meta') state.subagent = !!p.source && typeof p.source === 'object' && 'subagent' in p.source
   if ((o.type === 'session_meta' || o.type === 'turn_context') && typeof p.cwd === 'string') {
     state.cwd = p.cwd
     return
@@ -211,7 +233,14 @@ function codexLine(o: Record<string, unknown>, state: FileState) {
     return
   }
   if (p.type === 'message' && (p.role === 'user' || p.role === 'developer')) {
-    for (const m of textOf(p.content).matchAll(SKILL_BLOCK)) add(state, m[1], state.cwd, o.timestamp)
+    // Il blocco skill può essere uno fra più input_text nello stesso messaggio.
+    for (const text of textParts(p.content)) {
+      if (p.role === 'developer' && text.trimStart().startsWith('<skills_instructions>')) {
+        if (o.type === 'response_item') observe(state, codexListing(text), state.cwd, o.timestamp)
+        continue
+      }
+      for (const m of text.matchAll(SKILL_BLOCK)) add(state, m[1], state.cwd, o.timestamp)
+    }
     return
   }
   if (p.type === 'custom_tool_call' || p.type === 'function_call' || p.type === 'local_shell_call') {

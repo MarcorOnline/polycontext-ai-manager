@@ -21,6 +21,7 @@ import type {
   ScanStatus,
   Settings,
   SkillUsage,
+  SkillProbeResult,
   SuggestionsResult,
   SyncApplyResult,
   SyncLogEntry,
@@ -45,6 +46,9 @@ export interface PolyApi {
   getScanStatus(): Promise<ScanStatus>
   scanNow(): Promise<void>
   getProfiles(): Promise<McpProfileResult[]>
+  getSkillProbes(): Promise<SkillProbeResult[]>
+  probeSkills(project: string, family: SkillProbeResult['family']): Promise<SkillProbeResult>
+  cancelSkillProbe(): Promise<void>
   /** Avvia i server MCP indicati (hash di configurazione). Solo su azione esplicita dell'utente. */
   profileMcp(hashes: string[], force: boolean): Promise<void>
   /** Uso delle skill negli ultimi 30 giorni, dalle cronologie delle chat (sola lettura, solo nomi di skill e cartelle). */

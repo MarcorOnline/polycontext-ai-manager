@@ -12,6 +12,7 @@ import { SettingsStore } from './core/settings'
 import type { Diagnostics } from './core/diagnostics'
 import { setClaudeEstimateFactor } from './core/tokens'
 import { ProfileCache } from './profiler/cache'
+import { SkillProbes } from './profiler/skillProbe'
 import { profileServer } from './profiler/mcpProfiler'
 import { resolvePaths, transcriptDirs } from './paths/resolver'
 import { RepoFacts } from './rules/facts'
@@ -45,6 +46,7 @@ export interface ServiceEvents {
 export class AppService extends EventEmitter<ServiceEvents> {
   readonly settings: SettingsStore
   readonly profiles: ProfileCache
+  readonly skillProbes = new SkillProbes(() => this.inventory?.projects.map((p) => p.path) ?? [])
   readonly sync: SyncEngine
   readonly copilot: Copilot
   /** Valutatore di skill: quarantena delle skill scaricate (userData/scout). */
@@ -242,7 +244,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
       try {
         const c = JSON.parse(await fs.readFile(this.usageFile, 'utf8')) as UsageCache
         // Una cache di versione diversa si scarta: la prima lettura dopo l'aggiornamento rilegge tutto (circa 4 s).
-        if (c?.v === 3 && c.files) cache = c
+        if (c?.v === cache.v && c.files) cache = c
       } catch {
         // primo calcolo
       }
@@ -253,7 +255,13 @@ export class AppService extends EventEmitter<ServiceEvents> {
       // Le sessioni del copilota (cartella di lavoro dedicata) non sono uso dell'utente.
       const work = normalize(copilotWorkDir(this.copilotDir))
       const mine = (cwd: string) => normalize(cwd) === work || normalize(cwd).startsWith(work + path.sep)
-      this.usage = { ...r.usage, uses: r.usage.uses.filter((u) => !mine(u.cwd)), mcp: r.usage.mcp?.filter((u) => !mine(u.cwd)), sessions: r.usage.sessions.filter((x) => !mine(x.cwd)) }
+      this.usage = {
+        ...r.usage,
+        uses: r.usage.uses.filter((u) => !mine(u.cwd)),
+        mcp: r.usage.mcp?.filter((u) => !mine(u.cwd)),
+        sessions: r.usage.sessions.filter((x) => !mine(x.cwd)),
+        observations: r.usage.observations?.filter((o) => !mine(o.cwd))
+      }
       this.emit('skillUsage', this.usage)
       return this.usage
     })().finally(() => {
@@ -698,6 +706,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
   }
 
   dispose(): void {
+    this.skillProbes.cancel()
     clearTimeout(this.timer)
     this.copilot.close()
     this.inboxWatch?.close()

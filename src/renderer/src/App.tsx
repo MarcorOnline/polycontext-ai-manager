@@ -8,18 +8,20 @@ import { AgentSkillOffer } from './views/AgentSkill'
 import { Dashboard } from './views/Dashboard'
 import { InventoryView } from './views/InventoryView'
 import { McpView } from './views/McpView'
+import { SkillProbeView } from './views/SkillProbeView'
 import { Onboarding } from './views/Onboarding'
 import { Projects } from './views/Projects'
 import { ScoutView } from './views/ScoutView'
 import { SettingsView } from './views/SettingsView'
 import { SyncView } from './views/SyncView'
 
-type Tab = 'dashboard' | 'scout' | 'inventory' | 'mcp' | 'projects' | 'sync' | 'settings'
+type Tab = 'dashboard' | 'scout' | 'inventory' | 'mcp' | 'probe' | 'projects' | 'sync' | 'settings'
 const TABS: { id: Tab; label: string }[] = [
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'scout', label: tr('Valutatore di skill', 'Skill evaluator') },
   { id: 'inventory', label: tr('Inventario', 'Inventory') },
   { id: 'mcp', label: 'MCP Profiler' },
+  { id: 'probe', label: tr('Sonda skill', 'Skill probe') },
   { id: 'projects', label: tr('Progetti', 'Projects') },
   { id: 'sync', label: tr('Sincronizzazione', 'Sync') },
   { id: 'settings', label: tr('Impostazioni', 'Settings') }
@@ -227,6 +229,8 @@ export function App() {
             <InventoryView ctx={ctx} inv={inventory} />
           ) : tab === 'mcp' ? (
             <McpView ctx={ctx} inv={inventory} />
+          ) : tab === 'probe' ? (
+            <SkillProbeView ctx={ctx} />
           ) : (
             <Projects ctx={ctx} inv={inventory} />
           )}
