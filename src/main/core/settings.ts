@@ -20,6 +20,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // I piani a basso rischio si applicano senza chiedere (decisione di Marco: l'app parte a piena potenza); chi non li vuole spegne l'impostazione.
   copilot: { engine: 'claude', model: null, effort: null, autoApply: true },
   mascot: true,
+  autoCheckUpdates: true,
   language: 'auto',
   scout: { videoCookies: '', agentSkill: true, agentSkillOffered: false }
 }
@@ -48,6 +49,7 @@ function sanitize(raw: Settings): Settings {
     mcpTimeoutSec: clamp(s.mcpTimeoutSec, 2, 60, DEFAULT_SETTINGS.mcpTimeoutSec),
     claudeEstimateFactor: Number.isFinite(s.claudeEstimateFactor) ? Math.min(2, Math.max(1, s.claudeEstimateFactor)) : DEFAULT_SETTINGS.claudeEstimateFactor,
     mascot: s.mascot !== false,
+    autoCheckUpdates: s.autoCheckUpdates !== false,
     scout: {
       videoCookies: VIDEO_COOKIE_BROWSERS.includes(s.scout?.videoCookies) ? s.scout.videoCookies : '',
       agentSkill: s.scout?.agentSkill !== false,

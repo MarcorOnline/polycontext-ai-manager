@@ -10,6 +10,7 @@ import { withToolDirs } from './core/toolPath'
 import { suggestProjectRoots } from './paths/resolver'
 import { CopilotError } from './copilot/chat'
 import { AppService } from './service'
+import { UpdateChecker } from './updates'
 import { Mascot } from './mascot/mascot'
 import { lang, locale, tr } from '@shared/i18n'
 import { SHELL_NAME, type ScriptShell } from '@shared/script'
@@ -18,6 +19,7 @@ let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let quitting = false
 let service: AppService
+let updates: UpdateChecker
 let mascot: Mascot | null = null
 
 // macOS e Linux: avviata da Finder o dal Dock l'app riceve un PATH minimo. Servono le cartelle dove stanno
@@ -58,11 +60,16 @@ async function start(): Promise<void> {
   const fake = !app.isPackaged && process.env.POLYCONTEXT_FAKE_COPILOT === '1' ? (await import('./copilot/fake')).fakeCopilot((t, r, p) => service.copilot.addPlan(t, r, p), (t) => service.copilot.askSetup(t)) : undefined
   service = new AppService(app.getPath('userData'), { version: app.getVersion(), copilot: { confirmScript, ...fake }, systemLanguages: app.getPreferredSystemLanguages() })
   await service.init()
+  updates = new UpdateChecker(app.getVersion(), (status) => {
+    send('ev:updates', status)
+    if (!quitting) refreshTray()
+  })
   registerIpc()
   forwardEvents()
   createTray()
 
   const s = service.settings.get()
+  updates.setAutomatic(app.isPackaged && s.onboarded && s.autoCheckUpdates)
   await applyAutostart(s.autostart).catch(() => undefined)
 
   if (launchedAtLogin() && s.onboarded) {
@@ -100,6 +107,7 @@ async function start(): Promise<void> {
 app.on('window-all-closed', () => undefined)
 app.on('before-quit', () => {
   quitting = true
+  updates?.setAutomatic(false)
   service?.dispose()
 })
 
@@ -163,11 +171,16 @@ function createTray(): void {
 
 function refreshTray(): void {
   if (!tray) return
+  const release = updates.get().release
   const st = service.getStatus()
   const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : '—')
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: tr('Apri PolyContext', 'Open PolyContext'), click: () => showWindow() },
+      ...(release ? [{
+        label: tr(`PolyContext ${release.tag} disponibile su GitHub`, `PolyContext ${release.tag} available on GitHub`),
+        click: () => void shell.openExternal(release.url)
+      }] : []),
       { label: st.running ? tr('Scansione in corso…', 'Scanning…') : tr('Scansiona ora', 'Scan now'), enabled: !st.running, click: () => void service.scanNow() },
       { type: 'separator' },
       { label: tr(`Ultima scansione: ${fmt(st.lastScanAt)}`, `Last scan: ${fmt(st.lastScanAt)}`), enabled: false },
@@ -233,10 +246,13 @@ function registerIpc(): void {
     lang: lang(),
     assistantAtStart: app.isPackaged || !process.env.POLYCONTEXT_SNAPSHOT_DIR || process.env.POLYCONTEXT_FAKE_COPILOT === '1'
   }))
+  ipcMain.handle('updates:status', () => updates.get())
+  ipcMain.handle('updates:check', () => updates.check())
   ipcMain.handle('settings:get', () => service.settings.get())
   ipcMain.handle('settings:update', async (_e, patch: Partial<Settings>) => {
     const prev = service.settings.get()
     const next = await service.updateSettings(patch)
+    updates.setAutomatic(app.isPackaged && next.onboarded && next.autoCheckUpdates)
     if (!next.mascot) mascot?.hide()
     if (prev.autostart !== next.autostart) await applyAutostart(next.autostart).catch(() => undefined)
     if (prev.language !== next.language) refreshTray()

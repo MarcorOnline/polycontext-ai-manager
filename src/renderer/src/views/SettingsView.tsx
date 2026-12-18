@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { tr, type LangSetting } from '@shared/i18n'
-import { VIDEO_COOKIE_BROWSERS, type CopilotState, type Settings, type VideoCookieBrowser } from '@shared/types'
+import { VIDEO_COOKIE_BROWSERS, type CopilotState, type Settings, type UpdateStatus, type VideoCookieBrowser } from '@shared/types'
 import { agentSkillLabel, useAgentSkill } from './AgentSkill'
 import type { Ctx } from '../App'
 
-export function SettingsView({ ctx }: { ctx: Ctx }) {
+export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus }) {
   const s = ctx.settings
   const [copilot, setCopilot] = useState<CopilotState>()
   const [excludes, setExcludes] = useState(s.excludeDirs.join(', '))
@@ -55,6 +55,37 @@ export function SettingsView({ ctx }: { ctx: Ctx }) {
             </select>
           </label>
         </div>
+      </section>
+
+      <section>
+        <h2>{tr('Aggiornamenti', 'Updates')}</h2>
+        <div className="row">
+          <span>PolyContext v{ctx.info.version}</span>
+          <button className="btn small" disabled={updates.state === 'checking'} onClick={() => void window.api.checkForUpdates()}>
+            {updates.state === 'checking' ? tr('Verifica in corso…', 'Checking…') : tr('Verifica ora', 'Check now')}
+          </button>
+        </div>
+        <div aria-live="polite">
+          {updates.release && (
+            <p>
+              <a className="update-link" href={updates.release.url} target="_blank" rel="noreferrer noopener">
+                {tr(`Scarica PolyContext ${updates.release.tag} da GitHub ↗`, `Get PolyContext ${updates.release.tag} on GitHub ↗`)}
+              </a>
+            </p>
+          )}
+          {updates.state === 'current' && <p>{tr('PolyContext è aggiornato.', 'PolyContext is up to date.')}</p>}
+          {updates.state === 'error' && <p>{tr('Verifica su GitHub non riuscita. Riprova più tardi.', 'Couldn’t check GitHub for updates. Try again later.')}</p>}
+        </div>
+        <div className="form">
+          <label className="check">
+            <input type="checkbox" checked={s.autoCheckUpdates} onChange={(e) => void save({ autoCheckUpdates: e.target.checked })} />
+            {tr('Cerca aggiornamenti su GitHub all’avvio e ogni 24 ore', 'Check GitHub for updates on startup and every 24 hours')}
+          </label>
+        </div>
+        <p className="muted small">
+          {tr('PolyContext segnala le nuove versioni stabili. Decidi tu quando scaricarle e installarle.', 'PolyContext shows new stable releases. You choose when to download and install them.')}
+          {!ctx.info.isPackaged && tr(' La verifica automatica funziona solo nell’app installata.', ' Automatic checks only run in the installed app.')}
+        </p>
       </section>
 
       <section>

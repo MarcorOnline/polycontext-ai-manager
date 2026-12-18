@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { tr } from '@shared/i18n'
-import type { AppInfo, CopilotSignal, Inventory, McpProfileResult, ScanStatus, Settings, SkillUsage, SyncNotice } from '@shared/types'
+import type { AppInfo, CopilotSignal, Inventory, McpProfileResult, ScanStatus, Settings, SkillUsage, SyncNotice, UpdateStatus } from '@shared/types'
 import { CopilotPanel } from './copilot/CopilotPanel'
 import { scoutExamples, starters } from './copilot/prompts'
 import { relTime, type ProfileMap } from './lib/model'
@@ -46,6 +46,7 @@ export interface Ctx {
 
 export function App() {
   const [info, setInfo] = useState<AppInfo>()
+  const [updates, setUpdates] = useState<UpdateStatus>({ state: 'idle' })
   const [settings, setSettings] = useState<Settings>()
   const [inventory, setInventory] = useState<Inventory | null>(null)
   const [status, setStatus] = useState<ScanStatus>({ running: false })
@@ -80,7 +81,9 @@ export function App() {
       // Cronologie lette in background: la prima volta qualche secondo, poi solo le parti nuove.
       if (s.onboarded) window.api.getSkillUsage().then(setUsage, () => undefined)
     })()
+    void window.api.getUpdateStatus().then(setUpdates)
     const offs = [
+      window.api.onUpdateStatus(setUpdates),
       window.api.onScanStatus(setStatus),
       window.api.onInventory(setInventory),
       window.api.onSyncNotice(setNotice),
@@ -175,6 +178,11 @@ export function App() {
           </button>
         ))}
         <div className="side-foot">
+          {updates.release && (
+            <a className="update-link" href={updates.release.url} target="_blank" rel="noreferrer noopener">
+              {tr(`${updates.release.tag} disponibile ↗`, `${updates.release.tag} available ↗`)}
+            </a>
+          )}
           <div className="muted small">v{info?.version}</div>
         </div>
       </nav>
@@ -206,7 +214,7 @@ export function App() {
         </header>
         <div className="page">
           {tab === 'settings' ? (
-            <SettingsView ctx={ctx} />
+            <SettingsView ctx={ctx} updates={updates} />
           ) : tab === 'scout' ? (
             <ScoutView ctx={ctx} />
           ) : tab === 'sync' ? (

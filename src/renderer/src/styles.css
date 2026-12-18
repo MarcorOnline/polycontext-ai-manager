@@ -68,6 +68,8 @@ code, .mono { font-family: 'Cascadia Code', 'JetBrains Mono', Consolas, ui-monos
 .nav:hover { background: var(--panel-2); }
 .nav.active { background: var(--panel-2); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
 .side-foot { margin-top: auto; padding: 8px; }
+.update-link { color: var(--accent); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.update-link:hover { text-decoration: underline; }
 .content { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .scanline { display: flex; gap: 10px; align-items: center; }

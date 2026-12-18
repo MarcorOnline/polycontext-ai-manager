@@ -2,6 +2,7 @@ import type {
   AdoptCandidate,
   AdoptRequest,
   AppInfo,
+  UpdateStatus,
   BackupInfo,
   CopilotArchived,
   CopilotEffort,
@@ -34,6 +35,9 @@ import type { ScriptRunResult } from '../shared/script'
 /** API esposta al renderer come `window.api`. Unica dichiarazione: preload e renderer la condividono. */
 export interface PolyApi {
   getAppInfo(): Promise<AppInfo>
+  getUpdateStatus(): Promise<UpdateStatus>
+  checkForUpdates(): Promise<void>
+  onUpdateStatus(cb: (s: UpdateStatus) => void): () => void
   getSettings(): Promise<Settings>
   updateSettings(patch: Partial<Settings>): Promise<Settings>
   pickFolders(): Promise<string[]>

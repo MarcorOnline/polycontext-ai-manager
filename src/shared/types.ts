@@ -316,6 +316,7 @@ export interface Settings {
   copilot: CopilotOptions
   /** Poly, la mascotte: compare nell'angolo dello schermo durante le scansioni in background. */
   mascot: boolean
+  autoCheckUpdates: boolean
   /** Lingua della UI: automatica (quella del sistema, se italiano, altrimenti inglese), italiano o inglese. */
   language: LangSetting
   /** Valutatore di skill. */
@@ -757,6 +758,12 @@ export interface ProfileProgress {
   serverName: string
   state: 'running' | 'done'
   result?: McpProfileResult
+}
+
+export interface UpdateStatus {
+  state: 'idle' | 'checking' | 'current' | 'available' | 'error'
+  /** Conserva l'ultima release più recente anche se la verifica successiva fallisce. */
+  release?: { tag: string; url: string }
 }
 
 export interface AppInfo {

@@ -60,6 +60,8 @@ PolyContext reads all of this, shows it in one place and suggests fixes. **It ne
 
 Download the installer from the [**Releases**](https://github.com/MarcorOnline/polycontext-ai-manager/releases) page and run it.
 
+After initial setup, PolyContext checks GitHub for a new stable release on startup and every 24 hours, even while running in the system tray. It uses GitHub's public API without sending your inventory or settings. When an update is available, a link to the release appears in the sidebar and tray menu. You download and install it manually. In **Settings → Updates**, you can turn off automatic checks or select **Check now**.
+
 The app is developed and tested on **Windows**. macOS (`.dmg`) and Linux (`AppImage`, `.deb`) builds come from the same code but are less tested.
 
 On **macOS**, download `PolyContext-<version>-universal.dmg` (Intel and Apple Silicon) and drag the app to Applications. The app is not signed with an Apple Developer ID, so the first launch is blocked: right-click the app › **Open**, or in System Settings › Privacy & Security choose **Open Anyway**. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/PolyContext.app`.

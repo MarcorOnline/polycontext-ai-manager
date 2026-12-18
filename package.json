@@ -1,7 +1,7 @@
 {
   "name": "polycontext-ai-manager",
   "productName": "PolyContext",
-  "version": "0.8.7",
+  "version": "0.8.8",
   "description": "Monitora, sincronizza e ottimizza skill, plugin, istruzioni e server MCP tra Claude Desktop, Codex Desktop e Orca.",
   "author": "Marco Rinaldi",
   "license": "MIT",

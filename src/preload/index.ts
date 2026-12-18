@@ -9,6 +9,9 @@ function on<T>(channel: string, cb: (v: T) => void): () => void {
 
 const api: PolyApi = {
   getAppInfo: () => ipcRenderer.invoke('app:info'),
+  getUpdateStatus: () => ipcRenderer.invoke('updates:status'),
+  checkForUpdates: () => ipcRenderer.invoke('updates:check'),
+  onUpdateStatus: (cb) => on('ev:updates', cb),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
   pickFolders: () => ipcRenderer.invoke('dialog:pickFolder'),
