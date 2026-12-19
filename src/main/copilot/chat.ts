@@ -85,6 +85,7 @@ export function copilotHint(engine: CopilotEngine): string {
     'Un messaggio può iniziare con <esito dei piani>: è quello che l’utente ha deciso dei tuoi piani (applicato, con quante operazioni ed errori, scartato o annullato con Annulla).',
     `Puoi cercare sul web (${claude ? 'WebSearch, WebFetch' : 'ricerca web'}), per esempio la documentazione di una skill, di un plugin o di un server MCP.`,
     'Se installati, OpenCode, Cursor, GitHub Copilot e Antigravity compaiono come app in sola lettura: PolyContext legge le loro cartelle e conta cosa caricano (una skill o un server con lo stesso nome una volta sola), ma non ci scrive e non ci sono piani per loro.',
+    'Per sapere quali skill arrivano al modello usa stato_skill per progetto e motore. Distingui inventario, previsione, catalogo CLI e nomi iniettati nella sessione. Controlla date e copertura prima di suggerire modifiche. Un nome in contesto non prova un’invocazione (uso_skill) o un doppio caricamento. Solo l’utente può avviare la sonda in Verifiche › Skill.',
     'I token sono stime: o200k per Codex e per gli altri strumenti, o200k per un fattore per Claude.',
     [
       'Valutare skill trovate in rete. Quando l’utente ti mostra un link, un testo, un video o uno screenshot con delle skill e chiede se valgono la pena:',
@@ -126,6 +127,8 @@ function toolLabel(name: string): string | undefined {
       return tr('Legge il dettaglio di', 'Reads the details of')
     case 'interruttori_progetto':
       return tr('Legge gli interruttori di', 'Reads the switches of')
+    case 'stato_skill':
+      return tr('Confronta le skill di', 'Compares skills for')
     case 'uso_skill':
       return tr('Legge l’uso delle skill', 'Reads skill usage')
     case 'suggerimenti':

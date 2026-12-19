@@ -75,7 +75,13 @@ export function computeSignal(sugg: SuggestionsResult, cands: AdoptCandidate[], 
   }
   const fresh = fDup + fRepo + fUser + fAdopt
   const level = fDup > 0 || fAdopt > 0 || fRepo + fUser >= WORTH_SUGGESTIONS ? 'worth' : fresh > 0 ? 'low' : 'none'
-  return { level, items: ids.length, fresh, reasons, ...(last ? { lastAnalysis: last.at } : {}), computedAt: now.toISOString(), ids }
+  const guide: CopilotSignal['guide'] = {}
+  for (const { id, kind, name, repo: scope, action, duplicate } of [...dup, ...user, ...repo]) {
+    const group = duplicate ? 'skill' : kind
+    if (group !== 'plugin' && !guide[group]) guide[group] = { id, name, repo: scope, action, duplicate }
+    if (guide.skill && guide.mcp) break
+  }
+  return { level, guide, items: ids.length, fresh, reasons, ...(last ? { lastAnalysis: last.at } : {}), computedAt: now.toISOString(), ids }
 }
 
 /** Il messaggio del pulsante Analizza: lo vede anche l'utente, nella chat. */

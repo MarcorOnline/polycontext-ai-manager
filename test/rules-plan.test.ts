@@ -171,6 +171,17 @@ describe('segnale locale del copilota', () => {
   })
   const cand = (key: string, extra: Partial<AdoptCandidate> = {}): AdoptCandidate => ({ key, kind: 'skill', name: key, copies: [], identical: true, defaultTargets: [], ...extra })
 
+  it('la guida privilegia le omonimie con i plugin ed esclude le proposte ignorate', () => {
+    const r = result({ a: [
+      sugg('a|skip', { kind: 'mcp', ignored: true }),
+      sugg('a|plugin', { kind: 'plugin', duplicate: true }),
+      sugg('a|server', { kind: 'mcp' })
+    ] }, [sugg('user|other')])
+    expect(computeSignal(r, [], null).guide).toMatchObject({
+      skill: { id: 'a|plugin', duplicate: true }, mcp: { id: 'a|server' }
+    })
+  })
+
   it('vale la pena con skill doppie, candidati o almeno 5 suggerimenti nuovi; ignorati e bloccati non contano', () => {
     const few = result({ a: [sugg('a|1'), sugg('a|2'), sugg('a|3', { ignored: true })] }, [sugg('|u1')])
     expect(computeSignal(few, [cand('skill:b', { blocked: 'token' }), cand('skill:c', { ignored: true })], null)).toMatchObject({ level: 'low', items: 3, fresh: 3 })

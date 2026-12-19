@@ -6,6 +6,7 @@ import type {
   AdoptCandidate,
   AdoptCopy,
   AdoptRequest,
+  Inventory,
   BackupInfo,
   InstructionsTargetId,
   ItemDefault,
@@ -86,6 +87,8 @@ import { ConfigPathError, configScope } from './configFiles'
 import { describeOps, docTextFp, docValueFp, executeFileEdit, fileEditFp, planFileEdit, restoreDocText, restoreDocValue, type FileEdit } from './configEdit'
 import { DocEditError } from './docEdit'
 import { gitLayout, setExcluded } from './repo'
+import { adoptionBlock } from '@shared/inventorySets'
+import { appBudget } from '@shared/budget'
 import { claudeSettingEdits, pickString, skillText } from './claudeSettings'
 import { claudeInstallations, installedPlugins, installedPluginsFile, pluginEdits, scopeSettingsFile, type ClaudeInstallation } from './plugins'
 import { analyzeRepo, claudeProjectsWith, claudeResidues, codexTrust, editPath, isActive, isUserFile, mcpRemovalEdits, overrideOf, repoRulesKey, splitKey, withDefault, type PlannedEdit, type RepoEdit, type ScopeCtx } from './scope'
@@ -176,6 +179,8 @@ interface McpSource {
 }
 
 interface PlanRecord {
+  /** Archivio scelto al momento del trascinamento. */
+  libraryRoot?: string
   plan: SyncPlan
   internals: Map<string, Internal>
   expires: number
@@ -622,7 +627,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     return this.exclusive(() => this.computeCandidates())
   }
 
-  private async computeCandidates(): Promise<AdoptCandidate[]> {
+  private async computeCandidates(pick?: { skill: string; repo?: string }): Promise<AdoptCandidate[]> {
     const c = await this.ctx()
     const byName = new Map<string, AdoptCopy[]>()
     for (const t of SKILL_TARGETS) {
@@ -634,6 +639,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         continue
       }
       for (const e of ents) {
+        if (pick && e.name !== pick.skill) continue
         if (e.name.startsWith('.') || SKIP_SKILL_DIRS.has(e.name) || c.manifest.skills[e.name]) continue
         if (!e.isDirectory() && !e.isSymbolicLink()) continue
         const full = path.join(dir, e.name)
@@ -654,14 +660,14 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       }
     }
     const out: AdoptCandidate[] = []
-    const local = await this.projectSkillCopies(c)
+    const local = await this.projectSkillCopies(c, pick)
     for (const name of [...new Set([...byName.keys(), ...local.keys()])].sort((a, b) => a.localeCompare(b))) {
       const user = byName.get(name) ?? []
       const here = local.get(name) ?? []
       const projects: string[] = []
       for (const x of here) if (!projects.some((p) => samePath(p, x.project!))) projects.push(x.project!)
       // In un progetto solo resta locale: si propone di portarla fuori quando è copiata in più progetti o esiste anche per l'utente.
-      if (!user.length && projects.length < 2) continue
+      if (!user.length && projects.length < 2 && !pick?.repo) continue
       // Tutte sorgenti scritte nei repo e nessuna copia utente: non c'è un'installazione da portare fuori.
       if (!user.length && here.every((x) => x.authored)) continue
       const copies = [...user, ...here]
@@ -719,6 +725,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         ...(!user.length && projects.length ? { projects } : {})
       })
     }
+    if (pick) return out
     // Prima istruzioni e MCP (pochi), poi le skill.
     out.unshift(...(await this.mcpCandidates(c)))
     if (!c.manifest.instructions.global) {
@@ -750,9 +757,9 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
    * Skill nelle cartelle dei progetti (.claude/skills, .agents/skills), per nome.
    * Restano fuori la home (lì sono le cartelle utente), l'archivio, le cartelle di backup e i collegamenti all'archivio.
    */
-  private async projectSkillCopies(c: Ctx): Promise<Map<string, AdoptCopy[]>> {
+  private async projectSkillCopies(c: Ctx, pick?: { skill: string; repo?: string }): Promise<Map<string, AdoptCopy[]>> {
     const out = new Map<string, AdoptCopy[]>()
-    const projects = (await this.opts.getProjects?.()) ?? []
+    const projects = pick ? (pick.repo ? [pick.repo] : []) : (await this.opts.getProjects?.()) ?? []
     for (const proj of projects) {
       if (samePath(proj, c.paths.home) || isUserFile(c.paths, proj) || NOT_A_PROJECT.test(path.basename(proj))) continue
       const rel = path.relative(c.root, proj)
@@ -766,6 +773,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           continue
         }
         for (const e of ents) {
+          if (pick && e.name !== pick.skill) continue
           if (e.name.startsWith('.') || SKIP_SKILL_DIRS.has(e.name) || c.manifest.skills[e.name]) continue
           if (!e.isDirectory() && !e.isSymbolicLink()) continue
           const full = path.join(dir, e.name)
@@ -956,6 +964,47 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     const id = a.id ?? `${a.op}:${a.itemKey}:${a.target ?? a.path}`
     rec.plan.actions.push({ ...a, id })
     rec.internals.set(id, internal)
+  }
+
+  /** The renderer selects a scanned package, never a path or a destination. */
+  planShare(inv: Inventory | null, app: string, id: string, repo?: string): Promise<SyncPlan> {
+    return this.exclusive(async () => {
+      const stale = tr('La sorgente o il progetto sono cambiati. Ripeti la scansione.', 'The source or project changed. Scan again.')
+      const conflict = tr('Ci sono copie o destinazioni da verificare. Confrontale in Sincronizzazione.', 'Review the copies and targets in Sync.')
+      if (!inv || (app !== 'claude' && app !== 'codex') || (repo !== undefined && (!repo || !inv.projects.some(p => p.path === repo)))) throw new Error(stale)
+      const entry = appBudget(inv, new Map(), app, repo).items.find(e => e.inst.id === id)
+      if (!entry || !['skill', 'mcp'].includes(entry.inst.kind)) throw new Error(stale)
+      const reason = adoptionBlock(entry, app, repo)
+      if (reason) throw new Error(reason)
+      const { inst } = entry
+      const c = await this.ctx()
+      const rec = this.newPlan('adopt')
+      rec.libraryRoot = c.root
+      if (inst.kind === 'mcp') {
+        if (!/^[\w.-]+$/.test(inst.name) || inst.name.startsWith('.')) throw new Error(tr('Nome del server non supportato.', 'Unsupported server name.'))
+        const target = app === 'claude' ? 'mcp-claude' : 'mcp-codex'
+        const source = (await this.mcpSources(c)).get(inst.name)?.find(s => s.copy.target === target && samePath(s.copy.path, inst.path))
+        if (!source) throw new Error(conflict)
+        await this.planAdoptMcp(c, rec, { key: 'mcp:' + inst.name, sourcePath: source.copy.realPath, targets: MCP_TARGETS }, inst.name)
+        if (rec.plan.actions.some(a => a.op === 'repo' || a.op === 'replace' || a.backup)) throw new Error(conflict)
+      } else {
+        const name = path.basename(inst.path)
+        const cand = (await this.computeCandidates({ skill: name, repo })).find(x => x.key === 'skill:' + name)
+        if (!cand || (repo && !cand.projects)) throw new Error(conflict)
+        const copies = cand.copies
+        const source = copies.find(x => samePath(x.path, inst.path) && samePath(x.realPath, inst.realPath))
+        if (!source || copies.some(x => x.authored || x.hash !== source.hash)) throw new Error(conflict)
+        const targets: SkillTargetId[] = ['claude', cand.defaultTargets.includes('codex') ? 'codex' : 'agents']
+        const offs: OffAdopt[] = []
+        await this.planAdoptFile(c, rec, { key: cand.key, sourcePath: source.realPath, targets, offExcept: repo ? [repo] : undefined }, cand, offs)
+        if (offs.length) await this.planAdoptRepos(c, rec, offs)
+        if (rec.plan.actions.some(a => a.op === 'adopt' ? a.backup :
+          (a.op === 'replace' || a.op === 'retire') && !copies.some(x => samePath(x.path, a.path) || samePath(x.realPath, a.path)))) throw new Error(conflict)
+      }
+      rec.plan.notes = [repo ? tr('Poly conserva la skill e la attiva solo nel progetto scelto e nei suoi worktree.', 'Poly stores the skill and enables it only in the selected project and its worktrees.')
+        : tr('Poly gestirà questo pacchetto a livello utente.', 'Poly will manage this package at user level.')]
+      return rec.plan
+    })
   }
 
   planAdopt(reqs: AdoptRequest[]): Promise<SyncPlan> {
@@ -2167,6 +2216,11 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   private async executeRecord(rec: PlanRecord, ids: Set<string>, source: Source): Promise<SyncApplyResult> {
     const result: SyncApplyResult = { applied: 0, skipped: [], failed: [], committed: false }
     const c = await this.ctx()
+    if (rec.libraryRoot) {
+      const adoption = rec.plan.actions.find(a => a.op === 'adopt')
+      if (!adoption || !ids.has(adoption.id) || !samePath(rec.libraryRoot, c.root) || (await inspect(adoption.path)).kind !== 'missing')
+        throw new Error(tr('Verifica l’archivio e conferma l’adozione con una nuova anteprima.', 'Check the library and confirm adoption with a new preview.'))
+    }
     const label = {
       adopt: tr('adozione', 'adoption'),
       realign: tr('riallineamento', 'realignment'),
@@ -2204,7 +2258,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             groupsDone.add(int.group)
           }
           // Adozione: eccezioni nei progetti e copie da togliere hanno senso solo se l'elemento entra davvero nell'archivio.
-          if ((rec.plan.kind === 'adopt' || rec.plan.kind === 'install') && (a.op === 'repo' || a.op === 'trust' || a.op === 'retire')) {
+          if ((rec.libraryRoot && a.op !== 'adopt') || ((rec.plan.kind === 'adopt' || rec.plan.kind === 'install') && (a.op === 'repo' || a.op === 'trust' || a.op === 'retire'))) {
             const ok = (x: SyncAction) => x.op === 'adopt' && !result.failed.some((f) => f.id === x.id) && !result.skipped.some((k) => k.id === x.id)
             if (!actions.some((x) => ok(x) && (x.itemKey === a.itemKey || (a.op === 'trust' && !!rec.internals.get(x.id)?.repos?.length)))) {
               result.skipped.push({ id: a.id, reason: tr("serve anche l'adozione nell'archivio", 'adoption into the library is needed too') })

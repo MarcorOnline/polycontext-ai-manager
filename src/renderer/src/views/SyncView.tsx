@@ -840,14 +840,14 @@ function PlanItemsChecklist({ plan, checks, disabled }: { plan: SyncPlan; checks
   )
 }
 
-export function PlanModal({ plan, busy, onCancel, onApply }: { plan: SyncPlan; busy: boolean; onCancel: () => void; onApply: (ids: string[]) => void }) {
+export function PlanModal({ plan, busy, onCancel, onApply, moveToLibrary }: { plan: SyncPlan; busy: boolean; onCancel: () => void; onApply: (ids: string[]) => void; moveToLibrary?: boolean }) {
   const checks = usePlanChecks(plan)
   const { checked } = checks
   const backups = plan.actions.filter((a) => checked.has(a.id) && a.backup).length
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="modal wide" onClick={(e) => e.stopPropagation()}>
-        <h3>{PLAN_TITLE[plan.kind]}</h3>
+        <h3>{moveToLibrary ? tr('Sposta nell’archivio di Poly', 'Move to Poly’s library') : PLAN_TITLE[plan.kind]}</h3>
         {plan.actions.length === 0 ? (
           <p>{tr('Nessuna operazione da fare.', 'Nothing to do.')}</p>
         ) : (
@@ -874,7 +874,7 @@ export function PlanModal({ plan, busy, onCancel, onApply }: { plan: SyncPlan; b
             {tr('Annulla', 'Cancel')}
           </button>
           {plan.actions.length > 0 && (
-            <button className="btn primary" disabled={busy || !checked.size} onClick={() => onApply([...checked])}>
+            <button className="btn primary" disabled={busy || !checked.size || (moveToLibrary && !plan.actions.some(a => a.op === 'adopt' && checked.has(a.id)))} onClick={() => onApply([...checked])}>
               {checked.size === 1
                 ? tr(`Applica ${checked.size} operazione`, `Apply ${checked.size} operation`)
                 : tr(`Applica ${checked.size} operazioni`, `Apply ${checked.size} operations`)}

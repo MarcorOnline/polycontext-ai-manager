@@ -354,6 +354,9 @@ rules:
       { family: 'claude', cwd: A, t: ago(1), names: ['p1', 'other:p1'] }
     ]
     expect(byKey((await run()).byRepo[A])['plugin:pl@m'].reason).toContain('per 0 skill su 1')
+    usage.observations[2].partial = true
+    expect(byKey((await run()).byRepo[A])['plugin:pl@m'].reason).toContain('è parziale')
+    usage.observations[2].partial = false
     usage.observations[2].names.push('pl:p1')
     expect(byKey((await run()).byRepo[A])['plugin:pl@m'].reason).toContain('per 1 skill su 1')
     expect(s.effects.map((e) => e.app)).toEqual(['claude'])

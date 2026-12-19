@@ -9,6 +9,7 @@ import { lang, tr } from '@shared/i18n'
  * per scheda e uscire. Serve a verificare la UI senza interazione manuale.
  */
 export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => Promise<void>, poly: Mascot, quit: () => void): Promise<void> {
+  win.webContents.setBackgroundThrottling(false)
   await fs.mkdir(dir, { recursive: true })
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
   await new Promise<void>((r) => (win.webContents.isLoading() ? win.webContents.once('did-finish-load', () => r()) : r()))
@@ -30,22 +31,172 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     win.webContents.executeJavaScript(
       `(() => { const t = ${JSON.stringify([text].flat())}; const b = [...document.querySelectorAll(${JSON.stringify(sel)})].find(x => t.some((s) => x.textContent.trim().startsWith(s))); b && b.click(); return !!b })()`
     )
+  const selectOption = (selector: string, value: string) =>
+    win.webContents.executeJavaScript(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)})
+      el.value = ${JSON.stringify(value)}
+      el.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
   // Primo avvio dopo l'onboarding: la proposta di skill-evaluator, poi «Non ora» (si salva solo nella cartella dati di sviluppo).
   if (await win.webContents.executeJavaScript(`!!document.querySelector('.agent-offer')`)) {
     await shot('00b-proposta-skill-evaluator')
     await click('.agent-offer .btn', tr('Non ora', 'Not now'))
     await wait(300)
   }
-  const tabs = ['Dashboard', tr('Inventario', 'Inventory'), 'MCP Profiler', tr('Progetti', 'Projects'), tr('Sincronizzazione', 'Sync'), tr('Impostazioni', 'Settings')]
+  for (let i = 0; i < 40 && await win.webContents.executeJavaScript(`!!document.querySelector('.guide[aria-busy="true"]')`); i++) await wait(250)
+  for (let i = 0; i < 40 && !await win.webContents.executeJavaScript("!!document.querySelector('.agent-total')"); i++) await wait(250)
+  await shot('00b-dashboard')
+  if (await click('.poly-bell', '')) {
+    await wait(220)
+    await shot('00b-notifications')
+    await click('.poly-bell', '')
+  }
+  if (await click('.agent-total', '')) {
+    await wait(220)
+    await shot('00b-context')
+    await click('.agent-total', '')
+  }
+  const [width, height] = win.getSize()
+  if (width > 960) {
+    win.setSize(960, height)
+    await wait(300)
+    await shot('00b-dashboard-small')
+    if (await click('.agent-total', '')) {
+      await wait(200)
+      await shot('00b-context-small')
+      await click('.agent-total', '')
+    }
+    win.setSize(width, height)
+    await wait(300)
+  }
+  if (await click('.guide-start', '')) {
+    await wait(250)
+    await shot('00c-guide')
+    if (await click('.guide-item', '')) {
+      await wait(700)
+      await shot('00c-guide-detail')
+      if (await click('.guide-advice .primary', '')) {
+        await wait(800)
+        await shot('00c-guide-preview')
+        await click('.modal .btn', tr('Annulla', 'Cancel'))
+        await wait(250)
+      }
+      await click('.guide-return', '')
+      await wait(250)
+    }
+    for (const step of ['mcp', 'tips']) {
+      await click('.guide .primary', '')
+      await wait(250)
+      await shot('00d-' + step)
+      if (step === 'mcp' && await click('.guide-item', '')) {
+        await wait(700)
+        await shot('00d-mcp-detail')
+        await click('.guide-return', '')
+        await wait(250)
+      }
+    }
+    await click('.guide .primary', '')
+  }
+  await click('.disclosure[aria-expanded="false"]', '')
+  const tabs = ['Dashboard', tr('Inventario', 'Inventory'), tr('Verifiche', 'Checks'), tr('Progetti', 'Projects'), tr('Sincronizzazione', 'Sync'), tr('Impostazioni', 'Settings')]
   for (const [i, t] of tabs.entries()) {
     await click('.nav', t)
+    if (i === 1) {
+      await wait(300)
+      await shot('02a-default')
+      win.setSize(960, height)
+      await wait(300)
+      await shot('02a-small')
+      if (await click('.inventory-overview .stat:nth-child(3)', '')) {
+        await wait(250)
+        await shot('02a-status')
+        await selectOption('.filters select:nth-of-type(2)', '')
+      }
+      win.setSize(width, height)
+    }
+    if (i === 2) await click('.check-tabs button', tr('Server MCP', 'MCP servers'))
     await wait(600)
     await shot(`${String(i + 1).padStart(2, '0')}-${t.toLowerCase().replace(/\s+/g, '-')}`)
+    if (i === 0 && await win.webContents.executeJavaScript("!!document.querySelector('.inv-picker')")) {
+      await wait(350)
+      await shot('02b-sets')
+      win.setSize(960, height)
+      await wait(350)
+      await shot('02c-sets-small')
+      win.setSize(1680, 960)
+      await wait(350)
+      await shot('02d-sets-large')
+      await click('.inv-picker button', '')
+      await wait(250)
+      await win.webContents.executeJavaScript(`(() => {
+        const el = document.querySelector('.inv-pop input')
+        const name = document.querySelectorAll('.inv-pop b')[1]?.textContent
+        if (!name) return
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, name.slice(0, 5))
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+      })()`)
+      await wait(200)
+      await shot('02e-projects')
+      await click('.inv-pop [role=option]', '')
+      await wait(250)
+      await shot('02e-repo')
+      await selectOption('.inv-tools > select', 'instructions')
+      await wait(200)
+      if (await click('.inv-agent .inv-package', '')) {
+        await wait(250)
+        await shot('02e-file')
+        await click('.inv-info .btn[aria-label]', '')
+      }
+      await selectOption('.inv-tools > select', '')
+      await wait(200)
+      if (await click('.inv-agent-note', '')) {
+        await wait(250)
+        await shot('02e-visibility')
+        await click('.inv-agent-note', '')
+      }
+      await click('.inv-picker button', '')
+      await wait(150)
+      await click('.inv-pop [role=option]', '')
+      await wait(200)
+      await selectOption('.inv-tools > select', 'skill')
+      await wait(200)
+      if (await click('.inv-package[draggable=true]', '')) {
+        await wait(250)
+        await shot('02f-package')
+        await win.webContents.executeJavaScript(`(() => {
+          const el = document.querySelector('.inv-package[aria-pressed=true]')
+          const dataTransfer = new DataTransfer()
+          el.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }))
+        })()`)
+        await wait(350)
+        await shot('02f-sharing')
+        await win.webContents.executeJavaScript(`document.querySelector('.inv-library').dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: new DataTransfer() }))`)
+        for (let attempt = 0; attempt < 120; attempt++) {
+          await wait(200)
+          if (await win.webContents.executeJavaScript("!!document.querySelector('.inventory .modal, .inventory [role=alert]')")) break
+        }
+        await wait(350)
+        await shot('02g-plan')
+        await click('.modal .btn', tr('Annulla', 'Cancel'))
+      }
+    }
+    if (i === 1) {
+      win.setSize(1680, 960)
+      await wait(300)
+      await shot('02h-list-large')
+      win.setSize(width, height)
+    }
   }
-  await click('.nav', tr('Sonda skill', 'Skill probe'))
+  await click('.nav', tr('Verifiche', 'Checks'))
   await win.webContents.executeJavaScript('window.api.getSkillUsage().then(() => true, () => false)')
   await wait(400)
   await shot('03b-sonda-skill')
+  if (await click('.skill-probe tr.probe-row[data-session] .probe-expand', '') || await click('.skill-probe tr.probe-row .probe-expand', '')) {
+    await wait(300)
+    await win.webContents.executeJavaScript("document.querySelector('.skill-probe tr.probe-detail')?.scrollIntoView({ block: 'center' })")
+    await wait(300)
+    await shot('03c-skill-detail')
+  }
   // La scheda del valutatore di skill (la chat accanto, con gli esempi, solo con il copilota finto).
   await click('.nav', tr('Valutatore di skill', 'Skill evaluator'))
   await wait(600)
@@ -60,6 +211,7 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   await shot('06b-impostazioni-valutatore')
   // Dettaglio: prima riga espansa in Inventario e Progetti.
   await click('.nav', tr('Inventario', 'Inventory'))
+  await wait(250)
   await wait(300)
   await win.webContents.executeJavaScript(`document.querySelector('tr.trow')?.click()`)
   await wait(400)
@@ -178,6 +330,7 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await wait(300)
     await shot('19a2-valutatore-esempio-scelto')
     await click('.nav', 'Dashboard')
+    await click('.poly-bell', '')
     await wait(300)
     // «Chiedi a Poly» dalla Dashboard: la richiesta finisce nella casella, non parte.
     if (await click('.ask-btn', '✦')) {
@@ -196,6 +349,8 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await win.webContents.executeJavaScript(`(() => { const t = document.querySelector('.cp-input textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })) })()`)
     await wait(300)
     await win.webContents.executeJavaScript(`document.querySelector('.cp-starter')?.click()`)
+    await wait(200)
+    await click('.cp-input .btn', tr('Invia', 'Send'))
     await wait(1500)
     await win.webContents.executeJavaScript(`document.querySelector('.cp-tool-line')?.click()`)
     await wait(300)

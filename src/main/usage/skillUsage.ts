@@ -2,13 +2,13 @@ import { createReadStream, promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { McpUse, SkillObservation, SkillUsage, SkillUse } from '@shared/types'
 import { normalize, realPath } from '../core/fsutil'
-import { claudeListing, codexListing } from './skillListings'
+import { claudeListing, codexListing, type Listing } from './skillListings'
 
 type Family = SkillUse['family']
 
 /**
  * Stato per file di cronologia. Le cronologie crescono solo in coda: alla volta dopo si legge da `offset`.
- * Si salvano solo nomi di skill, cartelle e orari, mai il testo delle conversazioni.
+ * La cache conserva nomi, cartelle, orari e metadati degli elenchi, mai il testo delle conversazioni.
  */
 interface FileState {
   size: number
@@ -22,18 +22,18 @@ interface FileState {
   uses: Record<string, string>
   /** "server\u0000cwd" → ultimo uso (ISO): server MCP chiamati, nome come nella cronologia. */
   mcp: Record<string, string>
-  /** Ultimo elenco iniziale per cartella, separato dalle invocazioni. */
+  /** Ultimo elenco iniettato per cartella nel file della sessione, separato dalle invocazioni. */
   observations?: Record<string, SkillObservation>
   subagent?: boolean
 }
 
 export interface UsageCache {
-  /** 2: cartella delle sessioni Claude. 3: server MCP. 4: elenchi iniziali di skill. */
-  v: 4
+  /** 5: contenuto e aggiunte Claude, provenienze Codex. Richiede la rilettura delle cronologie. */
+  v: 5
   files: Record<string, FileState>
 }
 
-export const emptyUsageCache = (): UsageCache => ({ v: 4, files: {} })
+export const emptyUsageCache = (): UsageCache => ({ v: 5, files: {} })
 
 const CLAUDE_MARKS = [Buffer.from('"Skill"'), Buffer.from('<command-name>'), Buffer.from('"mcp__'), Buffer.from('"skill_listing"')]
 const CODEX_MARKS = [Buffer.from('SKILL.md'), Buffer.from('<skill>'), Buffer.from('"session_meta"'), Buffer.from('"turn_context"'), Buffer.from('McpToolCall'), Buffer.from('"namespace":"mcp__')]
@@ -67,7 +67,7 @@ export async function collectSkillUsage(
       continue
     }
     if (st.mtimeMs < since) continue
-    const prev = cache.files[file]
+    const prev = cache.v === next.v ? cache.files[file] : undefined
     let state: FileState
     if (prev && prev.family === family && prev.size === st.size && prev.mtimeMs === st.mtimeMs) state = prev
     else if (prev && prev.family === family && st.size > prev.offset && prev.offset <= prev.size) state = await readFrom(file, { ...prev, uses: { ...prev.uses }, mcp: { ...prev.mcp }, observations: { ...prev.observations } }, st)
@@ -115,6 +115,7 @@ async function jsonlFiles(dir: string): Promise<string[]> {
 
 async function readFrom(file: string, state: FileState, st: import('node:fs').Stats): Promise<FileState> {
   const marks = state.family === 'claude' ? CLAUDE_MARKS : CODEX_MARKS
+  const sessionId = path.basename(file, '.jsonl')
   let pending: Buffer[] = []
   let pendingLen = 0
   let offset = state.offset
@@ -129,6 +130,8 @@ async function readFrom(file: string, state: FileState, st: import('node:fs').St
       return
     }
     if (state.family === 'claude') {
+      // I fork possono riportare record della sessione di origine. Non sommare i loro delta.
+      if (o.type === 'attachment' && typeof o.sessionId === 'string' && o.sessionId !== sessionId) return
       if (!state.cwd && typeof o.cwd === 'string') state.cwd = o.cwd
       claudeLine(o, state)
     } else codexLine(o, state)
@@ -165,13 +168,19 @@ async function readFrom(file: string, state: FileState, st: import('node:fs').St
   return { ...state, size: st.size, mtimeMs: st.mtimeMs, offset }
 }
 
-function observe(state: FileState, names: string[] | undefined, cwd: string | undefined, timestamp: unknown) {
-  if (!names || !cwd || state.subagent || typeof timestamp !== 'string' || !Number.isFinite(Date.parse(timestamp))) return
+function observe(state: FileState, listing: Listing | undefined, cwd: string | undefined, timestamp: unknown) {
+  if (!listing || !cwd || state.subagent || typeof timestamp !== 'string' || !Number.isFinite(Date.parse(timestamp))) return
   const t = new Date(timestamp).toISOString()
   const key = normalize(cwd)
   state.observations ??= {}
   const prev = state.observations[key]
-  if (!prev || prev.t < t) state.observations[key] = { family: state.family, cwd, t, names }
+  if (prev && prev.t > t) return
+  const { delta, ...current } = listing
+  if (delta) {
+    current.names = [...new Set([...(prev?.names ?? []), ...current.names])]
+    if (!prev || prev.partial) current.partial = true
+  }
+  state.observations[key] = { family: state.family, cwd, t, ...current }
 }
 
 function add(state: FileState, skill: string, cwd: string | undefined, t: unknown, into: 'uses' | 'mcp' = 'uses') {
@@ -217,7 +226,8 @@ const SKILL_BLOCK = /<skill>\s*<name>([^<]+)<\/name>/g
 function codexLine(o: Record<string, unknown>, state: FileState) {
   const p = o.payload as Record<string, unknown> | undefined
   if (!p) return
-  if (o.type === 'session_meta') state.subagent = !!p.source && typeof p.source === 'object' && 'subagent' in p.source
+  // Alcuni fork di Codex ricopiano session_meta del padre dopo il proprio. Fa fede la prima intestazione.
+  if (o.type === 'session_meta') state.subagent ??= p.source === 'subagent' || (!!p.source && typeof p.source === 'object' && 'subagent' in p.source)
   if ((o.type === 'session_meta' || o.type === 'turn_context') && typeof p.cwd === 'string') {
     state.cwd = p.cwd
     return

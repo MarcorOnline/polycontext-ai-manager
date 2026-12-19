@@ -475,12 +475,17 @@ function shadowRule(
     const names = new Set(listing?.names.map((n) => n.toLowerCase()))
     const plugin = id.split('@')[0].toLowerCase()
     const pairs = same.filter((n) => names.has(usageName(n)) && names.has(plugin + ':' + usageName(n)))
-    const evidence = listing
+    const evidence = listing?.partial
       ? tr(
-          `Nell’ultima lista Claude di questa cartella (${listing.t.slice(0, 10)} UTC) compaiono insieme il nome semplice e quello del plugin per ${pairs.length} skill su ${same.length}`,
-          `The latest Claude list for this folder (${listing.t.slice(0, 10)} UTC) shows both the plain and plugin names for ${pairs.length} of ${same.length} skills`
+          `La lista Claude del ${listing.t.slice(0, 10)} UTC è parziale. Risultano confermate ${pairs.length} coppie di nomi su ${same.length} possibili`,
+          `The Claude list from ${listing.t.slice(0, 10)} UTC is partial. It confirms ${pairs.length} of ${same.length} possible name pairs`
         )
-      : tr('La presenza di entrambi i nomi nella stessa sessione è da verificare', 'There is no session list here to verify that both names appear together')
+      : listing
+        ? tr(
+            `Nell’ultima lista Claude di questa cartella (${listing.t.slice(0, 10)} UTC) compaiono insieme il nome semplice e quello del plugin per ${pairs.length} skill su ${same.length}`,
+            `The latest Claude list for this folder (${listing.t.slice(0, 10)} UTC) shows both the plain and plugin names for ${pairs.length} of ${same.length} skills`
+          )
+        : tr('La presenza di entrambi i nomi nella stessa sessione è da verificare', 'There is no session list here to verify that both names appear together')
     const rest = [...skills].filter(([n]) => !local.has(n)).map(([, name]) => name).sort()
     const mcp = [...new Set(inv.instances.filter((i) => i.kind === 'mcp' && pluginOf(i) === id).map((i) => i.name))].sort()
     const lost = [

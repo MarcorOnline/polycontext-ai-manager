@@ -153,15 +153,22 @@ export interface McpUse {
   t: string
 }
 
-/** Nomi dichiarati dal client, distinti dalle invocazioni di skill. */
-export interface SkillObservation {
+/** Una lista di nomi per motore e cartella. Una voce non implica l'invocazione della skill. */
+interface SkillList {
   family: SkillUse['family']
   cwd: string
   t: string
   names: string[]
 }
 
-export interface SkillProbeResult extends SkillObservation {
+/** Elenco registrato nel contesto della sessione, senza testo o percorsi delle skill. */
+export interface SkillObservation extends SkillList {
+  origins?: Partial<Record<string, 'curated' | 'orca'>>
+  partial?: boolean
+}
+
+/** Catalogo CLI, rilevato senza un turno del modello. */
+export interface SkillProbeResult extends SkillList {
   error?: 'missing' | 'timeout' | 'failed' | 'cancelled' | 'partial'
 }
 
@@ -880,7 +887,11 @@ export type EditOp =
  * worth: skill doppie o candidati all'adozione nuovi, o almeno 5 suggerimenti nuovi dall'ultima analisi;
  * low: qualcosa di nuovo, poco; none: niente di nuovo.
  */
+export type GuideSuggestion = Pick<RepoSuggestion, 'id' | 'name' | 'repo' | 'action' | 'duplicate'>
+
 export interface CopilotSignal {
+  /** Un esempio per tipo, già filtrato dal segnale locale. Non entra nel prompt. */
+  guide?: Partial<Record<'skill' | 'mcp', GuideSuggestion>>
   level: 'none' | 'low' | 'worth'
   /** Elementi considerati (suggerimenti, skill doppie, candidati all'adozione). */
   items: number

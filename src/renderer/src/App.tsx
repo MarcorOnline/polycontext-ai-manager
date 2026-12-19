@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
 import { tr } from '@shared/i18n'
 import type { AppInfo, CopilotSignal, Inventory, McpProfileResult, ScanStatus, Settings, SkillUsage, SyncNotice, UpdateStatus } from '@shared/types'
 import { CopilotPanel } from './copilot/CopilotPanel'
@@ -15,17 +15,26 @@ import { ScoutView } from './views/ScoutView'
 import { SettingsView } from './views/SettingsView'
 import { SyncView } from './views/SyncView'
 
-type Tab = 'dashboard' | 'scout' | 'inventory' | 'mcp' | 'probe' | 'projects' | 'sync' | 'settings'
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'dashboard', label: 'Dashboard' },
-  { id: 'scout', label: tr('Valutatore di skill', 'Skill evaluator') },
-  { id: 'inventory', label: tr('Inventario', 'Inventory') },
-  { id: 'mcp', label: 'MCP Profiler' },
-  { id: 'probe', label: tr('Sonda skill', 'Skill probe') },
-  { id: 'projects', label: tr('Progetti', 'Projects') },
-  { id: 'sync', label: tr('Sincronizzazione', 'Sync') },
-  { id: 'settings', label: tr('Impostazioni', 'Settings') }
-]
+const LABELS = {
+  dashboard: 'Dashboard',
+  inventory: tr('Inventario', 'Inventory'),
+  probe: tr('Verifiche', 'Checks'),
+  projects: tr('Progetti', 'Projects'),
+  sync: tr('Sincronizzazione', 'Sync'),
+  scout: tr('Valutatore di skill', 'Skill evaluator'),
+  settings: tr('Impostazioni', 'Settings')
+}
+type Tab = keyof typeof LABELS | 'mcp'
+const ICONS: Record<keyof typeof LABELS, string> = {
+  dashboard: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  inventory: 'M3 4h18v5H3z M5 9v11h14V9 M10 13h4',
+  probe: 'M20 11a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0z M18 17l4 4 M8 11l2.5 2.5L15 9',
+  projects: 'M3 19V5h7l2 3h9v11z M3 11h18',
+  sync: 'M3 10a9 9 0 0 1 16-3l1 2 M15 9h5V4 M21 14a9 9 0 0 1-16 3l-1-2 M9 15H4v5',
+  scout: 'M8 3h8 M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3 M7 14h10',
+  settings: 'M3 6h4m4 0h10 M3 12h10m4 0h4 M3 18h4m4 0h10 M7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M13 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M7 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0'
+}
+const ADVANCED = ['inventory', 'probe', 'projects', 'sync'] as const
 
 export interface Ctx {
   info: AppInfo
@@ -55,6 +64,10 @@ export function App() {
   const [profiles, setProfiles] = useState<ProfileMap>(new Map())
   const [running, setRunning] = useState<Set<string>>(new Set())
   const [tab, setTab] = useState<Tab>('dashboard')
+  const [advanced, setAdvanced] = useState(true)
+  const [step, setStep] = useState<number>()
+  const checks = tab === 'probe' || tab === 'mcp'
+  const section = checks ? 'probe' : tab
   const [filter, setFilter] = useState<string>()
   const [focus, setFocus] = useState<string>()
   const [notice, setNotice] = useState<SyncNotice>()
@@ -62,7 +75,7 @@ export function App() {
   // L'assistente AI parte aperto; chiuso resta chiuso fino al prossimo avvio.
   const [copilot, setCopilot] = useState<boolean>()
   const [draft, setDraft] = useState<{ text: string; n: number }>()
-  const [signal, setSignal] = useState<CopilotSignal>()
+  const [signal, setSignal] = useState<CopilotSignal | null>()
   // skill-evaluator installata ma con una versione nuova in questa app: un punto sulla voce del valutatore.
   const [skillOutdated, setSkillOutdated] = useState(false)
 
@@ -114,6 +127,7 @@ export function App() {
     setFilter(f)
     setFocus(undefined)
     setTab(t)
+    if (t !== 'dashboard' && t !== 'scout' && t !== 'settings') setAdvanced(true)
     // Il valutatore si usa dalla chat di Poly: la scheda la apre, con gli esempi (non negli screenshot senza il copilota finto).
     if (t === 'scout' && atStart) setCopilot(true)
   }, [atStart])
@@ -123,10 +137,17 @@ export function App() {
   }, [settings?.onboarded, settings?.scout.agentSkill, tab])
 
   // Segnale locale dell'assistente AI, senza agente: si ricalcola con ogni scansione e con l'uso delle skill aggiornato.
-  const refreshSignal = useCallback(() => void window.api.copilotSignal().then(setSignal, () => undefined), [])
+  const [revision, refreshSignal] = useReducer((n: number) => n + 1, 0)
+  const dashboard = tab === 'dashboard'
   useEffect(() => {
-    if (inventory && settings?.onboarded) refreshSignal()
-  }, [inventory, usage, settings?.onboarded, refreshSignal])
+    if (!inventory || !settings?.onboarded) return
+    let current = true
+    void window.api.copilotSignal().then(
+      (s) => { if (current) setSignal(s) },
+      () => { if (current) setSignal(null) }
+    )
+    return () => { current = false }
+  }, [inventory, usage, settings?.onboarded, revision, dashboard])
 
   // Una richiesta di installazione da Claude Code o Codex (skill skill-evaluator): si apre il pannello di Poly, dove c'è il piano.
   useEffect(
@@ -162,6 +183,19 @@ export function App() {
   // skill-evaluator si propone una volta, al primo avvio dopo l'onboarding: in Impostazioni nessuno la cercherebbe.
   const offer = ctx.settings.scout.agentSkill && !ctx.settings.scout.agentSkillOffered
 
+  const nav = (id: keyof typeof LABELS) => (
+    <button key={id} aria-current={section === id ? 'page' : undefined} className="nav" onClick={() => goto(id)}>
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d={ICONS[id]} />
+      </svg>
+      {LABELS[id]}
+      {id === 'scout' && skillOutdated && <span className="signal-dot" title={tr('C’è una versione nuova di skill-evaluator', 'A new version of skill-evaluator is available')} />}
+    </button>
+  )
+  const title = LABELS[section]
+  const detail = checks ? (tab === 'mcp' ? tr('Server MCP', 'MCP servers') : tr('Skill', 'Skills'))
+    : dashboard && step !== undefined ? tr('Guida di Poly', 'Poly’s guide') : undefined
+
   return (
     <div className={open ? 'shell with-copilot' : 'shell'}>
       <nav className="side">
@@ -173,13 +207,15 @@ export function App() {
           </span>
           PolyContext
         </div>
-        {TABS.map((t) => (
-          <button key={t.id} className={tab === t.id ? 'nav active' : 'nav'} onClick={() => goto(t.id)}>
-            {t.label}
-            {t.id === 'scout' && skillOutdated && <span className="signal-dot" title={tr('C’è una versione nuova di skill-evaluator', 'A new version of skill-evaluator is available')} />}
-          </button>
-        ))}
+        {nav('dashboard')}
+        <button className="nav disclosure" aria-expanded={advanced} aria-controls="advanced" onClick={() => setAdvanced(!advanced)}>
+          {tr('Avanzate', 'Advanced')}
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>
+        </button>
+        <div id="advanced" hidden={!advanced}>{ADVANCED.map(nav)}</div>
+        <div className="nav-scout">{nav('scout')}</div>
         <div className="side-foot">
+          {nav('settings')}
           {updates.release && (
             <a className="update-link" href={updates.release.url} target="_blank" rel="noreferrer noopener">
               {tr(`${updates.release.tag} disponibile ↗`, `${updates.release.tag} available ↗`)}
@@ -194,9 +230,8 @@ export function App() {
             {status.running ? (
               <span className="pill run">{tr('Scansione in corso…', 'Scanning…')}</span>
             ) : (
-              <span className="muted">
+              <span className="muted" title={inventory ? inventory.durationMs + ' ms' : undefined}>
                 {tr('Ultima scansione', 'Last scan')} {relTime(status.lastScanAt)}
-                {inventory ? ` · ${inventory.durationMs} ms` : ''}
                 {status.nextScanAt ? ` · ${tr('prossima', 'next')} ${relTime(status.nextScanAt)}` : ''}
               </span>
             )}
@@ -214,7 +249,15 @@ export function App() {
             )}
           </div>
         </header>
-        <div className="page">
+        <div className="page" key={tab + (filter ?? '')}>
+          {!dashboard && step !== undefined && (
+            <button className="btn small guide-return" onClick={() => goto('dashboard')}>{tr('Torna alla guida di Poly', 'Back to Poly’s guide')}</button>
+          )}
+          <h1>{title}</h1>
+          {checks && <div className="check-tabs" role="group" aria-label={tr('Verifiche', 'Checks')}>
+            <button aria-pressed={tab === 'probe'} onClick={() => goto('probe')}>{tr('Skill', 'Skills')}</button>
+            <button aria-pressed={tab === 'mcp'} onClick={() => goto('mcp')}>{tr('Server MCP', 'MCP servers')}</button>
+          </div>}
           {tab === 'settings' ? (
             <SettingsView ctx={ctx} updates={updates} />
           ) : tab === 'scout' ? (
@@ -223,8 +266,8 @@ export function App() {
             <SyncView ctx={ctx} />
           ) : !inventory ? (
             <div className="empty">{status.running ? tr('Prima scansione in corso…', 'First scan in progress…') : tr('Nessuna scansione ancora disponibile. Avvia la prima con «Scansiona ora».', 'No scan available yet. Start the first one with “Scan now”.')}</div>
-          ) : tab === 'dashboard' ? (
-            <Dashboard ctx={ctx} inv={inventory} />
+          ) : dashboard ? (
+            <Dashboard ctx={ctx} inv={inventory} step={step} setStep={setStep} signal={signal} />
           ) : tab === 'inventory' ? (
             <InventoryView ctx={ctx} inv={inventory} />
           ) : tab === 'mcp' ? (
@@ -238,9 +281,9 @@ export function App() {
       </main>
       {open && (
         <CopilotPanel
-          context={`${tr('Scheda aperta', 'Open tab')}: ${TABS.find((t) => t.id === tab)?.label}${filter ? ` · ${tr('filtro', 'filter')}: ${filter}` : ''}${focus ? ` · ${focus}` : ''}`}
+          context={`${tr('Scheda aperta', 'Open tab')}: ${title}${detail ? ' · ' + detail : ''}${filter ? ` · ${tr('filtro', 'filter')}: ${filter}` : ''}${focus ? ` · ${focus}` : ''}`}
           onClose={() => setCopilot(false)}
-          signal={signal}
+          signal={signal ?? undefined}
           onAnalyzed={refreshSignal}
           starters={starts}
           draft={draft}

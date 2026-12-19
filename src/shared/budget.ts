@@ -72,6 +72,8 @@ export function entityWeight(e: Entity, inv: Inventory, profiles: ProfileMap): T
 
 export interface AppBudget {
   app: AppId
+  /** Profilo scelto per il conteggio quando sono presenti più account Orca. */
+  account?: string
   total: TokenWeight
   byKind: Record<'skill' | 'instructions' | 'mcp', TokenWeight & { count: number }>
   mcpUnprofiled: number
@@ -97,7 +99,7 @@ export function appBudget(inv: Inventory, profiles: ProfileMap, app: AppId, proj
   const all = accounts.map((a) => sessionBudget(inv, profiles, app, projectPath, extra, a))
   const n = (b: AppBudget) => tokensFor(b.total, app)?.n ?? 0
   const top = all.reduce((m, b) => (n(b) > n(m) ? b : m))
-  return { ...top, doubleLoaded: [...new Set(all.flatMap((b) => b.doubleLoaded))] }
+  return { ...top, account: accounts[all.indexOf(top)], doubleLoaded: [...new Set(all.flatMap((b) => b.doubleLoaded))] }
 }
 
 /** Una sessione dell'app: con account indicato, le location degli altri account di Orca restano fuori. */

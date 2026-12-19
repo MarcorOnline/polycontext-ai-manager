@@ -1,41 +1,122 @@
 import { appBudget } from './budget'
-import type { Inventory } from './types'
+import type { Instance, Inventory, SkillObservation, SkillProbeResult } from './types'
 
-/** Confronta nomi, non copie o contenuti. La sonda non prova quale file sia stato caricato. */
-export function compareSkills(
-  inv: Inventory,
-  app: 'codex' | 'claude' | 'orca-codex' | 'orca-claude',
-  project: string,
-  names: string[],
-  account?: string
-): { both: string[]; onlyObserved: string[]; onlyExpected: string[] } {
-  const scoped = account ? { ...inv, locations: inv.locations.filter((l) => !l.account || l.account === account) } : inv
-  const expected = new Map<string, string>()
-  const aliases = new Map<string, string | null>()
-  for (const { inst } of appBudget(scoped, new Map(), app, project).items) {
-    if (inst.kind !== 'skill') continue
-    // Lo scanner conserva plugin:nome@marketplace, gli agenti annunciano nome:skill.
-    // Anche le skill sincronizzate da claude.ai hanno un prefisso nella lista di Claude.
-    const plugin = inst.source === 'claude.ai' ? 'anthropic-skills'
-      : inst.source?.startsWith('plugin:') ? inst.source.slice(7).split('@')[0] : undefined
-    const name = plugin && !inst.name.toLowerCase().startsWith(`${plugin.toLowerCase()}:`) ? `${plugin}:${inst.name}` : inst.name
+type ProbeApp = 'claude' | 'codex' | 'orca-claude' | 'orca-codex'
+
+/** Ogni colonna risponde solo della propria fonte. null = nessuna prova, anche per liste parziali. */
+export interface SkillRow {
+  name: string
+  installed: boolean
+  expected: boolean
+  available: boolean | null
+  injected: boolean | null
+  origin?: 'curated' | 'orca'
+  installedCopies: number
+  cliEntries: number
+  sessionEntries: number
+}
+
+export interface SkillMatrix {
+  installed: number
+  expected: number
+  available: number | null
+  injected: number | null
+  rows: SkillRow[]
+}
+
+function qualifiedName(inst: Instance): string {
+  const plugin = inst.source === 'claude.ai' ? 'anthropic-skills'
+    : inst.source?.startsWith('plugin:') ? inst.source.slice(7).split('@')[0] : undefined
+  return plugin && !inst.name.toLowerCase().startsWith(plugin.toLowerCase() + ':') ? plugin + ':' + inst.name : inst.name
+}
+
+export function projectKey(path: string, platform: string): string {
+  return platform === 'win32' ? path.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase() : path.replace(/\/+$/, '')
+}
+
+/** Confronto di nomi per la stessa cartella, mai una somma fra account o una stima delle invocazioni. */
+export function skillMatrix(
+  inv: Inventory, app: ProbeApp, project: string, cli?: SkillProbeResult, session?: SkillObservation, account?: string
+): SkillMatrix {
+  const family = app.endsWith('claude') ? 'claude' : 'codex'
+  const dir = (path: string) => projectKey(path, inv.platform)
+  const cwd = dir(project)
+  if (cli && (cli.family !== family || dir(cli.cwd) !== cwd || (cli.error && cli.error !== 'partial'))) cli = undefined
+  if (session && (session.family !== family || dir(session.cwd) !== cwd)) session = undefined
+
+  const locations = inv.locations.filter((l) =>
+    l.consumers.includes(app) && (!account || !l.account || l.account === account) &&
+    (l.level !== 'project' || (l.project && dir(l.project) === cwd)))
+  const projectPath = inv.projects.find((p) => dir(p.path) === cwd)?.path ?? project
+  const budget = appBudget({ ...inv, locations }, new Map(), app, projectPath)
+  const ids = new Set(locations.filter((l) => !l.account || !budget.account || l.account === budget.account).map((l) => l.id))
+  const rows = new Map<string, SkillRow>()
+  const get = (name: string) => {
     const key = name.toLowerCase()
-    if (expected.has(key)) continue
-    expected.set(key, name)
-    if (plugin) {
-      const bare = key.slice(plugin.length + 1)
-      aliases.set(bare, aliases.has(bare) ? null : key)
+    let row = rows.get(key)
+    if (!row) {
+      row = {
+        name, installed: false, expected: false,
+        available: cli && !cli.error ? false : null, injected: session && !session.partial ? false : null,
+        installedCopies: 0, cliEntries: 0, sessionEntries: 0
+      }
+      rows.set(key, row)
+    }
+    return row
+  }
+
+  // Anche una skill spenta è installata. Più collegamenti allo stesso file sono una singola copia.
+  const paths = new Set<string>()
+  const aliases = new Map<string, SkillRow | null>()
+  for (const inst of inv.instances) {
+    if (inst.kind !== 'skill' || !ids.has(inst.locationId)) continue
+    const row = get(qualifiedName(inst))
+    const path = row.name + '\0' + dir(inst.realPath)
+    if (paths.has(path)) continue
+    paths.add(path)
+    row.installed = true
+    row.installedCopies++
+    if (row.name.includes(':') && row.installedCopies === 1) {
+      const bare = row.name.slice(row.name.indexOf(':') + 1).toLowerCase()
+      aliases.set(bare, aliases.has(bare) ? null : row)
     }
   }
+  for (const { inst } of budget.items) if (inst.kind === 'skill') get(qualifiedName(inst)).expected = true
 
-  const observed = new Map(names.map((name) => [name.toLowerCase(), name]))
-  const both: string[] = []
-  const onlyObserved: string[] = []
-  for (const [key, name] of observed) {
-    // Se l'agente omette il prefisso, accetta solo un plugin univoco e non già osservato.
-    const alias = !key.includes(':') && aliases.get(key)
-    if (expected.delete(key) || (alias && !observed.has(alias) && expected.delete(alias))) both.push(name)
-    else onlyObserved.push(name)
+  // Alcune versioni delle CLI omettono il prefisso. Non confondere nomi standalone con plugin omonimi.
+  for (const list of [cli, session]) {
+    if (!list) continue
+    const seen = new Set(list.names.map((s) => s.toLowerCase()))
+    for (const name of seen) {
+      if (!name.includes(':')) continue
+      const bare = name.slice(name.indexOf(':') + 1)
+      const alias = aliases.get(bare)
+      // Se un altro plugin compare solo nella CLI o in sessione, anche quello rende ambiguo il nome.
+      if (alias && (seen.has(bare) || alias.name.toLowerCase() !== name)) aliases.delete(bare)
+    }
   }
-  return { both: both.sort(), onlyObserved: onlyObserved.sort(), onlyExpected: [...expected.values()].sort() }
+  function record(names: string[], column: 'available' | 'injected') {
+    for (const name of names) {
+      const key = name.toLowerCase()
+      const alias = aliases.get(key)
+      const row = alias && !rows.get(key)?.installed ? alias : get(name)
+      row[column] = true
+      if (column === 'available') row.cliEntries++
+      else {
+        row.sessionEntries++
+        const origin = session?.origins?.[name]
+        if (origin === 'curated' || origin === 'orca') row.origin = origin
+      }
+    }
+  }
+  if (cli) record(cli.names, 'available')
+  if (session) record(session.names, 'injected')
+  const list = [...rows.values()].sort((a, b) => a.name.localeCompare(b.name))
+  const count = (field: 'installed' | 'expected' | 'available' | 'injected') => list.filter((row) => row[field]).length
+  return {
+    installed: count('installed'), expected: count('expected'),
+    available: cli && (cli.names.length || !cli.error) ? count('available') : null,
+    injected: session && (session.names.length || !session.partial) ? count('injected') : null,
+    rows: list
+  }
 }

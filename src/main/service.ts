@@ -395,6 +395,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     return {
       inventory: () => this.inventory,
       skillUsage: () => this.getSkillUsage(),
+      skillProbes: () => this.skillProbes.results(),
       suggestions: () => this.getSuggestions(),
       profiles: () => this.getProfiles(),
       syncStatus: () => this.sync.getStatus(),

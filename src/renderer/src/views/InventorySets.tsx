@@ -1,0 +1,337 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { tr } from '@shared/i18n'
+import { APP_LABELS, type SyncStatus, type AppId, type Inventory, type ProjectInfo, type SyncPlan } from '@shared/types'
+import { inventorySets, type Package } from '@shared/inventorySets'
+import { AskButton } from '../copilot/AskButton'
+import { askDoubleLoaded } from '../copilot/prompts'
+import { fmtFor, KIND_LABEL, tokensFor, type AppBudget } from '../lib/model'
+import type { Ctx } from '../App'
+
+const paths = {
+  bell: 'M6 9a6 6 0 0 1 12 0c0 5 2 6 3 8H3c1-2 3-3 3-8Zm4 11a2.5 2.5 0 0 0 4 0M12 2v1',
+  instructions: 'M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6M9 16h6',
+  skill: 'M3 7l9-5 9 5v10l-9 5-9-5ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',
+  mcp: 'M5 8h14v4a7 7 0 0 1-14 0ZM9 8V3m6 5V3m-3 16v3',
+  folder: 'M2 5h7l3 3h10v12H2Z',
+  down: 'M6 9l6 6 6-6',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6',
+  close: 'M5 5l14 14M19 5 5 19',
+  drag: 'M9 5h.2M9 12h.2M9 19h.2M15 5h.2M15 12h.2M15 19h.2',
+  warning: 'M12 3 2 21h20ZM12 10v4m0 3v.2',
+  prev: 'M15 5l-7 7 7 7',
+  next: 'M9 5l7 7-7 7',
+  lock: 'M5 10h14v11H5ZM8 10V7a4 4 0 1 1 8 0v3'
+}
+
+export function SetIcon({ icon }: { icon: keyof typeof paths }) {
+  return <svg aria-hidden width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={icon === 'drag' ? 3 : 1.8} strokeLinecap="round" strokeLinejoin="round"><path d={paths[icon]} /></svg>
+}
+
+function ProjectPicker({ projects, selected, choose }: { projects: ProjectInfo[]; selected?: ProjectInfo; choose: (path?: string) => void }) {
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState(false)
+  const [index, setIndex] = useState(0)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const filter = query.trim().toLowerCase()
+  const matches = projects.filter(p => p.path.toLowerCase().includes(filter) || p.name.toLowerCase().includes(filter))
+  const options = filter ? matches : [undefined, ...matches]
+  const clean = tr('Nuovo progetto', 'New project')
+  function close() {
+    setOpen(false)
+    trigger.current?.focus()
+  }
+  useEffect(() => {
+    if (open) document.getElementById('inv-project-' + index)?.scrollIntoView({ block: 'nearest' })
+  }, [open, index, query])
+  return <div className="inv-picker" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}>
+    <button className="btn" ref={trigger} aria-expanded={open} title={selected?.path ?? clean} onClick={() => {
+      setQuery('')
+      setIndex(selected ? projects.indexOf(selected) + 1 : 0)
+      setOpen(!open)
+    }}>
+      <SetIcon icon="folder" /><span>{selected?.name ?? clean}</span><SetIcon icon="down" />
+    </button>
+    {open && <div className="inv-pop">
+      <input type="search" autoFocus role="combobox" aria-expanded="true" aria-controls="inv-projects" aria-activedescendant={options.length ? 'inv-project-' + index : undefined}
+        aria-label={tr('Cerca progetto', 'Search projects')} placeholder={tr('Cerca nome o percorso…', 'Search name or path…')} value={query}
+        onChange={e => { setQuery(e.target.value); setIndex(0) }}
+        onKeyDown={e => {
+          if (e.key === 'Escape') { e.preventDefault(); close() }
+          if (!options.length) return
+          if (e.key === 'Enter') { choose(options[index]?.path); close() }
+          if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+            e.preventDefault()
+            setIndex((index + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length)
+          }
+        }} />
+      <div id="inv-projects" role="listbox" onMouseDown={e => e.preventDefault()}>
+        {options.map((p, i) => <div key={p?.path ?? ''} id={'inv-project-' + i} role="option" aria-selected={i === index}
+          onClick={() => { choose(p?.path); close() }}>
+          <b>{p?.name ?? clean}</b>
+          <div className="small">{p?.path ?? tr('Impostazioni generali, senza eccezioni locali', 'User defaults without local overrides')}</div>
+        </div>)}
+        {!options.length && <p>{tr('Nessun progetto trovato.', 'No projects found.')}</p>}
+      </div>
+    </div>}
+  </div>
+}
+
+const label = (id: AppId) => APP_LABELS[id].replace(' Desktop', '')
+interface Props {
+  repo?: string
+  setRepo: (repo?: string) => void
+  inv: Inventory
+  ctx: Ctx
+  busy: boolean
+  preview: (prepare: () => Promise<SyncPlan>) => void
+}
+
+function AgentBudget({ budget, max, ctx, inv }: Pick<Props, 'ctx' | 'inv'> & { budget: AppBudget; max: number }) {
+  const { app, total, byKind, mcpUnprofiled, doubleLoaded, account } = budget
+  const panel = useRef<HTMLDivElement>(null)
+  const id = 'context-' + app
+  const title = tr('Contesto stimato a inizio sessione', 'Estimated context at session start')
+  const tokens = fmtFor(total, app) + tr(' token', ' tokens')
+  const pending = mcpUnprofiled ? tr(`${mcpUnprofiled} MCP da misurare`, `${mcpUnprofiled} unmeasured MCP`) : ''
+  return <>
+    <button className="agent-total" style={{ anchorName: '--' + id }} popoverTarget={id} title={[title, pending].filter(Boolean).join(' · ')}
+      aria-label={[label(app), title, tokens, pending].filter(Boolean).join(' · ')}>
+      <strong>{tokens}</strong>
+      {(mcpUnprofiled > 0 || doubleLoaded.length > 0) && <SetIcon icon="warning" />}
+      <SetIcon icon="down" />
+      <span className="bar thin"><span style={{ width: (tokensFor(total, app)!.n / max) * 100 + '%' }} /></span>
+    </button>
+    <div ref={panel} id={id} className="agent-context" style={{ positionAnchor: '--' + id }} popover="auto" role="region" aria-label={title}>
+      <h3>{label(app)} · {tokens}</h3>
+      <p>{title}{account && tr(' · Profilo con più token', ' · Largest profile')}</p>
+      <table className="mini">
+        <thead><tr><th>{tr('Tipo', 'Type')}</th><th>{tr('Attivi', 'Active')}</th><th>{tr('Token', 'Tokens')}</th></tr></thead>
+        <tbody>
+          {(['instructions', 'skill', 'mcp'] as const).map(k =>
+            <tr key={k}><td>{KIND_LABEL[k]}</td><td>{byKind[k].count}</td><td>{k === 'mcp' && mcpUnprofiled && mcpUnprofiled === byKind.mcp.count ? '—' : fmtFor(byKind[k], app)}</td></tr>
+          )}
+        </tbody>
+      </table>
+      <p>{tr('La stima include istruzioni, nomi e descrizioni delle skill e strumenti MCP misurati. I filtri di ricerca non cambiano il totale.', 'Includes instructions, skill names and descriptions, and measured MCP tools. Search filters do not change the total.')}</p>
+      {!!pending && <p className="warn-text">{pending}</p>}
+      {!!doubleLoaded.length && <div>
+        <p>{tr('Skill in più cartelle', 'Skills in multiple folders')} · {doubleLoaded.join(', ')}</p>
+        <AskButton onAsk={() => { panel.current?.hidePopover(); ctx.ask(askDoubleLoaded(inv, app, doubleLoaded)) }} label={tr('Chiedi a Poly come verificare', 'Ask Poly how to check')} />
+      </div>}
+      <div className="row">
+        <button className="btn small" onClick={() => ctx.goto('probe')}>{tr('Verifica skill', 'Check skills')}</button>
+        <button className="btn small" onClick={() => ctx.goto('mcp')}>{tr('Verifica MCP', 'Check MCP')}</button>
+      </div>
+    </div>
+  </>
+}
+
+export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props) {
+  const project = inv.projects.find(p => p.path === repo)
+  const [query, setQuery] = useState('')
+  const [kind, setKind] = useState('')
+  const [active, setActive] = useState<string>()
+  const [agent, setAgent] = useState<AppId>()
+  const [drag, setDrag] = useState<Package>()
+  const [over, setOver] = useState(false)
+  const [status, setStatus] = useState<SyncStatus>()
+  const [failed, setFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const agents = useRef<HTMLDivElement>(null)
+  const [scroll, setScroll] = useState({ left: false, right: false })
+  useEffect(() => {
+    let current = true
+    const update = (s: SyncStatus) => { setStatus(s); setFailed(false) }
+    const off = window.api.onSyncStatus(s => { current = false; update(s) })
+    window.api.getSyncStatus().then(s => { if (current) update(s) }, () => { if (current) setFailed(true) })
+    return () => { current = false; off() }
+  }, [inv, retry])
+  const data = useMemo(() => status && inventorySets(inv, ctx.profiles, status, repo), [inv, ctx.profiles, status, repo])
+  const filter = query.trim().toLowerCase()
+  const matches = (p: Package) => (!kind || p.kind === kind) && (p.name.toLowerCase().includes(filter) ||
+    (p.kind === 'instructions' && p.entries.some(e => e.inst.name.toLowerCase().includes(filter))))
+  const library = data?.library.filter(matches) ?? []
+  const columns = data?.columns.map(c => ({
+    ...c, packages: c.packages.filter(matches), enabled: library.filter(p => c.active.has(p.key)).length
+  })) ?? []
+  const maxTokens = Math.max(1, ...columns.map(c => tokensFor(c.budget.total, c.app)!.n))
+  const focus = library.length ? columns.find(c => c.app === agent) : undefined
+  // Show exceptions first, including disabled packages. Keep the denominator in sync with the filters.
+  const ordered = focus ? [...library].sort((a, b) => Number(focus.active.has(a.key)) - Number(focus.active.has(b.key))) : library
+  const visibility = !library.length ? null
+    : columns.every(c => c.enabled === library.length) ? tr('Visibili a tutti gli agenti', 'Visible to all agents')
+    : columns.every(c => !c.enabled) ? tr('Nessun pacchetto attivo qui', 'No active packages here')
+    : library.every(p => !p.entries.length || columns.every(c => c.active.has(p.key)))
+      ? tr('I pacchetti attivi sono visibili a tutti gli agenti', 'Active packages are visible to all agents')
+      : tr('La visibilità varia per agente', 'Visibility varies by agent')
+  const summary = (n: number) => tr(`${n} ${n === 1 ? 'attivo' : 'attivi'} su ${library.length}`, `${n} of ${library.length} active`)
+  const selected = [...library, ...columns.flatMap(c => c.packages)].find(p => p.key === active)
+  const canAdopt = (p: Package) => !p.managed && !p.reason && !busy && !status?.busy && !status?.error
+  function adopt(p: Package) {
+    if (!canAdopt(p)) return
+    const [{ app, inst }] = p.entries
+    preview(() => window.api.planShare(app, inst.id, repo))
+  }
+  const { setFocus } = ctx
+  useEffect(() => {
+    setFocus([repo ?? tr('Nuovo progetto', 'New project'), selected?.name].filter(Boolean).join(' · '))
+  }, [repo, selected, setFocus])
+  useEffect(() => { setActive(undefined); setDrag(undefined); setOver(false) }, [repo, inv])
+  useEffect(() => { setAgent(undefined) }, [repo, query, kind])
+  const info = useRef<HTMLDivElement>(null)
+  useEffect(() => { info.current?.scrollIntoView({ block: 'nearest' }) }, [selected?.key])
+  const central = useRef<HTMLDivElement>(null)
+  useEffect(() => { central.current?.scrollTo(0, 0) }, [focus?.app, repo, query, kind])
+  const missing = !!repo && !project
+  useEffect(() => {
+    const el = agents.current
+    if (!el) return
+    const update = () => setScroll({ left: el.scrollLeft > 1, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 1 })
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    el.addEventListener('scroll', update)
+    return () => { observer.disconnect(); el.removeEventListener('scroll', update) }
+  }, [columns.length, missing])
+  function move(direction: number) {
+    const el = agents.current
+    if (el) el.scrollBy({ left: direction * (el.clientWidth - 20) })
+  }
+  function tile(p: Package) {
+    const issue = p.differs || p.managed?.ssotMissing || p.managed?.targets.some(t => t.state !== 'ok')
+    const file = p.kind === 'instructions' && !p.managed ? p.entries[0] : undefined
+    const scope = file && (file.loc.level === 'project' ? tr('Progetto', 'Project') : file.loc.level === 'machine' ? tr('Macchina', 'Machine') : tr('Utente', 'User'))
+    const description = file?.inst.path ?? p.entries[0]?.inst.description
+    const names = [...new Set(p.entries.map(e => label(e.app)))].join(', ')
+    const count = new Set(p.entries.map(e => e.app)).size
+    const enabled = focus?.active.has(p.key)
+    const state = !p.managed ? undefined : focus
+      ? enabled ? tr('Attivo', 'Active') : tr('Non attivo', 'Inactive')
+      : count ? tr(`${count} ${count === 1 ? 'agente' : 'agenti'}`, `${count} ${count === 1 ? 'agent' : 'agents'}`) : tr('Inattivo', 'Inactive')
+    return <button key={p.key} type="button" className="inv-package" draggable={canAdopt(p)}
+      aria-label={[KIND_LABEL[p.kind], p.name, scope, state, names, p.reason].filter(Boolean).join(' · ')}
+      title={[p.name, names, p.reason, description].filter(Boolean).join('\n')}
+      aria-pressed={p === selected}
+      onClick={() => setActive(p === selected ? undefined : p.key)}
+      onDragStart={e => {
+        if (!canAdopt(p)) return e.preventDefault()
+        e.dataTransfer.effectAllowed = 'move'
+        e.dataTransfer.setData('application/x-polycontext', p.key)
+        setDrag(p)
+      }}
+      onDragEnd={() => { setDrag(undefined); setOver(false) }}>
+      <SetIcon icon={p.kind} />
+      <span>{p.name}{file && <small>{scope}</small>}</span>
+      {issue && <i title={tr('Da verificare', 'Review needed')}><SetIcon icon="warning" /></i>}
+      {p.managed ? <small className={enabled === false ? 'inv-inactive' : undefined}>{state}</small>
+        : ['claude', 'codex'].includes(p.entries[0].app) && <SetIcon icon={p.reason ? 'lock' : 'drag'} />}
+    </button>
+  }
+  return <section className="inv-sets">
+    <div className="inv-tools">
+      <ProjectPicker projects={inv.projects} selected={project} choose={setRepo} />
+      <label className="inv-search"><SetIcon icon="search" />
+        <input type="search" placeholder={tr('Cerca per nome…', 'Search by name…')} aria-label={tr('Cerca per nome', 'Search by name')} value={query} onChange={e => setQuery(e.target.value)} />
+      </label>
+      <select value={kind} aria-label={tr('Tipo', 'Type')} onChange={e => setKind(e.target.value)}>
+        <option value="">{tr('Tutti i tipi', 'All types')}</option>
+        <option value="instructions">{KIND_LABEL.instructions}</option>
+        <option value="skill">{tr('Solo skill', 'Skills only')}</option>
+        <option value="mcp">{tr('Solo MCP', 'MCP only')}</option>
+      </select>
+    </div>
+    {missing ? <p>{tr('Progetto non più disponibile. Scegli un progetto per continuare.', 'Project unavailable. Choose a project to continue.')}</p>
+      : failed ? <button className="btn" onClick={() => { setFailed(false); setRetry(retry + 1) }}>{tr('Archivio non disponibile. Riprova', 'Library unavailable. Retry')}</button>
+      : !status ? <p>{tr('Lettura archivio…', 'Reading library…')}</p> : <>
+      <section id="inv-library" className={'inv-library' + (drag ? ' dragging' : '') + (over ? ' over' : '')}
+        onDragOver={e => {
+          if (drag) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver(true) }
+        }}
+        onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false) }}
+        onDrop={e => {
+          e.preventDefault()
+          if (drag && columns.some(c => c.packages.includes(drag))) adopt(drag)
+          setDrag(undefined)
+          setOver(false)
+        }}>
+        <header>
+          <SetIcon icon="folder" /><h2>{tr('Archivio di Poly', 'Poly’s library')}</h2>
+          <span>({library.length})</span>
+          <div className="inv-visibility" aria-live="polite">
+            {focus ? <button onClick={() => setAgent(undefined)} aria-label={tr('Mostra tutti gli agenti', 'Show all agents')} title={tr('Mostra tutti gli agenti', 'Show all agents')}>
+              {label(focus.app)} · {summary(focus.enabled)} <SetIcon icon="close" />
+            </button> : visibility}
+          </div>
+          <button disabled={!status.ssotExists} className="pathlink" title={status.ssotPath} onClick={() => void window.api.reveal(status.ssotPath)}>{status.ssotExists ? tr('Mostra cartella', 'Show folder') : tr('Da creare', 'Not created yet')}</button>
+        </header>
+        {status.error ? <div role="alert">{status.error}</div> :
+          <div className="inv-central" ref={central}>
+            {ordered.map(tile)}
+            {!library.length && <div className="inv-empty">{kind === 'instructions' && !data?.library.some(p => p.kind === 'instructions')
+              ? tr('Nessun file di istruzioni centralizzato.', 'No instruction files in the library.') : data?.library.length
+              ? tr('Nessun risultato nell’archivio', 'No results in the library')
+              : tr('Trascina qui un pacchetto per centralizzarlo. Prima di confermare vedrai cosa cambia.', 'Drag a package here to centralize it. Preview changes before confirming.')}</div>}
+          </div>}
+        {drag && <div className="inv-drop"><SetIcon icon="folder" /><div>
+          <b>{drag.name}</b> · {tr('Rilascia per centralizzarlo', 'Drop to centralize this package')}
+          <div className="small">{tr('Potrai verificare le modifiche prima di confermare.', 'Review changes before confirming.')}</div>
+        </div></div>}
+      </section>
+      <div className="inv-agent-bar">
+        <h2>{tr('Agenti', 'Agents')}</h2>
+        <span role="status">{busy ? tr('Preparo le modifiche…', 'Preparing changes…') : tr('Pacchetti specifici e token stimati a inizio sessione', 'Agent-specific packages and estimated tokens at session start')}</span>
+        {(scroll.left || scroll.right) && <div className="row">
+          <button className="btn small" disabled={!scroll.left} aria-label={tr('Agenti precedenti', 'Previous agents')} onClick={() => move(-1)}><SetIcon icon="prev" /></button>
+          <button className="btn small" disabled={!scroll.right} aria-label={tr('Agenti successivi', 'Next agents')} onClick={() => move(1)}><SetIcon icon="next" /></button>
+        </div>}
+      </div>
+      <div className="inv-agents" ref={agents}>
+        {columns.map(({ app, packages, enabled, budget }) => {
+          return <section key={app} className={'inv-agent ' + app} aria-label={APP_LABELS[app]}>
+            <header><h3>{label(app)}</h3>
+              {app !== 'claude' && app !== 'codex' && <i title={tr('Sola lettura', 'Read-only')}><SetIcon icon="lock" /></i>}
+              <span title={tr('Elementi nella colonna', 'Items in this column')}>{packages.length}</span>
+            </header>
+            <AgentBudget ctx={ctx} inv={inv} budget={budget} max={maxTokens} />
+            {!!library.length && <button className="inv-agent-note" aria-pressed={focus?.app === app} aria-controls="inv-library"
+              onClick={() => setAgent(focus?.app === app ? undefined : app)}
+              title={[tr(`Vedi quali pacchetti di Poly sono attivi in ${label(app)}`, `See which Poly packages are active in ${label(app)}`),
+                budget.account && tr('Profilo con più token', 'Largest profile')].filter(Boolean).join('\n')}>
+              {tr('Da Poly', 'From Poly')} · {summary(enabled)} <SetIcon icon="prev" />
+            </button>}
+            <div className="inv-packages" key={query + kind + repo}>
+              {packages.map(tile)}
+              {!packages.length && <div className="inv-empty">{tr('Nessun elemento', 'No items')}</div>}
+            </div>
+          </section>
+        })}
+      </div>
+      {selected ? <div ref={info} key={selected.key} className="inv-info" aria-live="polite">
+        <div className="row">
+          <b>{selected.name}</b>
+          {canAdopt(selected) && <button className="btn primary small" onClick={() => adopt(selected)}>{tr('Sposta in Poly…', 'Move to Poly…')}</button>}
+          <button className="btn small" aria-label={tr('Chiudi', 'Close')} onClick={() => setActive(undefined)}><SetIcon icon="close" /></button>
+        </div>
+        {selected.reason && <p>{selected.reason}</p>}
+        {selected.differs && <p className="warn-text">{tr('Stesso nome, contenuti diversi. Confronta le versioni in Inventario.', 'Same name, different content. Compare versions in Inventory.')}</p>}
+        {selected.managed && <>
+          <button className="pathlink" disabled={selected.managed.ssotMissing} onClick={() => void window.api.reveal(selected.managed!.ssotPath)}>{selected.managed.ssotPath}</button>
+          {(selected.managed.ssotMissing || selected.managed.targets.some(t => t.state !== 'ok')) &&
+            <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Verifica in Sincronizzazione', 'Review in Sync')}</button>}
+          <p>{selected.entries.length ? tr('Attivo in ', 'Active in ') + [...new Set(selected.entries.map(e => label(e.app)))].join(', ') : tr('Nessun agente lo carica qui.', 'No agent loads it here.')}</p>
+          {selected.managed.default === 'off' && <p>{tr('Disattivato per impostazione predefinita. Puoi attivarlo per singoli progetti.', 'Off by default. You can enable it for individual projects.')}</p>}
+        </>}
+        {(!selected.managed || selected.kind === 'instructions') && selected.entries.map(({ inst, loc, app, weight }) =>
+          <div key={app + inst.id}><strong>{label(app)}</strong> · {weight ? fmtFor(weight, app) + tr(' token', ' tokens') : tr('da misurare', 'unmeasured')} · {loc.level === 'project' ? tr('Progetto', 'Project') : loc.label} · <button className="pathlink" onClick={() => void window.api.reveal(inst.path)}>{inst.path}</button>
+            {inst.imports?.map(path => <div key={path}>{tr('Importa', 'Imports')} · <button className="pathlink" onClick={() => void window.api.reveal(path)}>{path}</button></div>)}
+          </div>)}
+        {selected.kind === 'instructions' && !selected.managed && selected.entries.some(e => e.loc.level === 'user' && !e.loc.readonly && ['claude', 'codex'].includes(e.app)) &&
+          <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Apri Sincronizzazione', 'Open Sync')}</button>}
+        {selected.entries[0]?.inst.description && <p>{selected.entries[0].inst.description}</p>}
+      </div> : <div className="inv-foot small">
+        {kind === 'instructions' ? tr('Seleziona un file per vedere percorso e import.', 'Select a file to see its path and imports.') : project ? tr('Puoi centralizzare le skill locali mantenendole attive solo in questo progetto.', 'Centralize local skills while keeping them enabled only for this project.')
+          : tr('Trascina in Poly o seleziona un pacchetto per vedere l’anteprima.', 'Drag to Poly or select a package to preview changes.')}
+        {' '}{tr('Il lucchetto indica una sorgente non trasferibile.', 'Locked sources cannot be moved.')}
+      </div>}
+    </>}
+  </section>
+}

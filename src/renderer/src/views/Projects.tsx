@@ -28,14 +28,21 @@ import { PlanModal, ResultNote } from './SyncView'
 
 export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const apps = presentApps(inv)
-  const [q, setQ] = useState('')
-  const [onlyAgent, setOnlyAgent] = useState(true)
-  const [open, setOpen] = useState<string>()
+  const project = inv.projects.find((p) => ctx.filter?.startsWith(p.path + '|'))
+  const [guided, setGuided] = useState(!!ctx.filter)
+  const [q, setQ] = useState(project?.path ?? '')
+  const [onlyAgent, setOnlyAgent] = useState(!project)
+  const [open, setOpen] = useState(project?.path)
+  const [loadError, setLoadError] = useState(false)
   const [sugg, setSugg] = useState<SuggestionsResult>()
   const locs = useMemo(() => locMap(inv), [inv])
 
   // Suggerimenti: ricalcolati dopo ogni scansione, ogni lettura delle cronologie e ogni cambio dell'archivio (rules.yaml compreso).
-  const loadSugg = useCallback(() => window.api.getSuggestions().then(setSugg, () => undefined), [])
+  const loadSugg = useCallback(() => window.api.getSuggestions().then((result) => {
+    setSugg(result)
+    setLoadError(false)
+  }, () => setLoadError(true)), [])
+  const guidePlan = usePlan(loadSugg)
   const { setFocus } = ctx
   useEffect(() => setFocus(open ? tr(`progetto aperto: ${open}`, `open project: ${open}`) : undefined), [open, setFocus])
   useEffect(() => {
@@ -54,6 +61,51 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
         .sort((a, b) => b.items.length - a.items.length || a.p.path.localeCompare(b.p.path)),
     [inv, locs, q, onlyAgent]
   )
+
+  if (guided) {
+    const list = project ? sugg?.byRepo[project.path] : sugg?.user
+    const tip = list?.find((s) => s.id === ctx.filter && !s.ignored)
+    const saved = tip && saving(inv, ctx.profiles, project?.path, tip.simulate)
+    return (
+      <section className="guided-project">
+        <h2>{tr('Consiglio di Poly', 'Poly’s suggestion')} · {project?.name ?? tr('Impostazioni utente', 'User defaults')}</h2>
+        {loadError ? <button className="btn" onClick={() => void loadSugg()}>{tr('Suggerimenti non disponibili. Riprova', 'Suggestions unavailable. Retry')}</button>
+          : !sugg ? <p>{tr('Controllo il suggerimento…', 'Checking the suggestion…')}</p>
+          : tip ? (
+            <div className="guide-advice">
+              <h3>{tip.name}</h3>
+              <p>{tip.key === CODEX_BUNDLED_KEY
+                ? tr('Puoi disattivare insieme le skill incluse con Codex. I file restano sul computer.', 'You can turn off the bundled Codex skills together. Their files stay on your computer.')
+                : tip.action === 'on'
+                ? tr('Valuta se attivare questo elemento nel progetto.', 'Consider enabling this item for this project.')
+                : tip.repo ? tr('Valuta se disattivare questo elemento solo nel progetto.', 'Consider disabling this item for this project only.')
+                : tr('Valuta se disattivare questo elemento per impostazione predefinita.', 'Consider disabling this item by default.')}</p>
+              <h4>{tr('Perché', 'Why')}</h4>
+              <p>{tip.reason}</p>
+              <h4>{tr('Cosa cambia', 'What changes')}</h4>
+              {tip.effects.map((effect) => {
+                const tokens = saved?.[effect.app] ?? 0
+                return (
+                  <p key={effect.app}>
+                    <b>{effect.app === 'claude' ? 'Claude' : 'Codex'}</b> · {effect.ok
+                      ? tip.key === CODEX_BUNDLED_KEY ? tr('Le skill vengono disattivate', 'Bundled skills disabled')
+                        : tip.action === 'on' ? tr('Elemento attivato', 'Item enabled') : tr('Elemento disattivato', 'Item disabled')
+                      : effect.detail}
+                    {effect.ok && tokens > 0 && tr(` · Circa ${fmtTokens(tokens)} token in meno per sessione`, ` · About ${fmtTokens(tokens)} fewer tokens per session`)}
+                  </p>
+                )
+              })}
+              <button className="btn primary" disabled={guidePlan.busy} onClick={() => guidePlan.preview(tip.changes)}>
+                {tr('Anteprima della modifica', 'Preview change')}
+              </button>
+            </div>
+          )
+          : <p>{tr('Questo consiglio non è più attivo.', 'This suggestion is no longer active.')}</p>}
+        {guidePlan.ui}
+        <button className="btn small" onClick={() => setGuided(false)}>{tr('Mostra tutti i suggerimenti', 'Show all suggestions')}</button>
+      </section>
+    )
+  }
 
   return (
     <div className="stack">
@@ -128,7 +180,7 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                 {isOpen && (
                   <tr className="detail">
                     <td colSpan={3 + apps.length}>
-                      <button className="btn" onClick={() => ctx.goto('probe', p.path)}>{tr('Verifica con la sonda skill', 'Check with the skill probe')}</button>
+                      <button className="btn" onClick={() => ctx.goto('probe', p.path)}>{tr('Verifica le skill', 'Check skills')}</button>
                       <SuggestionsPanel ctx={ctx} inv={inv} repo={p.path} all={sugg?.byRepo[p.path] ?? []} sugg={sugg} reload={loadSugg} />
                       <RepoSwitches repo={p.path} />
                       <SkillUsePanel ctx={ctx} inv={inv} p={p} />
@@ -307,11 +359,11 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
                     <div
                       className="small warn-text"
                       title={tr(
-                        'Se entrambi i nomi compaiono nella sessione, Claude può scegliere la skill del plugin. Controlla la sonda prima di spegnerlo.',
-                        'If both names appear in the session, Claude might choose the plugin skill. Check the probe before disabling it.'
+                        'Se entrambi i nomi compaiono nella sessione, Claude può scegliere la skill del plugin. Verifica le skill prima di spegnerlo.',
+                        'If both names appear in the session, Claude might choose the plugin skill. Check the skills before disabling it.'
                       )}
                     >
-                      {tr('skill doppie nel repo', 'duplicate skills in the repo')}
+                      {tr('skill omonime nel repo e nel plugin', 'same skill name in repo and plugin')}
                     </div>
                   )}
                   {s.repo && s.unusedEverywhere && (
@@ -490,7 +542,7 @@ function usePlan(after: () => Promise<void>) {
  * Si scrive in ~/.claude/settings.json e ~/.codex/config.toml, sempre con anteprima e backup; le eccezioni per repo restano negli interruttori del progetto.
  */
 function UserDefaults({ ctx, inv, sugg, reload }: { ctx: Ctx; inv: Inventory; sugg?: SuggestionsResult; reload: () => Promise<void> }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(ctx.filter?.startsWith('user|') ?? false)
   const { busy, preview, ui } = usePlan(reload)
   const todo = (sugg?.user ?? []).filter((s) => !s.ignored)
   const save = todo.length ? saving(inv, ctx.profiles, undefined, todo.flatMap((s) => s.simulate)) : undefined
@@ -720,7 +772,7 @@ function UserOffSkills({ inv, busy, preview }: { inv: Inventory; busy: boolean; 
 
 type UseRow = { name: string; origin: string; claude?: { n: number; w: number; exact: boolean }; codex?: { n: number; w: number }; last?: string }
 
-/** Skill caricate in questo repo e quante sessioni le hanno usate negli ultimi 30 giorni. */
+/** Skill previste in questo repo e quante sessioni le hanno usate negli ultimi 30 giorni. */
 function SkillUsePanel({ ctx, inv, p }: { ctx: Ctx; inv: Inventory; p: ProjectInfo }) {
   const [all, setAll] = useState(false)
   const data = useMemo(() => {
@@ -758,16 +810,16 @@ function SkillUsePanel({ ctx, inv, p }: { ctx: Ctx; inv: Inventory; p: ProjectIn
   if (!data || !data.list.length) return null
   const shown = all ? data.list : data.list.slice(0, Math.max(data.used, 0) + 8)
   const cell = (x: { n: number } | undefined) =>
-    x === undefined ? <span className="muted">{tr('non caricata', 'not loaded')}</span> : x.n ? x.n : <span className="warn-text">{tr('mai', 'never')}</span>
+    x === undefined ? <span className="muted">{tr('non prevista', 'not expected')}</span> : x.n ? x.n : <span className="warn-text">{tr('mai', 'never')}</span>
   const line = (fam: 'claude' | 'codex', label: string) => {
     const s = data.sums[fam]
     if (!s.loaded) return null
     const idle = `${s.exact ? '' : '≈'}${fmtTokens(s.idle)}`
     return (
       <div className="small">
-        <b>{label}</b>: {tr(`${s.loaded} skill caricate, ${s.used} usate qui.`, `${s.loaded} skills loaded, ${s.used} used here.`)}
+        <b>{label}</b> · {tr(`${s.loaded} skill previste attive dai file, ${s.used} con uso registrato qui.`, `${s.loaded} skills expected from files, ${s.used} with recorded use here.`)}
         {s.loaded > s.used &&
-          tr(` Le altre ${s.loaded - s.used} pesano ${idle} token a ogni sessione.`, ` The other ${s.loaded - s.used} weigh ${idle} tokens per session.`)}
+          tr(` Peso stimato delle altre ${s.loaded - s.used} skill per sessione · ${idle} token.`, ` Estimated cost of the other ${s.loaded - s.used} skills per session · ${idle} tokens.`)}
       </div>
     )
   }
@@ -778,8 +830,8 @@ function SkillUsePanel({ ctx, inv, p }: { ctx: Ctx; inv: Inventory; p: ProjectIn
         <span
           className="muted small"
           title={tr(
-            'Cronologie lette in sola lettura: si salvano solo nomi di skill, cartelle e orari.',
-            'Histories are read-only: only skill names, folders and times are saved.'
+            'Le cronologie sono in sola lettura. Il testo delle chat resta fuori dalla cache.',
+            'Histories are read-only. Chat text stays out of the cache.'
           )}
         >
           {tr(
@@ -811,7 +863,7 @@ function SkillUsePanel({ ctx, inv, p }: { ctx: Ctx; inv: Inventory; p: ProjectIn
               Codex
             </th>
             <th>{tr('Ultimo uso', 'Last used')}</th>
-            <th className="num" title={tr('Token a ogni sessione (nome e descrizione)', 'Tokens per session (name and description)')}>
+            <th className="num" title={tr('Stima dei token per sessione (nome e descrizione)', 'Estimated tokens per session (name and description)')}>
               {tr('Peso', 'Weight')}
             </th>
           </tr>

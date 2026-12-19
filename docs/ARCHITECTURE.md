@@ -10,7 +10,7 @@ Controllo completo su skill, plugin, istruzioni e server MCP visti da Claude Des
 |---|---|
 | main (Node) | resolver percorsi, scanner, profiler MCP, scheduler, tray, settings, (M2) sync e watcher, (M3) rule engine, (M4) agente |
 | preload | bridge IPC tipizzato (`window.api`), `contextIsolation` attivo, renderer in sandbox |
-| renderer (React) | Onboarding, Dashboard, Inventario, MCP Profiler, Progetti, Impostazioni |
+| renderer (React) | Onboarding, Dashboard con guida di Poly, Avanzate (Inventario, Verifiche, Progetti, Sincronizzazione), Valutatore di skill e Impostazioni |
 
 ## Modello dati
 
@@ -82,7 +82,15 @@ OpenCode, Cursor, GitHub Copilot (CLI) e Antigravity compaiono come app solo se 
 - Nello scanner la fase si chiama `tools`; i segni di progetto `.opencode`, `opencode.json(c)`, `.cursor` e `GEMINI.md` contano solo se lo strumento è installato. Test: `test/tools.test.ts`.
 - **Prossimi passi** (decisione di Marco del 12/12/2026): OpenCode come primo strumento in scrittura (server MCP tradotti in `opencode.json`; skill e istruzioni gli arrivano già da `~/.agents/skills` e `~/.claude/skills`), poi Cursor e Copilot, Antigravity solo per skill e istruzioni. Gemini CLI, Roo Code e Devin Desktop restano fuori; Zed, Kiro, Junie, Amp, Factory e Warp al più in sola lettura.
 
-## Profiler MCP
+## Dashboard e guida di Poly
+
+La dashboard è la vista iniziale. Il pulsante della guida compare se ci sono varianti o duplicati di skill, misure MCP mancanti o fallite oppure suggerimenti locali pertinenti. `guideFindings` considera una sola volta ogni configurazione MCP attiva ed esclude dalle proposte le misure in corso. Il segnale del copilota fornisce un esempio per tipo dalle regole, escludendo gli ignorati e dando precedenza alle omonimie con i plugin, poi alle impostazioni utente e infine ai singoli progetti. Il riepilogo mostra la prima voce disponibile per tipo. L’apertura del consiglio circoscrive l’anteprima alla singola proposta. Si può passare alla lista completa. Il numero del passo vive in memoria in `App` e rimane disponibile tornando dai dettagli.
+
+La guida non avvia misurazioni, verifiche CLI o conversazioni e non applica modifiche. Le domande iniziali e quelle preparate dalla guida compilano la casella della chat. Le verifiche attive condividono la sezione **Avanzate → Verifiche** e conservano le rispettive conferme.
+
+La campanella della guida raccoglie le segnalazioni della scansione e le differenze tra app. La dashboard usa `inventorySets` per distinguere l’archivio di Poly dalle colonne degli agenti. Il calcolo di `appBudget` per il progetto selezionato alimenta sia le colonne sia la stima dei token. I filtri di ricerca si applicano dopo il calcolo. Le istruzioni utente e di progetto restano distinte anche a parità di nome. Un collegamento alla sorgente o una destinazione verificata da Sincronizzazione identifica le istruzioni centralizzate. Il trascinamento prepara un piano con `planShare` solo per skill e MCP compatibili. Il riepilogo di stato e il consumo per elemento sono in testa alla lista di Inventario.
+
+## Verifiche → Server MCP
 
 1. Solo su azione esplicita (pulsante globale o per singolo server).
 2. Trasporti: `stdio` (`command`, `args`, `env`, `env_vars`) e HTTP. Per HTTP prova Streamable HTTP e ripiega su SSE in caso di 404/405.
@@ -91,10 +99,12 @@ OpenCode, Cursor, GitHub Copilot (CLI) e Antigravity compaiono come app solo se 
 5. stderr ed errori passano da `maskSecrets`. Gli errori sono classificati: `auth`, `timeout`, `spawn`, `protocol`.
 6. Cache per hash della configurazione (env e header inclusi), in `userData/mcp-profile-cache.json`.
 
-## Sonda skill
+## Verifiche → Skill
 
-- **Previsione** da `appBudget` per progetto, app e singolo profilo Orca. `src/shared/skillProbe.ts` confronta nomi distinti, compreso il prefisso del plugin e `anthropic-skills:` per le skill sincronizzate da claude.ai. Un nome semplice può corrispondere a una skill di plugin solo se il riferimento è univoco. I conteggi non identificano la copia fisica né dimostrano l’uso della skill.
-- **Sessione** da `src/main/usage/skillListings.ts`, nello stesso passaggio incrementale degli usi (cache v4, finestra di 30 giorni). Claude espone `attachment.skill_listing` con `isInitial` e `names`. Codex espone `<skills_instructions>` nei messaggi developer. Si conserva l’ultimo elenco riconosciuto per cartella esatta e famiglia, escludendo i subagenti riconoscibili. Mancano le aggiunte successive di Claude e i formati non riconosciuti. Una sessione può risalire a prima delle ultime modifiche e le cronologie condivise non attestano app e account. Gli avvisi per skill omonime nel repo e nel plugin indicano quante coppie di nomi risultano insieme nell’ultima lista Claude disponibile. Nessun effetto su usi, piani e applicazione.
+- **Installate** nell’inventario per progetto, app e singolo profilo Orca, anche se disattivate. I link allo stesso percorso reale contano come una copia. Le **previste** sono la stima separata di `appBudget`, con interruttori ed eccezioni del progetto.
+- **Disponibili** nel catalogo restituito dalla CLI standard. La verifica manuale aggiorna soltanto questa colonna. Cambiare profilo nell’interfaccia cambia solo inventario e previsione.
+- **Iniettate** nell’ultimo elenco riconosciuto per cartella esatta e famiglia negli ultimi 30 giorni. `src/main/usage/skillListings.ts` estrae i nomi durante la lettura incrementale delle cronologie (cache v5). Per Claude incrocia `names` e righe di `content` dell’allegato `skill_listing`, aggiungendo i delta alla base della stessa sessione e cartella. Senza base l’elenco è parziale. Per Codex ogni blocco developer completo `<skills_instructions>` sostituisce il precedente. I riferimenti riconoscibili a Curated e Orca diventano etichette, senza salvare i percorsi delle skill o le descrizioni. Si escludono i subagenti riconoscibili. Per i fork Codex fa fede la prima intestazione.
+- **Confronto** in `src/shared/skillProbe.ts`, condiviso fra Verifiche → Skill e lo strumento di sola lettura `stato_skill` di Poly. Si contano nomi distinti con prefisso del plugin e `anthropic-skills:` per claude.ai. Il nome semplice è un alias solo quando univoco. Ogni fonte ha una data indipendente. In assenza di dati, o per una voce mancante in una lista parziale, lo stato è `null`. La sessione può precedere modifiche o riferirsi ad altro client o account. La presenza di un nome non identifica la copia fisica, la lettura delle istruzioni o un’invocazione. Gli avvisi sulle omonimie distinguono le coppie osservate nella lista Claude da quelle solo ipotizzate. L’uso rimane separato in `uso_skill`.
 - **Sonda attiva** in `src/main/profiler/skillProbe.ts`. Dopo conferma del gruppo di cartelle, il renderer accoda le richieste. Il main accetta una sola CLI alla volta, solo per progetti dell’inventario. Usa il profilo standard senza le variabili delle home Orca. Claude Code usa il protocollo stream-json con `initialize` e `reload_skills`, hook disabilitati nelle impostazioni di sessione, MCP in modalità strict, nessun tool o persistenza della chat. Codex usa `app-server` con `features.hooks=false`, `initialize`, `initialized` e [`skills/list`](https://learn.chatgpt.com/docs/app-server) sulla singola cartella, solo voci abilitate. Nessun turno di inferenza richiesto. Le CLI possono usare configurazioni di progetto, rete e cache. Avviarle solo in cartelle fidate.
 - **Limiti** di 20 secondi per processo e 8 MiB per buffer di lettura. `killTree` anche in caso di annullamento. Risultati attivi in memoria fino alla chiusura dell’app, senza descrizioni o errori grezzi. Una lista parziale non produce un elenco di assenze. Il catalogo della CLI non riproduce le iniezioni di Orca, l’account o il budget di una specifica chat.
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { COPILOT_MAX_IMAGES, type CopilotArchived, type CopilotEffort, type CopilotEngine, type CopilotEvent, type CopilotImageInput, type CopilotItem, type CopilotModel, type CopilotSignal, type CopilotState, type SyncPlan } from '@shared/types'
-import { lang, locale, tr } from '@shared/i18n'
+import { locale, tr } from '@shared/i18n'
 import { ScoutForm } from './ScoutForm'
 import { PLACEHOLDER } from './prompts'
 import { checkGroup, defaultChecks, DiffView, PlanChecklist, RiskConfirm, riskyChecked, toggleCheck, type PlanChecks } from '../views/SyncView'
@@ -212,10 +212,10 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
     stick.current = true
     if (await call(window.api.copilotAnalyze(context))) onAnalyzed()
   }
-  const send = async (t = text) => {
+  const send = async () => {
     stick.current = true
     const imgs = shots.map(({ mime, data }) => ({ mime, data }))
-    if (await call(window.api.copilotSay(t, context, imgs.length ? imgs : undefined))) {
+    if (await call(window.api.copilotSay(text, context, imgs.length ? imgs : undefined))) {
       setText('')
       setShots([])
       setShotError(null)
@@ -365,24 +365,20 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
             {state.status === 'unavailable' && <Setup state={state} call={call} />}
             {ready(state) && fresh && (
               <div className="cp-intro">
-                {lang() === 'en' ? (
-                  <p>
-                    The AI assistant is the <b>{eng.app}</b> installed on this computer, with your sign-in. It reads what PolyContext has found and the configuration files
-                    (with secrets masked), and can search the web. It changes nothing on its own: if you ask for a change it prepares a plan, which you preview here with
-                    the diff and apply yourself, with a backup.
-                    {state.options.autoApply && ' Low-risk plans are applied right away (you can turn this off in Settings): Undo puts things back.'}
-                  </p>
-                ) : (
-                  <p>
-                    L’assistente AI è il <b>{eng.app}</b> installato su questo computer, con il tuo accesso. Legge quello che PolyContext ha rilevato e i file di
-                    configurazione (con i segreti mascherati), e può cercare sul web. Non modifica nulla da sé: se gli chiedi una modifica prepara un piano, che vedi qui in
-                    anteprima con il diff e applichi tu, con il backup.
-                    {state.options.autoApply && ' I piani a basso rischio li applica subito (si spegne dalle Impostazioni): Annulla rimette le cose com’erano.'}
-                  </p>
-                )}
+                <p>
+                  {tr('Posso aiutarti a scegliere cosa tenere attivo. Uso', 'I can help you decide what to keep enabled. I use')} <b>{eng.app}</b> {tr('con il tuo account.', 'with your account.')}
+                </p>
+                <p className="small">{state.options.autoApply
+                  ? tr('I piani a basso rischio si applicano subito. Puoi annullarli dalla chat o disattivare l’automatismo in Impostazioni.', 'Low-risk plans apply immediately. Undo them in chat or turn off automatic changes in Settings.')
+                  : tr('Puoi controllare ogni piano prima di applicarlo.', 'You can review each plan before applying it.')}</p>
+                <details>
+                  <summary>{tr('A quali dati accede Poly?', 'What can Poly access?')}</summary>
+                  {tr('Leggo l’inventario e le configurazioni con i segreti mascherati. Posso cercare sul web. Per le modifiche ti mostro il piano e le differenze.', 'I read the inventory and configuration files with secrets masked. I can search the web. For changes, I show you the plan and the diff.')}
+                </details>
+                {!examples && starters.length > 0 && <h3>{tr('Scegli una domanda da personalizzare', 'Pick a question to edit')}</h3>}
                 <div className="cp-starters">
                   {(examples ? [] : starters).map((s) => (
-                    <button key={s} className="cp-starter" disabled={!chosen || !effort || state.status !== 'idle'} onClick={() => void send(s)}>
+                    <button key={s} className="cp-starter" disabled={!chosen || !effort || state.status !== 'idle'} onClick={() => fill(s)}>
                       {s}
                     </button>
                   ))}

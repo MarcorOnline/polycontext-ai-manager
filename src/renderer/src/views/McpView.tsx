@@ -26,7 +26,7 @@ const ERR_LABEL: Record<string, string> = {
 
 export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const [open, setOpen] = useState<string>()
-  const [scope, setScope] = useState<'active' | 'all'>('active')
+  const [scope, setScope] = useState<'active' | 'all' | 'failed' | 'pending'>(ctx.filter === 'failed' || ctx.filter === 'pending' ? ctx.filter : 'active')
   const [confirm, setConfirm] = useState<string[] | null>(null)
   const [q, setQ] = useState('')
   const locs = useMemo(() => locMap(inv), [inv])
@@ -57,12 +57,15 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   }
   const shown = servers
     .filter((s) => (scope === 'all' || s.enabled) && matches(s))
+    .filter(s => scope === 'failed' ? ctx.profiles.get(s.hash)?.ok === false : scope !== 'pending' || !ctx.profiles.has(s.hash))
     .sort((a, b) => (ctx.profiles.get(b.hash)?.total.openai ?? -1) - (ctx.profiles.get(a.hash)?.total.openai ?? -1) || a.name.localeCompare(b.name))
   const measured = shown.filter((s) => ctx.profiles.get(s.hash)?.ok)
   const totalOpenai = measured.reduce((n, s) => n + (ctx.profiles.get(s.hash)?.total.openai ?? 0), 0)
   const totalClaude = measured.reduce((n, s) => n + (ctx.profiles.get(s.hash)?.total.claude ?? 0), 0)
   const allExact = measured.every((s) => ctx.profiles.get(s.hash)?.total.claudeExact)
 
+  const idle = shown.filter((s) => !ctx.running.has(s.hash))
+  const pending = idle.filter((s) => !ctx.profiles.has(s.hash))
   const askRun = (hashes: string[]) => setConfirm(hashes)
   const run = (hashes: string[], force: boolean) => {
     setConfirm(null)
@@ -70,22 +73,27 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   }
 
   return (
-    <div className="stack">
+    <div className="stack mcp-view">
       <section className="callout neutral">
         <div>
-          <b>{tr('Profiler MCP.', 'MCP Profiler.')}</b> {tr('Avvia ogni server, esegue', 'Starts each server, runs')} <code>initialize → tools/list</code>
-          {tr(
-            `, misura lo schema dei tool e chiude subito l’intero albero processi (timeout ${ctx.settings.mcpTimeoutSec} s). I risultati restano in cache finché la configurazione non cambia. I segreti in env e header sono mascherati in log e UI.`,
-            `, measures the tool schemas and closes the whole process tree right away (timeout ${ctx.settings.mcpTimeoutSec} s). Results stay cached until the configuration changes. Secrets in env and headers are masked in logs and UI.`
-          )}
+          <b>{tr('Quanto spazio occupano gli strumenti?', 'How much context do tools use?')}</b>{' '}
+          {tr('Dopo la conferma, PolyContext avvia i server locali o contatta quelli remoti e misura gli schemi degli strumenti in token.', 'After confirmation, PolyContext starts local servers or contacts remote ones and measures tool schemas in tokens.')}
+          <details>
+            <summary>{tr('Come funziona la misurazione', 'How measurement works')}</summary>
+            <code>initialize → tools/list</code> · {ctx.settings.mcpTimeoutSec} s {tr('di timeout. I processi locali vengono chiusi. I risultati restano validi finché la configurazione non cambia. I segreti sono mascherati.', 'timeout. Local processes are closed. Results stay cached until the configuration changes. Secrets are masked.')}
+          </details>
         </div>
         <div className="row">
-          <button className="btn primary" onClick={() => askRun(shown.filter((s) => !ctx.profiles.has(s.hash)).map((s) => s.hash))}>
-            {tr('Calcola Token MCP', 'Measure MCP tokens')}
-          </button>
-          <button className="btn ghost" onClick={() => askRun(shown.map((s) => s.hash))} title={tr('Ignora la cache e rimisura tutto', 'Ignore the cache and measure everything again')}>
-            {tr('Rimisura tutti', 'Measure all again')}
-          </button>
+          {pending.length > 0 && (
+            <button className="btn primary" onClick={() => askRun(pending.map((s) => s.hash))}>
+              {tr('Misura i nuovi', 'Measure new servers')} ({pending.length})
+            </button>
+          )}
+          {idle.length > pending.length && (
+            <button className={pending.length ? 'btn' : 'btn primary'} onClick={() => askRun(idle.map((s) => s.hash))}>
+              {tr('Rimisura tutti', 'Measure all again')} ({idle.length})
+            </button>
+          )}
         </div>
       </section>
 
@@ -99,8 +107,10 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
 
       <div className="filters">
         <input placeholder={tr('Cerca server o tool…', 'Search servers or tools…')} title={tr('Cerca per nome, progetto, comando, URL o nome di un tool misurato', 'Search by name, project, command, URL or name of a measured tool')} value={q} onChange={(e) => setQ(e.target.value)} />
-        <select value={scope} onChange={(e) => setScope(e.target.value as 'active' | 'all')}>
+        <select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>
           <option value="active">{tr('Solo server attivi', 'Active servers only')}</option>
+          <option value="failed">{tr('Attivi con errori', 'Active with errors')}</option>
+          <option value="pending">{tr('Attivi da misurare', 'Active and unmeasured')}</option>
           <option value="all">{tr('Tutti (anche disattivati)', 'All (including disabled)')}</option>
         </select>
         <span className="muted small">
@@ -109,104 +119,107 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
         </span>
       </div>
 
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Server</th>
-            <th>{tr('Trasporto', 'Transport')}</th>
-            <th>App</th>
-            <th>{tr('Stato', 'Status')}</th>
-            <th className="num">Tool</th>
-            <th className="num">Codex</th>
-            <th className="num">Claude</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((s) => {
-            const p = ctx.profiles.get(s.hash)
-            const running = ctx.running.has(s.hash)
-            const isOpen = open === s.hash
-            const def = s.insts[0].mcp!
-            return (
-              <Fragment key={s.hash}>
-                <tr className={isOpen ? 'trow open' : 'trow'} onClick={() => setOpen(isOpen ? undefined : s.hash)}>
-                  <td className="name">
-                    <span className="caret">{isOpen ? '▾' : '▸'}</span> {s.name}
-                    {!s.enabled && <span className="tag ro">{tr('disattivato', 'disabled')}</span>}
-                    <div className="muted small">{s.where.slice(0, 3).join(', ') + (s.where.length > 3 ? ` +${s.where.length - 3}` : '')}</div>
-                  </td>
-                  <td>
-                    <span className={`tag ${def.transport === 'stdio' ? 'local' : 'remote'}`}>{def.transport}</span>
-                  </td>
-                  <td className="small">{s.apps.map((a) => APP_LABELS[a]).join(', ') || '—'}</td>
-                  <td>
-                    {running ? (
-                      <span className="pill run">{tr('in corso…', 'running…')}</span>
-                    ) : !p ? (
-                      <span className="muted">{tr('da misurare', 'to measure')}</span>
-                    ) : p.ok ? (
-                      <span className="status ok" title={tr(`misurato ${relTime(p.profiledAt)} in ${p.durationMs} ms`, `measured ${relTime(p.profiledAt)} in ${p.durationMs} ms`)}>
-                        ok · {relTime(p.profiledAt)}
-                      </span>
-                    ) : (
-                      <span className="status divergent" title={p.error}>
-                        {ERR_LABEL[p.errorKind ?? 'protocol']}
-                      </span>
-                    )}
-                  </td>
-                  <td className="num">{p?.ok ? p.tools.length : '—'}</td>
-                  <td className="num">{p?.ok ? fmtTokens(p.total.openai) : '—'}</td>
-                  <td className="num">{p?.ok ? `${p.total.claudeExact ? '' : '≈'}${fmtTokens(p.total.claude)}` : '—'}</td>
-                  <td className="num">
-                    <button
-                      className="btn small"
-                      disabled={running}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        askRun([s.hash])
-                      }}
-                    >
-                      {p ? tr('Rimisura', 'Remeasure') : tr('Calcola', 'Measure')}
-                    </button>
-                  </td>
-                </tr>
-                {isOpen && (
-                  <tr className="detail">
-                    <td colSpan={8}>
-                      <div className="mono small">
-                        {def.url ?? [def.command, ...(def.args ?? [])].join(' ')}
-                        {def.env && Object.keys(def.env).length > 0 && (
-                          <div className="muted">env: {Object.entries(def.env).map(([k, v]) => `${k}=${v}`).join('  ')}</div>
-                        )}
-                        {def.envPassthrough?.length ? <div className="muted">env_vars: {def.envPassthrough.join(', ')}</div> : null}
-                      </div>
-                      <div className="muted small">
-                        {tr('Definito in:', 'Defined in:')}{' '}
-                        {s.insts.map((i) => (
-                          <button key={i.id} className="pathlink" onClick={() => void window.api.reveal(i.path)}>
-                            {locs.get(i.locationId)?.label} ({shortPath(i.path)})
-                          </button>
-                        ))}
-                      </div>
-                      {p && !p.ok && (
-                        <div className="note err">
-                          <b>{ERR_LABEL[p.errorKind ?? 'protocol']}:</b> {p.error}
-                          {p.errorKind === 'auth' && def.transport !== 'stdio' && (
-                            <div className="small">{tr('Server remoto con OAuth o token: PolyContext non riusa le sessioni di login di Claude o Codex.', "Remote server with OAuth or token: PolyContext doesn't reuse Claude or Codex login sessions.")}</div>
-                          )}
-                          {p.stderrTail && <pre className="stderr">{p.stderrTail}</pre>}
-                        </div>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Server</th>
+              <th>{tr('Trasporto', 'Transport')}</th>
+              <th>App</th>
+              <th>{tr('Stato', 'Status')}</th>
+              <th className="num">Tool</th>
+              <th className="num">Codex</th>
+              <th className="num">Claude</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {!shown.length && <tr><td colSpan={8}>{tr('Nessun server corrisponde ai filtri.', 'No servers match these filters.')}</td></tr>}
+            {shown.map((s) => {
+              const p = ctx.profiles.get(s.hash)
+              const running = ctx.running.has(s.hash)
+              const isOpen = open === s.hash
+              const def = s.insts[0].mcp!
+              return (
+                <Fragment key={s.hash}>
+                  <tr className={isOpen ? 'trow open' : 'trow'} onClick={() => setOpen(isOpen ? undefined : s.hash)}>
+                    <td className="name">
+                      <span className="caret">{isOpen ? '▾' : '▸'}</span> {s.name}
+                      {!s.enabled && <span className="tag ro">{tr('disattivato', 'disabled')}</span>}
+                      <div className="muted small">{s.where.slice(0, 3).join(', ') + (s.where.length > 3 ? ` +${s.where.length - 3}` : '')}</div>
+                    </td>
+                    <td>
+                      <span className={`tag ${def.transport === 'stdio' ? 'local' : 'remote'}`}>{def.transport}</span>
+                    </td>
+                    <td className="small">{s.apps.map((a) => APP_LABELS[a]).join(', ') || '—'}</td>
+                    <td>
+                      {running ? (
+                        <span className="pill run">{tr('in corso…', 'running…')}</span>
+                      ) : !p ? (
+                        <span className="muted">{tr('da misurare', 'to measure')}</span>
+                      ) : p.ok ? (
+                        <span className="status ok" title={tr(`misurato ${relTime(p.profiledAt)} in ${p.durationMs} ms`, `measured ${relTime(p.profiledAt)} in ${p.durationMs} ms`)}>
+                          ok · {relTime(p.profiledAt)}
+                        </span>
+                      ) : (
+                        <span className="status divergent" title={p.error}>
+                          {ERR_LABEL[p.errorKind ?? 'protocol']}
+                        </span>
                       )}
-                      {p?.ok && <ToolTable p={p} />}
+                    </td>
+                    <td className="num">{p?.ok ? p.tools.length : '—'}</td>
+                    <td className="num">{p?.ok ? fmtTokens(p.total.openai) : '—'}</td>
+                    <td className="num">{p?.ok ? `${p.total.claudeExact ? '' : '≈'}${fmtTokens(p.total.claude)}` : '—'}</td>
+                    <td className="num">
+                      <button
+                        className="btn small"
+                        disabled={running}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          askRun([s.hash])
+                        }}
+                      >
+                        {p ? tr('Rimisura', 'Remeasure') : tr('Misura', 'Measure')}
+                      </button>
                     </td>
                   </tr>
-                )}
-              </Fragment>
-            )
-          })}
-        </tbody>
-      </table>
+                  {isOpen && (
+                    <tr className="detail">
+                      <td colSpan={8}>
+                        <div className="mono small">
+                          {def.url ?? [def.command, ...(def.args ?? [])].join(' ')}
+                          {def.env && Object.keys(def.env).length > 0 && (
+                            <div className="muted">env: {Object.entries(def.env).map(([k, v]) => `${k}=${v}`).join('  ')}</div>
+                          )}
+                          {def.envPassthrough?.length ? <div className="muted">env_vars: {def.envPassthrough.join(', ')}</div> : null}
+                        </div>
+                        <div className="muted small">
+                          {tr('Definito in:', 'Defined in:')}{' '}
+                          {s.insts.map((i) => (
+                            <button key={i.id} className="pathlink" onClick={() => void window.api.reveal(i.path)}>
+                              {locs.get(i.locationId)?.label} ({shortPath(i.path)})
+                            </button>
+                          ))}
+                        </div>
+                        {p && !p.ok && (
+                          <div className="note err">
+                            <b>{ERR_LABEL[p.errorKind ?? 'protocol']}:</b> {p.error}
+                            {p.errorKind === 'auth' && def.transport !== 'stdio' && (
+                              <div className="small">{tr('Server remoto con OAuth o token: PolyContext non riusa le sessioni di login di Claude o Codex.', "Remote server with OAuth or token: PolyContext doesn't reuse Claude or Codex login sessions.")}</div>
+                            )}
+                            {p.stderrTail && <pre className="stderr">{p.stderrTail}</pre>}
+                          </div>
+                        )}
+                        {p?.ok && <ToolTable p={p} />}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

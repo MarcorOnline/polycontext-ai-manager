@@ -287,6 +287,8 @@ function registerIpc(): void {
   ipcMain.handle('sync:status', () => service.sync.getStatus())
   ipcMain.handle('sync:verify', () => service.sync.verifyAndHeal('utente'))
   ipcMain.handle('sync:candidates', () => service.adoptCandidates())
+  ipcMain.handle('sync:planShare', (_e, app: string, id: string, repo?: string) =>
+    service.sync.planShare(service.getInventory(), app, id, repo))
   ipcMain.handle('sync:planAdopt', (_e, reqs: AdoptRequest[]) =>
     service.sync.planAdopt(
       (Array.isArray(reqs) ? reqs : [])

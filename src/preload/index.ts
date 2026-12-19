@@ -61,6 +61,7 @@ const api: PolyApi = {
   planRestore: (id) => ipcRenderer.invoke('sync:planRestore', id),
   planUninstall: (reqs) => ipcRenderer.invoke('sync:planUninstall', reqs),
   planScope: (changes) => ipcRenderer.invoke('sync:planScope', changes),
+  planShare: (app, id, repo) => ipcRenderer.invoke('sync:planShare', app, id, repo),
   getRepoScope: (repo) => ipcRenderer.invoke('sync:repoScope', repo),
   applyPlan: (planId, ids) => ipcRenderer.invoke('sync:apply', planId, ids),
   getSyncLog: () => ipcRenderer.invoke('sync:log'),

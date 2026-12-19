@@ -16,6 +16,7 @@ import type {
   RepoScopeStatus,
   Rule,
   RulesChange,
+  SkillProbeResult,
   SkillUsage,
   SuggestionsResult,
   SyncApplyResult,
@@ -30,6 +31,8 @@ import { ConfigPathError, configRoots, readConfig, type ConfigScope } from '../s
 import { DocEditError } from '../sync/docEdit'
 import type { EditOp } from '@shared/types'
 import { mcpUseCounts } from '@shared/budget'
+import { projectKey, skillMatrix } from '@shared/skillProbe'
+import { validSkillName } from '../usage/skillListings'
 import type { Scout } from '../scout/scout'
 import { similarSkills } from '../scout/overlap'
 import { tr } from '@shared/i18n'
@@ -37,7 +40,7 @@ import { tr } from '@shared/i18n'
 /**
  * Strumenti del copilota (M4) esposti dal server MCP di PolyContext.
  * Quelli di lettura usano quello che l'app ha già rilevato e non avviano processi.
- * Le cronologie delle chat arrivano solo come conteggi d'uso delle skill, mai come testo.
+ * Dalle cronologie arrivano nomi delle skill in contesto e dati d'uso, mai il testo.
  * Quelli di proposta (proponi_*) creano un piano in anteprima, che compare nella chat: non scrivono nulla.
  * Lo applica solo l'utente, con un clic, come nelle altre viste.
  */
@@ -46,6 +49,7 @@ import { tr } from '@shared/i18n'
 export interface CopilotSource {
   inventory(): Inventory | null
   skillUsage(): Promise<SkillUsage>
+  skillProbes?(): SkillProbeResult[]
   suggestions(): Promise<SuggestionsResult>
   profiles(): McpProfileResult[]
   syncStatus(): Promise<SyncStatus>
@@ -415,6 +419,58 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
       }
     },
     {
+      name: 'stato_skill',
+      description:
+        'Per la cartella esatta di un progetto confronta skill installate secondo l’inventario Desktop (anche spente), previste attive, disponibili nel catalogo CLI standard e iniettate nel contesto registrato. Legge solo dati già raccolti. Per le invocazioni usa uso_skill.',
+      input: {
+        progetto: z.string().min(1).describe('percorso del progetto da panoramica'),
+        motore: z.enum(['claude', 'codex']),
+        cerca: z.string().max(160).optional().describe('testo nel nome, anche plugin:skill. Filtra i gruppi, i totali restano globali per il progetto')
+      },
+      async run(a) {
+        const inv = needInventory(src)
+        const project = findProject(inv, String(a.progetto)).path
+        const family = a.motore
+        if (family !== 'claude' && family !== 'codex') throw new ToolError(tr('Scegli claude o codex.', 'Choose claude or codex.'))
+        const cwd = projectKey(project, inv.platform)
+        const matches = (x: { family: string; cwd: string }) => x.family === family && projectKey(x.cwd, inv.platform) === cwd
+        const usage = await src.skillUsage()
+        const session = usage.observations?.find(matches)
+        const cli = src.skillProbes?.().find(matches)
+        const matrix = skillMatrix(inv, family, project, cli, session)
+        const query = typeof a.cerca === 'string' ? a.cerca.trim().toLowerCase() : ''
+        // Una sola lista di nomi per combinazione di stati, evitando centinaia di oggetti ripetitivi.
+        const groups = new Map<string, { installate: boolean; previste: boolean; disponibili: boolean | null; iniettate: boolean | null; origine?: string; nomi: string[] }>()
+        let omitted = 0
+        for (const row of matrix.rows) {
+          if (query && !row.name.toLowerCase().includes(query)) continue
+          if (!validSkillName(row.name)) {
+            omitted++
+            continue
+          }
+          const state = {
+            installate: row.installed, previste: row.expected, disponibili: row.available, iniettate: row.injected,
+            origine: row.origin === 'curated' || row.origin === 'orca' ? row.origin : undefined
+          }
+          const key = JSON.stringify(state)
+          const group = groups.get(key)
+          if (group) group.nomi.push(row.name)
+          else groups.set(key, { ...state, nomi: [row.name] })
+        }
+        return {
+          motore: family,
+          scansione: inv.scannedAt,
+          giorniCronologie: usage.days,
+          sonda: cli ? { data: cli.t, esito: cli.error ?? 'ok' } : null,
+          contesto: session ? { data: session.t, parziale: !!session.partial } : null,
+          totali: { installate: matrix.installed, previste: matrix.expected, disponibili: matrix.available, iniettate: matrix.injected },
+          gruppi: [...groups.values()],
+          ...(omitted ? { nomiOmessi: omitted } : {}),
+          nota: 'Nomi distinti. null indica un dato ignoto, false indica assenza dalla fonte. Le liste parziali danno solo un minimo. Ultima sonda e ultimo elenco osservato possono riferirsi ad app, account e date diversi. Un nome nel contesto non dimostra l’uso della skill o il caricamento del testo completo.'
+        }
+      }
+    },
+    {
       name: 'uso_skill',
       description:
         "Quante sessioni hanno usato ciascuna skill, e chiamato ciascun server MCP, negli ultimi 30 giorni, e quando l'ultima volta, ricavato dalle cronologie di Claude Code e Codex (solo nomi di skill e server, cartelle e orari: mai il testo delle conversazioni). Con 'progetto' conta solo le sessioni in quella cartella; con 'skill' una sola skill (e niente server MCP). I server dei plugin in Claude hanno il nome plugin_<plugin>_<server>.",
@@ -450,7 +506,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
             : {
                 serverMcp: [...mcpUseCounts(usage, undefined, project)].sort((x, y) => y[1].n - x[1].n).map(([server, c]) => ({ server, sessioni: c.n, ultimoUso: c.last }))
               }),
-          nota: 'Una skill o un server MCP assente qui non è stato usato nel periodo. Il dato vale solo se le sessioni nel periodo sono abbastanza.'
+          nota: 'Se una skill o un server MCP manca, non risultano invocazioni nelle cronologie disponibili. Per i nomi in contesto usa stato_skill.'
         }
       }
     },

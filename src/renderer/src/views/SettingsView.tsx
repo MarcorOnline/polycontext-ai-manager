@@ -172,7 +172,7 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
       </section>
 
       <section>
-        <h2>{tr('Profiler MCP e token', 'MCP Profiler and tokens')}</h2>
+        <h2>{tr('Misurazione MCP e token', 'MCP measurement and tokens')}</h2>
         <div className="form">
           <label>
             {tr('Timeout per server (secondi)', 'Timeout per server (seconds)')}

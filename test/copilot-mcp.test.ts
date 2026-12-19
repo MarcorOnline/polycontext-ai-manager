@@ -63,6 +63,11 @@ beforeAll(async () => {
     computedAt: new Date().toISOString(),
     durationMs: 1,
     files: 3,
+    observations: [
+      { family: 'claude', cwd: path.join(repoA(), 'sub'), names: ['altra-cartella'], t: '2026-12-10T09:00:00Z' },
+      { family: 'codex', cwd: repoA(), names: ['cloud:docs'], origins: { 'cloud:docs': 'curated' }, partial: true, t: '2026-12-10T08:00:00Z' },
+      { family: 'claude', cwd: repoA(), names: ['pdf', 'orca:extra'], origins: { 'orca:extra': 'orca' }, t: '2026-12-10T07:00:00Z' }
+    ],
     uses: [
       { skill: 'condivisa', family: 'claude', cwd: repoA(), t: '2026-12-01T10:00:00Z' },
       { skill: 'condivisa', family: 'codex', cwd: repoA(), t: '2026-12-05T10:00:00Z' },
@@ -88,6 +93,12 @@ beforeAll(async () => {
   const src: CopilotSource = {
     inventory: () => inv,
     skillUsage: async () => usage,
+    skillProbes: () => [
+      { family: 'claude', cwd: path.join(repoA(), 'sub'), names: ['altra-cartella'], t: '2026-12-10T09:30:00Z' },
+      { family: 'claude', cwd: repoA(), names: ['pdf', 'pdf', 'lunga'], t: '2026-12-10T09:00:00Z' },
+      { family: 'codex', cwd: repoA(), names: ['solo-cli', 'testo libero', SECRET], error: 'partial', t: '2026-12-10T08:00:00Z' },
+      { family: 'codex', cwd: repoB(), names: [], error: 'timeout', t: '2026-12-10T07:00:00Z' }
+    ],
     suggestions: async () => suggestions,
     profiles: () => [],
     syncStatus: () => engine.getStatus(),
@@ -169,6 +180,41 @@ describe('strumenti di lettura del copilota', () => {
     expect(cands.candidati.map((c: { chiave: string }) => c.chiave)).toContain('skill:condivisa')
     expect((await run('candidati_adozione', { chiave: 'skill:condivisa' })).candidati[0].copie).toHaveLength(2)
     expect((await run('stato_sincronizzazione')).ssotExists).toBe(false)
+  })
+
+  it('stato_skill tiene separati inventario, catalogo, contesto e uso per la cartella e il motore richiesti', async () => {
+    const args = { progetto: repoA(), motore: 'claude' }
+    const all = await run('stato_skill', args)
+    expect(all.totali).toEqual({ installate: 3, previste: 3, disponibili: 2, iniettate: 2 })
+    expect(all.sonda).toEqual({ data: '2026-12-10T09:00:00Z', esito: 'ok' })
+    expect(all.contesto).toEqual({ data: '2026-12-10T07:00:00Z', parziale: false })
+    expect(all.gruppi).toEqual(expect.arrayContaining([
+      { installate: true, previste: true, disponibili: true, iniettate: true, nomi: ['pdf'] },
+      { installate: true, previste: true, disponibili: true, iniettate: false, nomi: ['lunga'] },
+      { installate: true, previste: true, disponibili: false, iniettate: false, nomi: ['condivisa'] },
+      { installate: false, previste: false, disponibili: false, iniettate: true, origine: 'orca', nomi: ['orca:extra'] }
+    ]))
+    expect(JSON.stringify(all)).not.toMatch(/altra-cartella|cloud:docs|ghp_|corpo|skill pdf/)
+    const filtered = await run('stato_skill', { ...args, cerca: 'EXTRA' })
+    expect(filtered.totali).toEqual(all.totali)
+    expect(filtered.gruppi).toMatchObject([{ nomi: ['orca:extra'] }])
+    await expect(run('stato_skill', { ...args, progetto: path.join(repoA(), 'sub') })).rejects.toThrow(/panoramica/)
+    await expect(run('stato_skill', { ...args, motore: 'other' })).rejects.toThrow(/codex/)
+  })
+
+  it('stato_skill segnala fonti mancanti, parziali o con errori senza inventare assenze', async () => {
+    const missing = await run('stato_skill', { progetto: repoB(), motore: 'claude' })
+    expect(missing).toMatchObject({ sonda: null, contesto: null, totali: { disponibili: null, iniettate: null } })
+    expect(missing.gruppi[0]).toMatchObject({ disponibili: null, iniettate: null })
+    const error = await run('stato_skill', { progetto: repoB(), motore: 'codex' })
+    expect(error).toMatchObject({ sonda: { esito: 'timeout' }, totali: { disponibili: null } })
+    const partial = await run('stato_skill', { progetto: repoA(), motore: 'codex' })
+    expect(partial).toMatchObject({ sonda: { esito: 'partial' }, contesto: { parziale: true }, nomiOmessi: 2 })
+    expect(JSON.stringify(partial)).not.toMatch(/testo libero|ghp_/)
+    expect(partial.gruppi).toEqual(expect.arrayContaining([
+      expect.objectContaining({ nomi: ['cloud:docs'], origine: 'curated', disponibili: null, iniettate: true }),
+      expect.objectContaining({ nomi: ['solo-cli'], disponibili: true, iniettate: null })
+    ]))
   })
 
   it('uso_skill conta le sessioni, anche per un solo progetto', async () => {
@@ -304,7 +350,11 @@ describe('server MCP del copilota', () => {
     try {
       const { tools: listed } = await client.listTools()
       expect(listed.map((t) => t.name).sort()).toEqual(tools.map((t) => t.name).sort())
+      expect(listed.find((t) => t.name === 'stato_skill')?.inputSchema.required).toEqual(['progetto', 'motore'])
       expect(listed.every((t) => t.annotations?.readOnlyHint)).toBe(true)
+      const state = (await client.callTool({ name: 'stato_skill', arguments: { progetto: repoA(), motore: 'claude', cerca: 'extra' } })) as { content: { text: string }[]; isError?: boolean }
+      expect(state.isError).toBeFalsy()
+      expect(JSON.parse(state.content[0].text).gruppi).toMatchObject([{ nomi: ['orca:extra'], iniettate: true, disponibili: false }])
       const r = (await client.callTool({ name: 'dettaglio_elemento', arguments: { chiave: 'mcp:github' } })) as { content: { text: string }[]; isError?: boolean }
       expect(r.isError).toBeFalsy()
       expect(r.content[0].text).not.toContain(SECRET)

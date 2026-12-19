@@ -1,21 +1,23 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { tr } from '@shared/i18n'
-import { APP_LABELS, presentApps, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location, type SyncApplyResult, type SyncPlan } from '@shared/types'
+import { APP_LABELS, presentApps, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location } from '@shared/types'
 import type { Ctx } from '../App'
-import { PlanModal, ResultNote } from './SyncView'
+import { useInventoryPlan } from './useInventoryPlan'
 import { entityWeight, fmtTokens, instanceWeight, instMap, KIND_LABEL, locMap, mcpUseCounts, mcpUseOf, reasonText, relTime, skillUseCounts, STATUS_LABEL, usageName } from '../lib/model'
 import { AskButton } from '../copilot/AskButton'
-import { askEntity } from '../copilot/prompts'
+import { askEntity, askStatus } from '../copilot/prompts'
+import './inventory.css'
 
 const LEVEL_LABEL: Record<Level, string> = { machine: tr('macchina', 'machine'), user: tr('utente', 'user'), project: tr('progetto', 'project') }
 
 export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const apps = presentApps(inv)
   const initStatus = ctx.filter?.startsWith('status:') ? ctx.filter.slice(7) : ''
-  const [kind, setKind] = useState<ItemKind | ''>('')
-  const [status, setStatus] = useState(initStatus)
+  const skillFilter = ctx.filter?.startsWith('skill:')
+  const [kind, setKind] = useState<ItemKind | ''>(skillFilter ? 'skill' : '')
+  const [status, setStatus] = useState(skillFilter ? ctx.filter!.slice(6) : initStatus)
   const [app, setApp] = useState<AppId | ''>('')
-  const [level, setLevel] = useState<Level | ''>('user')
+  const [level, setLevel] = useState<Level | ''>(skillFilter || initStatus ? '' : 'user')
   const [q, setQ] = useState('')
   const [spreadOnly, setSpreadOnly] = useState(false)
   const [open, setOpen] = useState<string>()
@@ -23,7 +25,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const insts = useMemo(() => instMap(inv), [inv])
   const uses = useMemo(() => skillUseCounts(ctx.usage), [ctx.usage])
   const mcpUses = useMemo(() => mcpUseCounts(ctx.usage), [ctx.usage])
-  const uninstall = useUninstall()
+  const action = useInventoryPlan()
   const { setFocus } = ctx
   useEffect(() => {
     const e = open ? inv.entities.find((x) => x.key === open) : undefined
@@ -43,8 +45,17 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   })
 
   return (
-    <div className="stack">
-      {uninstall.ui}
+    <div className="inventory">
+      <InventoryOverview ctx={ctx} inv={inv} filterByStatus={value => {
+        setStatus(value)
+        setApp('')
+        setLevel('')
+        setKind('')
+        setQ('')
+        setSpreadOnly(false)
+        setOpen(undefined)
+      }} />
+      {action.ui}
       <div className="filters">
         <input placeholder={tr('Cerca per nome…', 'Search by name…')} value={q} onChange={(e) => setQ(e.target.value)} />
         <select value={kind} onChange={(e) => setKind(e.target.value as ItemKind | '')}>
@@ -86,10 +97,12 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
         <span className="muted small">{tr(`${rows.length} elementi`, `${rows.length} ${rows.length === 1 ? 'item' : 'items'}`)}</span>
       </div>
 
-      <table className="table">
+      <div className="inv-scroll">
+      <table className="table inv-table">
         <thead>
           <tr>
             <th>{tr('Nome', 'Name')}</th>
+            <th>{tr('Origine', 'Source')}</th>
             <th>{tr('Tipo', 'Type')}</th>
             <th>{tr('Stato', 'Status')}</th>
             {apps.map((a) => (
@@ -111,9 +124,13 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
             return (
               <Fragment key={e.key}>
                 <tr className={isOpen ? 'trow open' : 'trow'} onClick={() => setOpen(isOpen ? undefined : e.key)}>
-                  <td className="name">
-                    <span className="caret">{isOpen ? '▾' : '▸'}</span> {e.kind === 'instructions' ? shortPath(insts.get(e.instanceIds[0])?.path ?? e.name) : e.name}
-                    {e.kind !== 'instructions' && <ScopeTags e={e} insts={insts} locs={locs} />}
+                  <td className="name" title={e.kind === 'instructions' ? insts.get(e.instanceIds[0])?.path : e.name}>
+                    <div className="inv-name">
+                    <span className="caret">{isOpen ? '▾' : '▸'}</span> {e.name}
+                    </div>
+                  </td>
+                  <td className="inv-origin">
+                    <ScopeTags e={e} insts={insts} locs={locs} />
                   </td>
                   <td>
                     <span className={`tag ${e.kind}`}>{KIND_LABEL[e.kind]}</span>
@@ -140,7 +157,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                 </tr>
                 {isOpen && (
                   <tr className="detail">
-                    <td colSpan={6 + apps.length}>
+                    <td colSpan={7 + apps.length}>
                       <table className="table inner">
                         <thead>
                           <tr>
@@ -174,7 +191,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                                 </td>
                                 <td>{LEVEL_LABEL[l.level]}{l.project ? <div className="muted small">{l.project.split(/[\\/]/).pop()}</div> : null}</td>
                                 <td>
-                                  <button className="pathlink" onClick={() => void window.api.reveal(i.path)}>
+                                  <button className="pathlink" title={i.path} onClick={() => void window.api.reveal(i.path)}>
                                     {shortPath(i.path)}
                                   </button>
                                   {i.linked && <div className="muted small">→ {shortPath(i.realPath)}</div>}
@@ -196,7 +213,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       </table>
                       {e.kind === 'plugin' && e.instanceIds.some((id) => insts.get(id)?.locationId.startsWith('user:claude:plugins:')) && (
                         <div className="row">
-                          <button className="btn small ghost" disabled={uninstall.busy} onClick={() => uninstall.preview(e.name)}>
+                          <button className="btn small ghost" disabled={action.busy} onClick={() => action.preview(() => window.api.planUninstall([{ id: e.name }]))}>
                             {tr('Disinstalla da Claude…', 'Uninstall from Claude…')}
                           </button>
                           <span className="muted small">{tr("Anteprima con un'operazione per installazione. Applicandola PolyContext esegue claude plugin uninstall, dopo il backup dei file che cambia.", 'Preview with one operation per install. When applied, PolyContext runs claude plugin uninstall after backing up the files it changes.')}</span>
@@ -219,57 +236,85 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
           })}
         </tbody>
       </table>
+      {!rows.length && <div className="empty">{tr('Nessun elemento con questi filtri.', 'No items match these filters.')}</div>}
+      </div>
       {rows.length > 500 && <div className="muted small">{tr('Mostrati i primi 500: restringi i filtri.', 'Showing the first 500: narrow the filters.')}</div>}
-      <p className="muted small">{tr('Colonna Token: o200k (Codex); per Claude vedi la Dashboard e il profiler MCP.', 'Tokens column: o200k (Codex); for Claude see the Dashboard and the MCP profiler.')}</p>
+      <p className="muted small">{tr('Colonna Token: o200k (Codex); per Claude vedi la Dashboard e Verifiche → Server MCP.', 'Tokens column: o200k (Codex); for Claude see the Dashboard and Checks → MCP servers.')}</p>
     </div>
   )
 }
 
-/** Copie locali in più progetti, o copie locali accanto a una versione generale. */
-/** Disinstallazione di un plugin di Claude: anteprima del piano, applicazione solo con il clic, poi una scansione. */
-function useUninstall() {
-  const [plan, setPlan] = useState<SyncPlan>()
-  const [result, setResult] = useState<SyncApplyResult>()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string>()
-  const run = async (fn: () => Promise<void>) => {
-    setBusy(true)
-    setError(undefined)
-    try {
-      await fn()
-    } catch (e) {
-      setError((e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
-    } finally {
-      setBusy(false)
-    }
-  }
-  const preview = (id: string) =>
-    void run(async () => {
-      setResult(undefined)
-      setPlan(await window.api.planUninstall([{ id }]))
-    })
-  const ui = (
-    <>
-      {error && <div className="note err">{error}</div>}
-      {result && <ResultNote r={result} onClose={() => setResult(undefined)} />}
-      {plan && (
-        <PlanModal
-          plan={plan}
-          busy={busy}
-          onCancel={() => setPlan(undefined)}
-          onApply={(ids) =>
-            void run(async () => {
-              const r = await window.api.applyPlan(plan.id, ids)
-              setPlan(undefined)
-              setResult(r)
-              await window.api.scanNow()
-            })
-          }
-        />
-      )}
-    </>
+function InventoryOverview({ ctx, inv, filterByStatus }: { ctx: Ctx; inv: Inventory; filterByStatus: (value: string) => void }) {
+  const [expanded, setExpanded] = useState(!ctx.filter)
+  const count = (pred: (s: string) => boolean) => inv.entities.filter((e) => pred(e.status)).length
+  const divergent = count((s) => s === 'divergent')
+  const duplicate = count((s) => s === 'duplicate')
+  const heaviest = inv.entities
+    .filter((e) => e.kind !== 'plugin' && e.kind !== 'instructions')
+    .map((e) => ({ e, w: entityWeight(e, inv, ctx.profiles) }))
+    .filter((x) => x.w)
+    .sort((a, b) => b.w!.openai - a.w!.openai)
+    .slice(0, 10)
+
+  return (
+    <details className="inventory-overview" open={expanded} onToggle={e => setExpanded(e.currentTarget.open)}>
+      <summary>{tr('Stato dell’inventario e consumo per elemento', 'Inventory status and context by item')}</summary>
+      <div className="grid2">
+        <div>
+          <h2>{tr('Stato', 'Status')}</h2>
+          <div className="stats">
+            <button className="stat" onClick={() => { filterByStatus('divergent'); setExpanded(false) }}>
+              <b className="divergent">{divergent}</b>
+              <span>{tr('divergenti', 'diverged')}</span>
+            </button>
+            <button className="stat" onClick={() => { filterByStatus('duplicate'); setExpanded(false) }}>
+              <b className="duplicate">{duplicate}</b>
+              <span>{tr('duplicati', 'duplicates')}</span>
+            </button>
+            <button className="stat" onClick={() => { filterByStatus('linked'); setExpanded(false) }}>
+              <b className="linked">{count((s) => s === 'linked')}</b>
+              <span>{tr('collegati', 'linked')}</span>
+            </button>
+            <button className="stat" onClick={() => ctx.goto('projects')}>
+              <b>{inv.projects.length}</b>
+              <span>{tr('progetti', 'projects')}</span>
+            </button>
+          </div>
+          {(divergent > 0 || duplicate > 0) && (
+            <div className="row ask-row">
+              {divergent > 0 && <AskButton onAsk={() => ctx.ask(askStatus({ inv, profiles: ctx.profiles }, 'divergent'))} label={tr(`Chiedi a Poly di risolvere i ${divergent} divergenti`, `Ask Poly to fix the ${divergent} diverged ${divergent === 1 ? 'item' : 'items'}`)} />}
+              {duplicate > 0 && <AskButton onAsk={() => ctx.ask(askStatus({ inv, profiles: ctx.profiles }, 'duplicate'))} label={tr(`Chiedi a Poly cosa fare dei ${duplicate} duplicati`, `Ask Poly what to do with the ${duplicate} ${duplicate === 1 ? 'duplicate' : 'duplicates'}`)} />}
+            </div>
+          )}
+          <p className="muted small">
+            {tr(
+              'Gli elementi divergenti hanno lo stesso nome e contenuti diversi. I duplicati sono copie identiche che la stessa app potrebbe caricare insieme. I file da soli non confermano un doppio caricamento. Gli elementi collegati puntano alla stessa sorgente tramite junction o symlink.',
+              'Diverged items share a name but differ in content. Duplicates are identical copies that the same app could load together. Files alone cannot confirm a double load. Linked items point to the same source through a junction or symlink.'
+            )}
+          </p>
+        </div>
+        <div>
+          <h2>{tr('Più pesanti', 'Heaviest')}</h2>
+          <table className="table compact">
+            <tbody>
+              {heaviest.map(({ e, w }) => (
+                <tr key={e.key}>
+                  <td>
+                    <span className={`tag ${e.kind}`}>{KIND_LABEL[e.kind]}</span> {e.name}
+                  </td>
+                  <td className="num">{fmtTokens(w!.openai)}</td>
+                  <td>
+                    <span className={`status ${e.status}`}>{STATUS_LABEL[e.status]}</span>
+                    {(e.status === 'divergent' || e.status === 'duplicate') && <AskButton compact onAsk={() => ctx.ask(askEntity(inv, e))} label={tr(`Chiedi a Poly di esaminare «${e.name}»`, `Ask Poly to review “${e.name}”`)} />}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </details>
   )
-  return { preview, busy, ui }
 }
 
 function isSpread(e: Entity, insts: Map<string, Instance>, locs: Map<string, Location>): boolean {
@@ -295,7 +340,15 @@ function ScopeTags({ e, insts, locs }: { e: Entity; insts: Map<string, Instance>
   const local = all.filter((i) => locs.get(i.locationId)?.level === 'project')
   const general = all.filter((i) => locs.get(i.locationId)?.level !== 'project')
   const projects = [...new Set(local.map((i) => locs.get(i.locationId)?.project ?? ''))].filter(Boolean)
-  const name = (p: string) => p.split(/[\/]/).pop()
+  const name = (p: string) => p.split(/[\\/]/).pop()
+  if (e.kind === 'instructions' && all[0]) {
+    const loc = locs.get(all[0].locationId)
+    if (!loc) return null
+    const source = loc.project ? name(loc.project) : loc.account
+      ? `${APP_LABELS[loc.consumers[0]]} · ${loc.account.slice(0, 8)}`
+      : loc.label.split(' · ')[0]
+    return <span className={`tag scope ${loc.project ? 'local' : 'general'}`} title={all[0].path}>{source}</span>
+  }
   const plugins = [...new Set(general.map((i) => (i.source?.startsWith('plugin:') ? i.source.slice(7).split('@')[0] : '')))].filter(Boolean)
   const origins = [...new Set(local.map((i) => i.origin?.replace(/, (modificata|modified)$/, '')).filter(Boolean))]
   const tracked = local.some((i) => i.tracked)
