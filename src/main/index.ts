@@ -65,11 +65,31 @@ async function confirmScript(sh: ScriptShell, code: string): Promise<boolean> {
   return r.response === 1
 }
 
+async function confirmRepo(root: string, file: string): Promise<boolean> {
+  const opts = {
+    type: 'question' as const,
+    title: 'PolyContext',
+    message: tr('Consentire a Poly di accedere a questo progetto?', 'Allow Poly to access this project?'),
+    detail: [
+      root,
+      tr(`Richiesta per ${file}`, `Requested for ${file}`),
+      tr('Finché questa chat resta aperta, Poly potrà leggere i file di testo del progetto e condividerli con il modello AI. Potrà proporre modifiche anche a skill, script e hook. Vedrai le differenze e deciderai tu cosa applicare.',
+        'While this chat stays open, Poly can read project text files and share them with the AI model. It can propose changes to skills, scripts and hooks. You’ll see the diff and choose what to apply.')
+    ].join('\n\n'),
+    buttons: [tr('Nega', 'Deny'), tr('Consenti per questa chat', 'Allow for this chat')],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true
+  }
+  const result = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
+  return result.response === 1
+}
+
 async function start(): Promise<void> {
   app.setAppUserModelId('dev.polycontext.manager')
   // Solo sviluppo: POLYCONTEXT_FAKE_COPILOT=1 sostituisce Claude Code con un motore finto (snapshot della UI).
   const fake = !app.isPackaged && process.env.POLYCONTEXT_FAKE_COPILOT === '1' ? (await import('./copilot/fake')).fakeCopilot((t, r, p) => service.copilot.addPlan(t, r, p), (t) => service.copilot.askSetup(t)) : undefined
-  service = new AppService(app.getPath('userData'), { diagnostics, version: app.getVersion(), copilot: { confirmScript, ...fake }, systemLanguages: app.getPreferredSystemLanguages() })
+  service = new AppService(app.getPath('userData'), { diagnostics, version: app.getVersion(), copilot: { confirmScript, confirmRepo, ...fake }, systemLanguages: app.getPreferredSystemLanguages() })
   await service.init()
   updates = new UpdateChecker(app.getVersion(), (status) => {
     send('ev:updates', status)

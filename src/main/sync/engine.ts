@@ -83,7 +83,7 @@ import {
   type McpDef
 } from './mcp'
 import { editRules, loadRules, parseRules, RULES_FILE, rulesYaml } from '../rules/rules'
-import { ConfigPathError, configScope } from './configFiles'
+import { checkRepoTarget, ConfigPathError, configScope, type RepoAccess } from './configFiles'
 import { describeOps, docTextFp, docValueFp, executeFileEdit, fileEditFp, planFileEdit, restoreDocText, restoreDocValue, type FileEdit } from './configEdit'
 import { DocEditError } from './docEdit'
 import { gitLayout, setExcluded } from './repo'
@@ -179,6 +179,8 @@ interface McpSource {
 }
 
 interface PlanRecord {
+  /** Anche un accesso negato impedisce di applicare da solo il resto della proposta. */
+  repoAccessRequested?: boolean
   /** Archivio scelto al momento del trascinamento. */
   libraryRoot?: string
   plan: SyncPlan
@@ -1998,12 +2000,16 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
    * Modifiche ai file di configurazione proposte dal copilota (proponi_modifica): un'operazione per file, con il diff.
    * Solo nei percorsi che il copilota può leggere, mai nei profili di Orca; il backup tiene le chiavi toccate o il file intero.
    */
-  planEdit(ops: EditOp[]): Promise<SyncPlan> {
+  planEdit(ops: EditOp[], access?: RepoAccess): Promise<SyncPlan> {
     return this.exclusive(async () => {
       const c = await this.ctx()
       const home = c.paths.home
       const rec = this.newPlan('edit')
       const scope = configScope(c.paths, (await this.opts.getProjects?.()) ?? [], c.root)
+      if (access) scope.access = (root, file) => {
+        rec.repoAccessRequested = true
+        return access(root, file)
+      }
       const groups = new Map<string, EditOp[]>()
       for (const o of ops) {
         const k = normalize(path.resolve(expandHome(o.file.trim(), home)))
@@ -2051,6 +2057,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     const kind = rec.plan.kind
     if (kind === 'install' || kind === 'uninstall') return tr('installa o disinstalla qualcosa', 'it installs or uninstalls something')
     if (kind === 'restore') return tr('è un ripristino', 'it is a restore')
+    if (rec.repoAccessRequested) return tr('la modifica richiede il tuo consenso sul progetto', 'this project change needs your approval')
     const ids = defaultChecks(rec.plan)
     const chosen = rec.plan.actions.filter((a) => ids.has(a.id))
     if (!chosen.length) return tr('nessuna operazione', 'no operations')
@@ -2080,10 +2087,12 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           const stored = (await this.backupMcpEntry(b.dir, e.stored)) ?? {}
           const shown = this.tilde(e.originalPath, home)
           const key = e.keyPath ?? []
+          const repo = typeof stored.repo === 'string' ? stored.repo : undefined
+          const mode = typeof stored.mode === 'number' ? stored.mode & 0o777 : undefined
           const edit: RepoEdit =
             e.format === 'doc'
-              ? { kind: 'doc', file: e.originalPath, key, value: 'v' in stored ? { v: stored.v } : undefined }
-              : { kind: 'text', file: e.originalPath, text: typeof stored.text === 'string' ? stored.text : undefined }
+              ? { kind: 'doc', file: e.originalPath, key, value: 'v' in stored ? { v: stored.v } : undefined, repo }
+              : { kind: 'text', file: e.originalPath, text: typeof stored.text === 'string' ? stored.text : undefined, repo, mode }
           const back = e.format === 'doc' ? 'v' in stored : typeof stored.text === 'string'
           const detail =
             e.format === 'doc'
@@ -2231,7 +2240,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       rules: tr('regole dei suggerimenti', 'suggestion rules'),
       remove: tr('rimozione dalle app', 'removal from the apps'),
       install: tr('installazione di skill', 'skill installation'),
-      edit: tr('modifica dei file di configurazione', 'configuration file changes')
+      edit: tr('modifica dei file', 'file changes')
     }[rec.plan.kind]
     if (rec.plan.kind === 'scope' && rec.plan.actions.some((a) => a.op === 'scope') && !rec.plan.actions.some((a) => a.op === 'scope' && ids.has(a.id)))
       throw new Error(tr("Serve anche la modifica dell'archivio: senza, il riallineamento annullerebbe le altre", "The library change is needed too: without it, the realignment would undo the others"))
@@ -2824,8 +2833,10 @@ async function editFp(e: RepoEdit): Promise<string> {
     case 'skillToggle':
       return entryFp(await readSkillToggle(e.file, e.name).catch(() => 'illeggibile'))
     case 'doc':
+      if (e.repo) await checkRepoTarget(e.repo, e.file)
       return docValueFp(e.file, e.key)
     case 'text':
+      if (e.repo) await checkRepoTarget(e.repo, e.file)
       return docTextFp(e.file)
   }
 }
@@ -2868,8 +2879,8 @@ async function executeEdit(e: RepoEdit, session: BackupSession): Promise<void> {
       await writeSkillToggle(e.file, e.name, e.enabled)
       return
     case 'doc':
-      return restoreDocValue(e.file, e.key, e.value, session)
+      return restoreDocValue(e.file, e.key, e.value, session, e.repo)
     case 'text':
-      return restoreDocText(e.file, e.text, session)
+      return restoreDocText(e.file, e.text, session, e.repo, e.mode)
   }
 }

@@ -104,7 +104,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
         })
         return this.mcp
       },
-      makePlan: (req) => this.copilotPlan(req),
+      makePlan: (req) => this.copilotPlan(req, true),
       applyPlan: (id, ids) => this.applyCopilotPlan(id, ids),
       autoApplyBlock: (id) => this.sync.autoApplyBlock(id),
       undoPlan: (backupId) => this.undoCopilotPlan(backupId),
@@ -447,12 +447,15 @@ export class AppService extends EventEmitter<ServiceEvents> {
         if (!plan.actions.length) return { plan }
         return { plan, ...(await this.copilot.addPlan(title, req, plan)) }
       },
-      configScope: async () => configScope(await resolvePaths(), this.inventory?.projects.map((p) => p.path) ?? [], this.settings.get().ssotPath)
+      configScope: async () => {
+        const access = this.copilot.repoAccess()
+        return configScope(await resolvePaths(), this.inventory?.projects.map((p) => p.path) ?? [], this.settings.get().ssotPath, access)
+      }
     }
   }
 
   /** Il piano di una proposta del copilota: lo stesso motore e le stesse anteprime della UI. */
-  private copilotPlan(req: CopilotPlanRequest): Promise<SyncPlan> {
+  private copilotPlan(req: CopilotPlanRequest, refresh = false): Promise<SyncPlan> {
     switch (req.kind) {
       case 'scope':
         return this.sync.planScope(req.changes)
@@ -471,7 +474,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
       case 'install':
         return this.planInstall(req.requests)
       case 'edit':
-        return this.sync.planEdit(req.ops)
+        return this.sync.planEdit(req.ops, this.copilot.repoAccess(refresh))
     }
   }
 

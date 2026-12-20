@@ -68,9 +68,9 @@ export type RepoEdit =
   /** Voce [[skills.config]] di Codex per nome: enabled undefined la toglie (src/main/sync/userDefaults.ts). */
   | { kind: 'skillToggle'; file: string; name: string; enabled: boolean | undefined }
   /** Chiave di un file di configurazione (ripristino di proponi_modifica): value { v } la imposta, assente la toglie. */
-  | { kind: 'doc'; file: string; key: string[]; value?: { v: unknown } }
+  | { kind: 'doc'; file: string; key: string[]; value?: { v: unknown }; repo?: string }
   /** Il file intero (ripristino di proponi_modifica): text assente lo toglie. */
-  | { kind: 'text'; file: string; text?: string }
+  | { kind: 'text'; file: string; text?: string; repo?: string; mode?: number }
 
 export interface PlannedEdit {
   /** repo: file del repo o voce del progetto; trust: fiducia di Codex; user: default a livello utente. */

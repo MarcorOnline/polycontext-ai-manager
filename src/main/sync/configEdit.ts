@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { tr } from '@shared/i18n'
@@ -6,7 +6,7 @@ import type { EditOp } from '@shared/types'
 import { normalize } from '../core/fsutil'
 import { unifiedDiff } from '../core/diff'
 import { applyDocOps, canon, checkWholeText, docFormat, DocEditError, getIn, parseDoc, type DocFormat, type DocOp } from './docEdit'
-import { checkConfigPath, hasSecrets, MASK, maskConfigText, maskValue, type ConfigScope } from './configFiles'
+import { checkConfigPath, checkRepoTarget, hasSecrets, MASK, maskConfigText, maskValue, type ConfigScope } from './configFiles'
 import type { BackupSession } from './store'
 
 /**
@@ -20,7 +20,8 @@ export interface FileEdit {
   path: string
   /** Dove si scrive davvero (attraverso junction e symlink). */
   real: string
-  format: DocFormat
+  repo?: string
+  format?: DocFormat
   kind: 'keys' | 'write' | 'delete'
   ops: DocOp[]
   /** kind write: il testo nuovo. */
@@ -125,11 +126,13 @@ const keyOps = new Set(['set', 'unset', 'push', 'pull'])
 /** Quello che il piano scriverà in un file, con il diff. Errore (con il perché) se non si può fare. */
 export async function planFileEdit(scope: ConfigScope, file: string, ops: EditOp[]): Promise<FileEdit | undefined> {
   const p = await checkConfigPath(scope, file, 'write')
-  const format = p.format!
-  const cur = await readReal(p.real)
-  const claudeJson = normalize(p.path) === normalize(scope.claudeJson)
-  const st = cur === undefined ? undefined : await fs.stat(p.real)
+  const format = p.format
+  const st = await fs.stat(p.real).catch(() => undefined)
   if (st?.isDirectory()) throw new DocEditError(tr(`${file} è una cartella`, `${file} is a folder`))
+  if (p.repo && st && st.size > 5_000_000) throw new DocEditError(tr('File troppo grande', 'File too large'))
+  const cur = await readReal(p.real)
+  if (p.repo && cur && /[\0\uFFFD]/.test(cur)) throw new DocEditError(tr('Serve un file di testo UTF-8', 'A UTF-8 text file is required'))
+  const claudeJson = normalize(p.path) === normalize(scope.claudeJson)
   const whole = ops.filter((o) => !keyOps.has(o.op))
   if (whole.length && (whole.length > 1 || ops.length > 1))
     throw new DocEditError(tr(`${file}: scrivi_file ed elimina_file valgono da soli, senza altre operazioni sullo stesso file`, `${file}: scrivi_file and elimina_file stand alone, without other operations on the same file`))
@@ -146,14 +149,16 @@ export async function planFileEdit(scope: ConfigScope, file: string, ops: EditOp
       )
     if (op.op === 'delete') {
       if (cur === undefined) return undefined
-      return { path: p.path, real: p.real, format, kind: 'delete', ops: [], keys: [], fp: textFp(cur), diff: unifiedDiff(mask(cur), ''), risky: riskOf(p.path, [], false), creates: false }
+      return { path: p.path, real: p.real, repo: p.repo, format, kind: 'delete', ops: [], keys: [], fp: textFp(cur), diff: unifiedDiff(mask(cur), ''), risky: riskOf(p.path, [], false), creates: false }
     }
     const text = (op as Extract<EditOp, { op: 'write' }>).text
-    checkWholeText(text, format)
+    if (p.repo && (text.includes('\0') || hasSecrets(text, format))) throw new DocEditError(tr('Il testo contiene dati binari o segreti', 'Text contains binary data or secrets'))
+    if (format) checkWholeText(text, format)
     if (cur === text) return undefined
-    const risky = format === 'md' ? riskOf(p.path, [], cur === undefined) : riskOf(p.path, changedKeys(cur === undefined ? {} : safeParse(cur, format), parseDoc(text, format)), cur === undefined)
-    return { path: p.path, real: p.real, format, kind: 'write', ops: [], text, keys: [], fp: textFp(cur), diff: unifiedDiff(mask(cur ?? ''), mask(text)), risky, creates: cur === undefined }
+    const risky = !format || format === 'md' ? riskOf(p.path, [], cur === undefined) : riskOf(p.path, changedKeys(cur === undefined ? {} : safeParse(cur, format), parseDoc(text, format)), cur === undefined)
+    return { path: p.path, real: p.real, repo: p.repo, format, kind: 'write', ops: [], text, keys: [], fp: textFp(cur), diff: unifiedDiff(mask(cur ?? ''), mask(text)), risky, creates: cur === undefined }
   }
+  if (!format) throw new DocEditError(tr('Per questo formato usa scrivi_file o elimina_file', 'Use scrivi_file or elimina_file for this format'))
   const docOps: DocOp[] = ops.map((o) => {
     if (o.op === 'write' || o.op === 'delete') throw new Error('unreachable')
     if ('value' in o && hasMask(o.value))
@@ -166,6 +171,7 @@ export async function planFileEdit(scope: ConfigScope, file: string, ops: EditOp
   return {
     path: p.path,
     real: p.real,
+    repo: p.repo,
     format,
     kind: 'keys',
     ops: docOps,
@@ -189,23 +195,24 @@ const hasMask = (v: unknown): boolean => (typeof v === 'string' ? v.includes(MAS
 
 /** L'impronta di adesso: se è diversa da quella dell'anteprima, il piano non si applica. */
 export async function fileEditFp(e: FileEdit): Promise<string> {
+  if (e.repo && !(await checkRepoTarget(e.repo, e.real).then(() => true, () => false))) return 'unsafe'
   const cur = await readReal(e.real).catch(() => 'illeggibile')
-  return e.kind === 'keys' ? keysFp(cur, e.format, e.keys) : textFp(cur)
+  return e.kind === 'keys' ? keysFp(cur, e.format!, e.keys) : textFp(cur)
 }
 
 /**
  * Scrive nel file reale. Con più collegamenti fisici (hardlink verso l'archivio) scrive al suo posto,
  * altrimenti con un file temporaneo e una rinomina, perché un'interruzione non lasci il file a metà.
  */
-export async function writeReal(real: string, text: string): Promise<void> {
+export async function writeReal(real: string, text: string, mode?: number): Promise<void> {
   await fs.mkdir(path.dirname(real), { recursive: true })
   const st = await fs.stat(real).catch(() => undefined)
   if (st && st.nlink > 1) {
     await fs.writeFile(real, text)
     return
   }
-  const tmp = `${real}.polycontext-${process.pid}.tmp`
-  await fs.writeFile(tmp, text)
+  const tmp = `${real}.polycontext-${randomUUID()}.tmp`
+  await fs.writeFile(tmp, text, { flag: 'wx', mode: mode ?? st?.mode })
   try {
     await fs.rename(tmp, real)
   } catch (e) {
@@ -216,26 +223,29 @@ export async function writeReal(real: string, text: string): Promise<void> {
 
 /** Applica la modifica dopo averne messo nel backup quello che cambia. Le chiavi si ricalcolano sul file di adesso. */
 export async function executeFileEdit(e: FileEdit, session: BackupSession): Promise<void> {
+  if (e.repo) await checkRepoTarget(e.repo, e.real)
   const cur = await readReal(e.real)
+  const file = e.repo ? e.real : e.path
   if (e.kind === 'delete') {
     if (cur === undefined) return
-    await session.keepValue(e.path, 'text', [], { text: cur })
+    await session.keepValue(file, 'text', [], { text: cur, repo: e.repo, mode: (await fs.stat(e.real)).mode & 0o777 })
     await fs.rm(e.real)
     return
   }
   if (e.kind === 'write') {
-    await session.keepValue(e.path, 'text', [], cur === undefined ? {} : { text: cur })
+    await session.keepValue(file, 'text', [], { repo: e.repo, text: cur })
     await writeReal(e.real, e.text!)
     return
   }
-  const next = applyDocOps(cur ?? '', e.format, e.ops)
+  const next = applyDocOps(cur ?? '', e.format!, e.ops)
   if (next === (cur ?? '')) return
-  if (cur === undefined) await session.keepAbsent(e.path)
+  if (cur === undefined && e.repo) await session.keepValue(file, 'text', [], { repo: e.repo })
+  else if (cur === undefined) await session.keepAbsent(file)
   else {
-    const doc = parseDoc(cur, e.format)
+    const doc = parseDoc(cur, e.format!)
     for (const k of e.keys) {
       const v = getIn(doc, k)
-      await session.keepValue(e.path, 'doc', k, v === undefined ? {} : { v })
+      await session.keepValue(file, 'doc', k, { repo: e.repo, v })
     }
   }
   await writeReal(e.real, next)
@@ -270,28 +280,30 @@ export async function docTextFp(file: string): Promise<string> {
 }
 
 /** Rimette una chiave com'era (value { v }) o la toglie (value assente), mettendo nel backup quella di adesso. */
-export async function restoreDocValue(file: string, key: string[], value: { v: unknown } | undefined, session: BackupSession): Promise<void> {
+export async function restoreDocValue(file: string, key: string[], value: { v: unknown } | undefined, session: BackupSession, repo?: string): Promise<void> {
+  if (repo) await checkRepoTarget(repo, file)
   const format = docFormat(file)
   if (!format) throw new DocEditError(tr('formato del file non riconosciuto', 'file format not recognized'))
   const real = await realPath(file)
   const cur = await readReal(real)
   if (cur === undefined && !value) return
   const now = cur === undefined ? undefined : getIn(parseDoc(cur, format), key)
-  await session.keepValue(file, 'doc', key, now === undefined ? {} : { v: now })
+  await session.keepValue(file, 'doc', key, { repo, v: now })
   const next = applyDocOps(cur ?? '', format, [value ? { op: 'set', key, value: value.v } : { op: 'unset', key }])
   if (next !== (cur ?? '')) await writeReal(real, next)
 }
 
 /** Rimette il file intero (text) o lo toglie (text assente), mettendo nel backup quello di adesso. */
-export async function restoreDocText(file: string, text: string | undefined, session: BackupSession): Promise<void> {
+export async function restoreDocText(file: string, text: string | undefined, session: BackupSession, repo?: string, mode?: number): Promise<void> {
+  if (repo) await checkRepoTarget(repo, file)
   const real = await realPath(file)
   const cur = await readReal(real)
-  await session.keepValue(file, 'text', [], cur === undefined ? {} : { text: cur })
+  await session.keepValue(file, 'text', [], { repo, text: cur, mode: cur === undefined ? undefined : (await fs.stat(real)).mode & 0o777 })
   if (text === undefined) {
     if (cur !== undefined) await fs.rm(real)
     return
   }
-  await writeReal(real, text)
+  await writeReal(real, text, mode)
 }
 
 /** Una riga per l'anteprima e il registro: cosa fa ogni operazione, con i valori segreti mascherati. */

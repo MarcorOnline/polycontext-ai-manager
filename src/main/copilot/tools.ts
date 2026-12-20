@@ -880,6 +880,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
       name: 'leggi_file',
       description: [
         "Legge un file di configurazione, o elenca una cartella, con i segreti mascherati (***). Percorsi ammessi: ~/.claude (settings.json, CLAUDE.md, skill, agenti, comandi, hook), ~/.claude.json, ~/.codex (config.toml, AGENTS.md, skill), ~/.agents, i profili di Orca (sola lettura) e, nei progetti dell'inventario, le cartelle .claude, .codex e .agents e i file .mcp.json, opencode.json, AGENTS.md e CLAUDE.md. Non si leggono chat, cronologie, log e credenziali.",
+        "Per gli altri file e cartelle di un progetto in panoramica (anche la radice, skills/, scripts/, hook, sorgenti e documentazione), chiama questo strumento sul percorso necessario: l’app chiede il consenso per quel singolo progetto nella chat aperta. Se negato non riprovare. Esclusi .git, credenziali, binari e collegamenti.",
         "Senza percorso restituisce le cartelle da cui partire. Con chiave legge solo quel valore (utile per ~/.claude.json, che è grande); i testi lunghi si leggono a pezzi con daRiga."
       ].join(' '),
       input: {
@@ -902,7 +903,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
       name: 'proponi_modifica',
       description: [
         "Prepara un piano che modifica file di configurazione, per quello che gli altri proponi_* non coprono (impostazioni, permessi, hook, istruzioni, server MCP di un progetto…): se esiste uno strumento specifico (interruttori, adozione, fine gestione, rimozione, regole, disinstallazione, installazione, riallineamento) usa quello.",
-        "Stessi percorsi di leggi_file, tranne i profili di Orca, che si leggono soltanto; file JSON, TOML, YAML e Markdown (del Markdown le chiavi sono quelle del frontmatter). Leggi prima il file con leggi_file.",
+        "Stessi percorsi di leggi_file, tranne i profili di Orca, che si leggono soltanto. JSON, TOML, YAML e Markdown (chiavi nel frontmatter). Nei progetti autorizzati anche script, hook, sorgenti e altri testi UTF-8 con scrivi_file o elimina_file, sempre con conferma del piano. Leggi prima con leggi_file.",
         "Operazioni: imposta (chiave = valore, crea le chiavi che mancano), togli_chiave, aggiungi_a_lista (se non c'è già), togli_da_lista, scrivi_file (il testo intero: file nuovi o da riscrivere, mai ~/.claude.json né file con segreti), elimina_file. Chiave: 'permissions.allow', o una lista se un nome contiene un punto (['projects', 'C:/x', 'allowedTools']).",
         "Le operazioni su chiavi cambiano solo quei valori: il resto del file, commenti e formattazione restano com'erano. Applicandolo si mettono prima nel backup le chiavi toccate o il file intero; si ripristina dalla vista Sincronizzazione. L'anteprima mostra il diff.",
         "I segreti li vedi come ***: non metterli mai nei valori. Un piano per richiesta; per un file, o operazioni su chiavi o una sola fra scrivi_file ed elimina_file."

@@ -11,11 +11,15 @@ import { docFormat, getIn, parseDoc, type DocFormat } from './docEdit'
 
 /**
  * I file di configurazione che il copilota può leggere (leggi_file) e modificare con un piano (proponi_modifica):
- * le cartelle che PolyContext scansiona, niente altro. Fuori restano le cronologie delle chat, i log, le credenziali
- * e i file che non sono testo di configurazione. I profili di Orca si leggono e basta.
+ * configurazioni note e, dopo il consenso nella chat, testi del singolo progetto. Fuori restano
+ * cronologie delle chat, log e credenziali. I profili di Orca si leggono e basta.
  */
 
+export type RepoAccess = (root: string, relativeFile: string) => Promise<boolean>
+
 export interface ConfigScope {
+  access?: RepoAccess
+  protectedRoots: string[]
   home: string
   claudeHome: string
   claudeJson: string
@@ -29,8 +33,10 @@ export interface ConfigScope {
   archive: string
 }
 
-export function configScope(paths: ResolvedPaths, projects: string[], archive: string): ConfigScope {
+export function configScope(paths: ResolvedPaths, projects: string[], archive: string, access?: RepoAccess): ConfigScope {
   return {
+    access,
+    protectedRoots: [paths.orca.root, ...Object.values(paths.tools ?? {})].filter((p): p is string => !!p),
     home: paths.home,
     claudeHome: paths.claude.home,
     claudeJson: paths.claude.stateJson,
@@ -75,6 +81,14 @@ const READ_EXT = new Set(['.json', '.jsonc', '.toml', '.yaml', '.yml', '.md', '.
 /** File di progetto ammessi (alla radice del progetto). */
 const PROJECT_FILES = ['.mcp.json', 'opencode.json', 'opencode.jsonc', 'AGENTS.md', 'CLAUDE.md']
 const PROJECT_DIRS = ['.claude', '.codex', '.agents']
+const REPO_EXT = new Set([...READ_EXT, '.bash', '.zsh', '.psm1', '.tsx', '.jsx', '.mts', '.cts', '.vue', '.svelte', '.html', '.css', '.scss', '.php', '.rb', '.go', '.rs', '.java', '.kt', '.cs', '.cpp', '.c', '.h', '.sql', '.ini', '.xml', '.rst', '.mdx'])
+const REPO_NAMES = new Set(['.gitignore', '.gitattributes', '.editorconfig', 'makefile', 'dockerfile'])
+
+function repoText(file: string): boolean {
+  const ext = path.extname(file).toLowerCase()
+  return REPO_EXT.has(ext) || REPO_NAMES.has(path.basename(file).toLowerCase()) ||
+    (!ext && /^(?:\.?githooks|hooks|\.husky)$/i.test(path.basename(path.dirname(file))) && /^[\w-]+$/.test(path.basename(file)))
+}
 
 const inside = (child: string, parent: string) => {
   const c = normalize(child)
@@ -106,6 +120,10 @@ function areaOf(scope: ConfigScope, abs: string): Area | undefined {
 function denied(area: Area, abs: string): string | undefined {
   const rel = path.relative(area.root, abs)
   const parts = rel ? rel.split(path.sep) : []
+  if (parts.some((s) => /^(?:\.git|\.svn|\.hg|\.ssh|\.aws|\.gnupg|\.cursor|\.copilot|\.gemini|\.opencode|node_modules|\.venv|secrets?|credentials?|chats?|history[._-].*|\.env.*)$/i.test(s) ||
+    /^(?:secrets?|credentials?|auth|oauth|tokens?|passwords?|service[-_]?account)(?:[._-]|$)/i.test(s) ||
+    /[:\x00-\x1f\u202a-\u202e\u2066-\u2069]|[. ]$/.test(s)))
+    return tr('percorso riservato o credenziali', 'restricted path or credentials')
   const bad = parts.find((s) => DENY_DIRS.has(s.toLowerCase()))
   if (bad) return tr(`la cartella ${bad} (chat, cronologie, log) non si legge`, `the ${bad} folder (chats, histories, logs) is not readable`)
   const base = path.basename(abs).toLowerCase()
@@ -130,6 +148,8 @@ async function realOf(abs: string): Promise<string> {
 }
 
 export interface ConfigPath {
+  /** Radice reale, solo per accessi estesi autorizzati nella chat. */
+  repo?: string
   /** Il percorso come l'ha dato l'agente, assoluto. */
   path: string
   /** Dove porta davvero (attraverso collegamenti). */
@@ -139,6 +159,49 @@ export interface ConfigPath {
   format?: DocFormat
 }
 
+/** Niente link, neppure interrotti, né alias a file esterni. Ripetuto prima di applicare e ripristinare. */
+export async function checkRepoTarget(root: string, file: string): Promise<void> {
+  const refused = () => new ConfigPathError(tr(`Percorso del progetto non sicuro: ${file}`, `Unsafe project path: ${file}`))
+  if (!inside(file, root) || normalize(await fs.realpath(root)) !== normalize(root)) throw refused()
+  let cur = root
+  for (const part of path.relative(root, file).split(path.sep).filter(Boolean)) {
+    cur = path.join(cur, part)
+    let st
+    try {
+      st = await fs.lstat(cur)
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw e
+    }
+    if (st.isSymbolicLink() || (!st.isDirectory() && (!st.isFile() || st.nlink > 1))) throw refused()
+    if (normalize(await fs.realpath(cur)) !== normalize(cur)) throw refused()
+  }
+}
+
+function projectOf(scope: ConfigScope, abs: string): string | undefined {
+  return scope.projects.filter((p) => inside(abs, p)).sort((a, b) => b.length - a.length)[0]
+}
+
+async function repoPath(scope: ConfigScope, project: string, abs: string, mode: 'read' | 'write' | 'list'): Promise<ConfigPath> {
+  const root = await fs.realpath(project)
+  const protectedRoots = [scope.claudeHome, scope.codexHome, scope.agentsHome, ...scope.orcaHomes, ...scope.protectedRoots, scope.archive]
+  if (inside(scope.home, root) || root === path.parse(root).root || protectedRoots.some((p) => p && (inside(root, p) || inside(p, root))) ||
+      (await fs.lstat(project)).isSymbolicLink() ||
+      /[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(root)) throw new ConfigPathError(outside(abs))
+  const rel = path.relative(project, abs)
+  const real = path.join(root, rel)
+  const area = { root: project, label: tr(`progetto ${path.basename(project)}`, `project ${path.basename(project)}`), readonly: false }
+  const why = denied(area, abs)
+  if (why) throw new ConfigPathError(`${abs}: ${why}`)
+  if (mode === 'write' && !repoText(real)) throw new ConfigPathError(tr('Formato non supportato per il progetto', 'Unsupported project file type'))
+  if (!(await scope.access?.(root, rel || '.')))
+    throw new ConfigPathError(tr(`Accesso non autorizzato a ${project}. Non riprovare in questo turno.`, `Access to ${project} was not granted. Do not retry this turn.`))
+  await checkRepoTarget(root, real)
+  if (mode === 'read' && !repoText(real) && !(await fs.stat(real).catch(() => undefined))?.isDirectory())
+    throw new ConfigPathError(tr('Formato non supportato per il progetto', 'Unsupported project file type'))
+  return { path: abs, real, repo: root, area: area.label, readonly: false, format: docFormat(abs) }
+}
+
 /** Controlla un percorso: dentro le cartelle ammesse, fuori da chat e credenziali, e anche dove porta davvero. */
 export async function checkConfigPath(scope: ConfigScope, input: string, mode: 'read' | 'write' | 'list'): Promise<ConfigPath> {
   const raw = input.trim().replace(/^["']|["']$/g, '')
@@ -146,13 +209,23 @@ export async function checkConfigPath(scope: ConfigScope, input: string, mode: '
   if (!path.isAbsolute(expanded)) throw new ConfigPathError(tr(`"${input}": serve un percorso assoluto o che comincia con ~/`, `"${input}": an absolute path or one starting with ~/ is required`))
   const abs = path.resolve(expanded)
   const area = areaOf(scope, abs)
+  if (scope.access && (!area || (area.project && mode === 'write' && !docFormat(abs)))) {
+    const project = projectOf(scope, abs)
+    if (project) return repoPath(scope, project, abs, mode)
+  }
   if (!area) throw new ConfigPathError(outside(input))
   const why = denied(area, abs)
   if (why) throw new ConfigPathError(`${input}: ${why}`)
   const real = await realOf(abs)
   if (normalize(real) !== normalize(abs)) {
     const ra = areaOf(scope, real)
-    const ok = (ra && !denied(ra, real)) || inside(real, scope.archive) || (area.project && inside(real, area.project))
+    // Per esempio .claude/skills -> ../skills. Valida e autorizza la destinazione
+    // come per l'accesso diretto, anche se il percorso di partenza è di configurazione.
+    if (!ra && scope.access && area.project && inside(real, area.project) && !inside(real, scope.archive)) {
+      const target = await repoPath(scope, projectOf(scope, real)!, real, mode)
+      return { ...target, path: abs }
+    }
+    const ok = ra ? !denied(ra, real) : inside(real, scope.archive) || (area.project && inside(real, area.project) && !denied({ ...area, root: area.project }, real))
     if (!ok) throw new ConfigPathError(tr(`${input} porta fuori dalle cartelle di configurazione (${real})`, `${input} leads outside the configuration folders (${real})`))
     if (ra?.readonly && mode === 'write') throw new ConfigPathError(tr(`${input} porta in un profilo di Orca, che PolyContext non modifica`, `${input} leads into an Orca profile, which PolyContext does not modify`))
   }
@@ -217,7 +290,7 @@ function secretStrings(doc: unknown): string[] {
 }
 
 /** Righe chiave = valore o chiave: valore con una chiave sensibile, per i testi che non si riescono a leggere. */
-const LINE_SECRET = /^(\s*["']?([\w.-]*(?:key|token|secret|pass|pwd|auth|bearer|cookie|credential|private)[\w.-]*)["']?\s*[:=]\s*)(["']?)([^"'\s#,]{4,})\3/gim
+const LINE_SECRET = /^(\s*(?:export\s+)?(?:(?:const|let|var|set)\s+)?\$?["']?([\w.-]*(?:key|token|secret|pass|pwd|auth|bearer|cookie|credential|private)[\w.-]*)["']?\s*[:=]\s*)(["']?)([^"'\s#,]{4,})\3/gim
 const maskLines = (text: string) => text.replace(LINE_SECRET, (m, a: string, key: string, q: string, v: string) => (!sensitive(key) || VAR_REF.test(v) ? m : `${a}${q}${MASK}${q}`))
 
 /** Il testo con i segreti mascherati (***): valori per chiave, env e header, più i formati noti di token. */
@@ -339,25 +412,20 @@ export async function configRoots(scope: ConfigScope): Promise<Record<string, un
     },
     profiliOrca: scope.orcaHomes,
     progetti: projects,
-    nota: 'Si leggono file e cartelle sotto questi percorsi (nei progetti solo quelli elencati), segreti mascherati con ***. Fuori: chat, cronologie, log, credenziali.'
+    nota: 'Configurazioni accessibili direttamente. Per altri file di testo dei progetti in panoramica, usa leggi_file sul percorso: si apre la richiesta di accesso. Segreti mascherati con ***. Fuori: chat, cronologie, log, credenziali e .git.'
   }
 }
 
 export async function readConfig(scope: ConfigScope, input: string, opts: { key?: string[]; fromLine?: number } = {}): Promise<ConfigRead> {
-  const st0 = await (async () => {
-    const abs = path.resolve(expandHome(input.trim(), scope.home))
-    return fs.stat(abs).catch(() => undefined)
-  })()
-  if (st0?.isDirectory()) {
-    const p = await checkConfigPath(scope, input, 'list')
-    return listDir(scope, p)
-  }
-  const p = await checkConfigPath(scope, input, 'read')
+  const p = await checkConfigPath(scope, input, 'list')
   const st = await fs.stat(p.real).catch(() => undefined)
   if (!st) throw new ConfigPathError(tr(`${input} non esiste`, `${input} does not exist`))
+  if (st.isDirectory()) return listDir(scope, p)
+  if (!st.isFile() || !(p.repo ? repoText(p.real) : READ_EXT.has(path.extname(p.path).toLowerCase())))
+    throw new ConfigPathError(tr(`${input}: formato non supportato`, `${input}: unsupported file type`))
   if (st.size > 5_000_000) throw new ConfigPathError(tr(`${input} è troppo grande (${Math.round(st.size / 1e6)} MB)`, `${input} is too large (${Math.round(st.size / 1e6)} MB)`))
   const buf = await fs.readFile(p.real)
-  if (buf.subarray(0, 8000).includes(0)) throw new ConfigPathError(tr(`${input} non è un file di testo`, `${input} is not a text file`))
+  if (buf.includes(0)) throw new ConfigPathError(tr(`${input} non è un file di testo`, `${input} is not a text file`))
   const text = buf.toString('utf8')
   const claudeJson = normalize(p.path) === normalize(scope.claudeJson)
   const head = { percorso: p.path, ...(normalize(p.real) !== normalize(p.path) ? { percorsoReale: p.real } : {}), area: p.area, ...(p.readonly ? { solaLettura: true } : {}), ...(p.format ? { formato: p.format } : {}) }
@@ -394,8 +462,8 @@ async function listDir(scope: ConfigScope, p: ConfigPath): Promise<ConfigRead> {
   let hidden = 0
   for (const e of ents.sort((a, b) => a.name.localeCompare(b.name))) {
     const child = path.join(p.path, e.name)
-    const area = areaOf(scope, child)
-    if (!area || denied(area, child)) {
+    const area = p.repo ? { root: p.repo, label: p.area, readonly: false } : areaOf(scope, child)
+    if (!area || denied(area, p.repo ? path.join(p.real, e.name) : child) || (p.repo && e.isSymbolicLink())) {
       hidden++
       continue
     }

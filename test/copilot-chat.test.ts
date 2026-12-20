@@ -172,6 +172,52 @@ describe('copilota: Claude Code installato', () => {
     expect(out.state()).toMatchObject({ status: 'unavailable', fix: 'login' })
   })
 
+  it('il consenso vale per un progetto e la sola chat aperta, anche con letture parallele', async () => {
+    const prompts: string[] = []
+    const { copilot } = make(() => [init()], {
+      confirmRepo: async (root) => {
+        prompts.push(root)
+        return root === 'a'
+      }
+    })
+    await ready(copilot)
+    expect(await copilot.repoAccess()('a', '.')).toBe(false)
+    await copilot.setOptions('claude-opus-5-5', 'high')
+    await copilot.say('leggi le skill')
+    const access = copilot.repoAccess()
+    expect(await Promise.all([access('a', 'skills'), access('a', 'scripts')])).toEqual([true, true])
+    expect(await access('b', '.')).toBe(false)
+    expect(await access('b', 'skills')).toBe(false)
+    expect(prompts).toEqual(['a', 'b'])
+    await copilot.stop()
+    expect(await copilot.repoAccess()('a', 'skills')).toBe(false)
+    expect(await copilot.repoAccess(true)('a', 'skills')).toBe(true)
+    await copilot.say('continua')
+    expect(await copilot.repoAccess()('a', 'README.md')).toBe(true)
+    expect(prompts).toEqual(['a', 'b'])
+    await copilot.stop()
+    copilot.reset()
+    copilot.resume(copilot.history()[0].id)
+    await copilot.say('rileggi')
+    expect(await copilot.repoAccess()('a', '.')).toBe(true)
+    expect(prompts).toEqual(['a', 'b', 'a'])
+    copilot.close()
+  })
+
+  it('una conferma arrivata dopo il cambio di chat non concede accesso', async () => {
+    let answer!: (result: boolean) => void
+    const { copilot } = make(() => [init()], { confirmRepo: () => new Promise(resolve => { answer = resolve }) })
+    await ready(copilot)
+    await copilot.setOptions('claude-opus-5-5', 'high')
+    await copilot.say('leggi')
+    const pending = copilot.repoAccess()('a', 'skills')
+    copilot.reset()
+    answer(true)
+    expect(await pending).toBe(false)
+    expect(await copilot.repoAccess()('a', 'skills')).toBe(false)
+    copilot.close()
+  })
+
   it('state(peek) non cerca Claude Code', () => {
     let probed = 0
     const { copilot } = make(undefined, { probe: async () => (probed++, BIN) })

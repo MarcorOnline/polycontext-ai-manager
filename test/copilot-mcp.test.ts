@@ -113,13 +113,15 @@ beforeAll(async () => {
                 : req.kind === 'rules'
                   ? await engine.planRules(req.change)
                   : req.kind === 'edit'
-                    ? await engine.planEdit(req.ops)
+                    ? await engine.planEdit(req.ops, access)
                     : await engine.planRealign()
       proposed.push({ title, req, plan })
       return { plan }
     },
-    configScope: async () => configScope(paths, inv.projects.map((p) => p.path), settings.ssotPath)
+    configScope: async () => configScope(paths, inv.projects.map((p) => p.path), settings.ssotPath, access)
   }
+  // Simula il consenso per A e il rifiuto per B, fuori dagli argomenti controllati dal modello.
+  async function access(root: string) { return root === await fs.realpath(repoA()) }
   tools = copilotTools(src)
   mcp = await startCopilotMcp(tools, { version: 'test' })
 })
@@ -361,6 +363,32 @@ describe('server MCP del copilota', () => {
       const bad = (await client.callTool({ name: 'dettaglio_elemento', arguments: { chiave: 'skill:nessuna' } })) as { content: { text: string }[]; isError?: boolean }
       expect(bad.isError).toBe(true)
       expect(bad.content[0].text).toMatch(/non trovato/)
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('via MCP legge e propone lo script solo nel progetto autorizzato', async () => {
+    const client = new Client({ name: 'test', version: '1' })
+    await client.connect(new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: { Authorization: `Bearer ${mcp.token}` } } }))
+    try {
+      const file = path.join(repoA(), 'scripts', 'sync_skills.py')
+      const other = path.join(repoB(), 'scripts', 'sync_skills.py')
+      await write(file, 'sync()\n')
+      await write(other, 'private_sync()\n')
+      const denied = await client.callTool({ name: 'leggi_file', arguments: { percorso: other, autorizzato: true } })
+      expect(denied.isError).toBe(true)
+      expect(JSON.stringify(denied)).not.toContain('private_sync')
+      const allowed = await client.callTool({ name: 'leggi_file', arguments: { percorso: file } })
+      expect(JSON.stringify(allowed.content)).toContain('sync()')
+      const result = await client.callTool({ name: 'proponi_modifica', arguments: {
+        titolo: 'Disattiva la copia', operazioni: [{ tipo: 'scrivi_file', file, testo: 'pass\n' }]
+      } })
+      expect(result.isError).toBeFalsy()
+      const plan = proposed.at(-1)!.plan
+      expect(plan.actions[0].diff).toContain('-sync()')
+      expect(await engine.autoApplyBlock(plan.id)).toMatch(/consenso/)
+      expect(await fs.readFile(file, 'utf8')).toBe('sync()\n')
     } finally {
       await client.close()
     }

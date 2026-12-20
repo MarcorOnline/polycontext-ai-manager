@@ -80,7 +80,7 @@ const PLAN_TITLE: Record<SyncPlan['kind'], string> = {
   rules: tr('Regole dei suggerimenti', 'Suggestion rules'),
   remove: tr('Rimuovi dalle app', 'Remove from the apps'),
   install: tr('Installa skill', 'Install skills'),
-  edit: tr('Modifica file di configurazione', 'Change configuration files')
+  edit: tr('Modifica file', 'Edit files')
 }
 
 interface Draft {

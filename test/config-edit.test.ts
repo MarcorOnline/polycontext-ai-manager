@@ -190,6 +190,101 @@ describe('percorsi che il copilota legge e modifica', () => {
   })
 })
 
+describe('accesso esteso al progetto', () => {
+  const consent = async (root: string) => root === await fs.realpath(repo())
+  const authorized = () => ({ ...scope, access: consent })
+
+  it('chiede solo per i progetti dell’inventario e rispetta il rifiuto', async () => {
+    const asked: string[] = []
+    const access = async (_root: string, file: string) => { asked.push(file); return false }
+    const s = { ...scope, access }
+    await readConfig(s, path.join(repo(), 'CLAUDE.md'))
+    await expect(readConfig(s, path.join(outside(), 'altro.md'))).rejects.toThrow(/fuori/)
+    for (const name of ['.git/config', '.env.json', 'credentials.json', 'logs/x.md', 'sessions/x.md', '.ssh/key.md'])
+      await expect(readConfig(s, path.join(repo(), name))).rejects.toThrow()
+    expect(asked).toEqual([])
+    const file = path.join(repo(), 'README.md')
+    await expect(readConfig(s, file)).rejects.toThrow(/non autorizzato/)
+    expect((await engine.planEdit([{ op: 'delete', file }], access)).actions).toHaveLength(0)
+    expect(asked).toEqual(['README.md', 'README.md'])
+    const mixed = await engine.planEdit([{ op: 'delete', file }, { op: 'write', file: path.join(repo(), 'CLAUDE.md'), text: '# New' }], access)
+    expect(await engine.autoApplyBlock(mixed.id)).toMatch(/consenso/)
+    await expect(readConfig(authorized(), path.join(tracked(), 'README.md'))).rejects.toThrow(/non autorizzato/)
+    await expect(readConfig({ ...s, projects: [home] }, path.join(home, 'README.md'))).rejects.toThrow(/fuori/)
+  })
+
+  it('legge e propone skill, script e hook, solo Applica scrive e il backup ripristina', async () => {
+    const file = path.join(repo(), 'scripts', 'sync_skills.py')
+    const skill = path.join(repo(), 'skills', 'local', 'SKILL.md')
+    const hook = path.join(repo(), '.githooks', 'pre-commit')
+    const config = path.join(repo(), 'scripts', 'prefs.json')
+    await write(file, 'sync()\n')
+    await write(skill, '# Local\n')
+    await write(config, '{"sync":true}')
+    await write(path.join(repo(), '.env.json'), '{}')
+    const root = await readConfig(authorized(), repo())
+    expect(root.voci).toContain('scripts/')
+    expect(root.voci).not.toContain('.env.json')
+    expect((await readConfig(authorized(), file)).testo).toBe('sync()\n')
+    const ops: EditOp[] = [
+      { op: 'write', file, text: 'pass\n' },
+      { op: 'delete', file: skill },
+      { op: 'write', file: hook, text: '#!/bin/sh\nexit 0\n' },
+      { op: 'set', file: config, key: ['sync'], value: false }
+    ]
+    expect((await engine.planEdit(ops)).actions).toHaveLength(0)
+    const p = await engine.planEdit(ops, consent)
+    expect(p.warnings).toEqual([])
+    expect(p.actions).toHaveLength(4)
+    expect(p.actions[0].diff).toContain('-sync()')
+    expect(await engine.autoApplyBlock(p.id)).toMatch(/consenso/)
+    expect(await read(file)).toBe('sync()\n')
+    const r = await engine.apply(p.id, p.actions.map(a => a.id))
+    expect(r.applied).toBe(4)
+    expect(await read(file)).toBe('pass\n')
+    await expect(read(skill)).rejects.toThrow()
+    expect(await read(hook)).toContain('exit 0')
+    expect(JSON.parse(await read(config))).toEqual({ sync: false })
+    const back = await engine.planRestore(r.backupId!)
+    expect((await engine.apply(back.id, back.actions.map(a => a.id))).applied).toBe(4)
+    expect(await read(file)).toBe('sync()\n')
+    expect(await read(skill)).toBe('# Local\n')
+    expect(JSON.parse(await read(config))).toEqual({ sync: true })
+    await expect(read(hook)).rejects.toThrow()
+  })
+
+  it('il collegamento .claude/skills non aggira il consenso sulla cartella skills', async () => {
+    const skills = path.join(repo(), 'skills')
+    const link = path.join(repo(), '.claude', 'skills')
+    await write(path.join(skills, 'linked-skill', 'SKILL.md'), '# Skill')
+    await fs.symlink(skills, link, dirLinkType)
+    const file = path.join(link, 'linked-skill', 'SKILL.md')
+    await expect(readConfig({ ...scope, access: async () => false }, file)).rejects.toThrow(/non autorizzato/)
+    expect((await readConfig(authorized(), file)).testo).toBe('# Skill')
+    const plan = await engine.planEdit([{ op: 'delete', file }], consent)
+    expect(await engine.autoApplyBlock(plan.id)).toMatch(/consenso/)
+  })
+
+  it('esclude link, segreti e binari e ricontrolla le cartelle dopo il consenso', async () => {
+    const link = path.join(repo(), 'linked')
+    const file = path.join(link, 'new.py')
+    const p = await engine.planEdit([{ op: 'write', file, text: 'pass' }], consent)
+    await fs.symlink(outside(), link, dirLinkType)
+    await expect(readConfig(authorized(), path.join(link, 'segreto.json'))).rejects.toThrow(/sicuro/)
+    expect((await engine.apply(p.id, [p.actions[0].id])).skipped).toHaveLength(1)
+    await expect(read(path.join(outside(), 'new.py'))).rejects.toThrow()
+    const hard = path.join(repo(), 'hard.json')
+    await fs.link(path.join(outside(), 'segreto.json'), hard)
+    await expect(readConfig(authorized(), hard)).rejects.toThrow(/sicuro/)
+    const script = path.join(repo(), 'scripts', 'special.py')
+    await write(script, 'API_KEY = "abcdefghijk"\n')
+    expect((await readConfig(authorized(), script)).testo).not.toContain('abcdefghijk')
+    expect((await engine.planEdit([{ op: 'delete', file: script }], consent)).actions).toHaveLength(0)
+    await write(script, 'a\0b')
+    expect((await engine.planEdit([{ op: 'delete', file: script }], consent)).actions).toHaveLength(0)
+  })
+})
+
 describe('piani di modifica: anteprima, backup, ripristino', () => {
   const plan = (ops: EditOp[]) => engine.planEdit(ops)
   const settingsFile = () => path.join(home, '.claude', 'settings.json')

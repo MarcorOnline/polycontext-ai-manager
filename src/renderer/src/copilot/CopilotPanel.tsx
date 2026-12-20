@@ -373,7 +373,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
                   : tr('Puoi controllare ogni piano prima di applicarlo.', 'You can review each plan before applying it.')}</p>
                 <details>
                   <summary>{tr('A quali dati accede Poly?', 'What can Poly access?')}</summary>
-                  {tr('Leggo l’inventario e le configurazioni con i segreti mascherati. Posso cercare sul web. Per le modifiche ti mostro il piano e le differenze.', 'I read the inventory and configuration files with secrets masked. I can search the web. For changes, I show you the plan and the diff.')}
+                  {tr('Leggo l’inventario e le configurazioni con i segreti mascherati. Posso cercare sul web. Per gli altri file di un progetto ti chiedo accesso per questa chat. Ti mostro le differenze e scegli tu cosa applicare.', 'I read the inventory and configuration files with secrets masked. I can search the web. For other project files, I ask for access for this chat. I show you the diff and you choose what to apply.')}
                 </details>
                 {!examples && starters.length > 0 && <h3>{tr('Scegli una domanda da personalizzare', 'Pick a question to edit')}</h3>}
                 <div className="cp-starters">

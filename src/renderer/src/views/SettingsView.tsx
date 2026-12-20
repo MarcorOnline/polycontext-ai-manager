@@ -195,8 +195,8 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
         <h2>{tr('Poly · Assistente AI', 'Poly · AI Assistant')}</h2>
         <p className="muted small">
           {tr(
-            'L’assistente AI usa il Claude Code o il Codex installato su questo computer, con il tuo accesso e il tuo abbonamento: nessuna chiave API. Lavora isolato, senza le tue impostazioni, skill, plugin, hook o server MCP: legge i dati di PolyContext e i file di configurazione (~/.claude, ~/.codex, ~/.agents, i profili di Orca e quelli dei progetti, con i segreti mascherati) e può cercare sul web. Non scrive da sé: le modifiche arrivano come piani, con il diff e il backup, ripristinabili dalla vista Sincronizzazione.',
-            'The AI assistant uses the Claude Code or Codex installed on this computer, with your login and your subscription: no API keys. It works in isolation, without your settings, skills, plugins, hooks or MCP servers: it reads PolyContext data and the configuration files (~/.claude, ~/.codex, ~/.agents, the Orca profiles and the project ones, with secrets masked) and can search the web. It doesn’t write on its own: changes come as plans, with the diff and a backup, which can be restored from the Sync view.'
+            'Poly usa Claude Code o Codex con il tuo abbonamento, senza chiavi API. Lavora in isolamento, legge i dati di PolyContext e i file di configurazione con i segreti mascherati e può cercare sul web. Per leggere altri file di un progetto ti chiede il permesso, valido solo per quel progetto e per la chat aperta. Per modificarli ti mostra le differenze e aspetta che tu prema Applica. Puoi ripristinare il backup da Sincronizzazione.',
+            'Poly uses Claude Code or Codex with your subscription, without API keys. It works in isolation, reads PolyContext data and configuration files with secrets masked, and can search the web. For other project files, Poly asks for access to that project for the open chat only. It shows you the changes and waits for you to click Apply. You can restore the backup from Sync.'
           )}
         </p>
         <div className="form">
