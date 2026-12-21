@@ -9,6 +9,10 @@
 Vedi cosa carica ogni assistente AI, quanto contesto costa e dove ci sono copie doppie.
 Poi allinea tutto con un clic, con l'anteprima e il backup.
 
+> «Praticamente è il CCleaner dell'AI.»
+>
+> *— Un collega che è riuscito a spiegare PolyContext meglio di me.*
+
 [![Release](https://img.shields.io/github/v/release/MarcorOnline/polycontext-ai-manager?include_prereleases&label=release)](https://github.com/MarcorOnline/polycontext-ai-manager/releases)
 ![Piattaforma](https://img.shields.io/badge/piattaforma-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-4f6ef7)
 ![Electron](https://img.shields.io/badge/Electron-45-47848f?logo=electron&logoColor=white)
@@ -176,4 +180,6 @@ Architettura e scelte di progetto sono in [`docs/ARCHITECTURE.md`](docs/ARCHITEC
 
 <div align="center">
 <sub>PolyContext è un progetto indipendente, non affiliato ad Anthropic, OpenAI o Orca.</sub>
+<br />
+<sub>CCleaner è un marchio di Gen Digital Inc. o delle sue affiliate. PolyContext non è affiliato ai titolari del marchio CCleaner né da loro sponsorizzato.</sub>
 </div>
