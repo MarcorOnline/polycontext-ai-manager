@@ -96,6 +96,7 @@ const EXEC_KEYS = new Set([
   'projects',
   'trust_level',
   'command',
+  'commandwindows',
   'args',
   'additionaldirectories',
   'defaultmode'
@@ -115,7 +116,7 @@ function riskOf(file: string, keys: string[][], creates: boolean): string | unde
   const exec = keys.find((k) => k.some((x) => EXEC_KEYS.has(x.toLowerCase())))
   if (exec) return tr(`tocca ${exec.join('.')}, che esegue comandi, dà permessi o aggiunge server e plugin`, `touches ${exec.join('.')}, which runs commands, grants permissions or adds servers and plugins`)
   const parts = normalize(file).split(path.sep)
-  if (parts.includes('hooks')) return tr('è uno degli hook, che eseguono comandi', 'it is one of the hooks, which run commands')
+  if (parts.includes('hooks') || path.basename(file).toLowerCase() === 'hooks.json') return tr('è uno degli hook, che eseguono comandi', 'it is one of the hooks, which run commands')
   if (creates && path.basename(file).toLowerCase() === 'skill.md') return tr('crea una skill nuova', 'creates a new skill')
   if (parts.includes('commands') || (parts.includes('agents') && path.basename(file).toLowerCase() !== 'agents.md')) return tr('è un comando o un subagente, che possono avere permessi propri', 'it is a command or a subagent, which can have their own permissions')
   return undefined

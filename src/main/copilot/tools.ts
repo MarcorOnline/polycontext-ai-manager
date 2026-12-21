@@ -150,6 +150,7 @@ function planReply({ plan, applied, notAuto }: ProposeResult) {
     piano: 'pronto in anteprima nella chat: l\'utente sceglie le operazioni e lo applica, lo scarta o lo rigenera. Non è ancora applicato.',
     operazioni: plan.actions.slice(0, 40).map((a) => a.detail),
     ...(plan.actions.length > 40 ? { altre: plan.actions.length - 40 } : {}),
+    ...(plan.referenceRepo ? { compatibilita: plan.items?.slice(0, 40).map(i => [i.key, i.reason]) } : {}),
     conBackup: plan.actions.filter((a) => a.backup).length,
     ...(plan.warnings.length ? { avvisi: plan.warnings } : {}),
     ...(plan.notes?.length ? { effetto: plan.notes } : {}),
@@ -610,7 +611,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
     },
     {
       name: 'proponi_skill_codex',
-      description: 'Collega a Codex per la sola repo le skill attive di claude.ai, dei plugin @synced e di Blueprints. Prevale la variante locale. Esclude nomi già presenti in Codex e controlla la sonda. Senza nomi riallinea tutti i riferimenti. Con rimuovi scollega solo quelli di Poly. Sempre con anteprima e clic.',
+      description: 'Collega a Codex per la sola repo le skill attive di claude.ai, dei plugin @synced e di Blueprints. Prevale la variante locale. Esclude nomi già presenti in Codex e controlla la sonda. Senza nomi Poly Bridge analizza anche gli hook e propone a parte i validatori compatibili per tutta la repo. Con rimuovi scollega solo quelli di Poly. Sempre con anteprima e clic.',
       input: {
         ...planFields,
         progetto: z.string(),

@@ -1,8 +1,10 @@
 import { promises as fs } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { defaultChecks, riskyChecked } from '../src/shared/plans'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { Settings, SkillProbeResult, SyncPlan } from '../src/shared/types'
+import type { McpProfileResult, Settings, SkillProbeResult, SyncPlan } from '../src/shared/types'
 import { installedPlugins } from '../src/main/sync/plugins'
 import { skillMatrix } from '../src/shared/skillProbe'
 import { DEFAULT_SETTINGS } from '../src/main/core/settings'
@@ -17,6 +19,7 @@ let settings: Settings
 let paths: ResolvedPaths
 let engine: SyncEngine
 let probes: SkillProbeResult[]
+let profiles: McpProfileResult[]
 const ids = (p: SyncPlan) => p.actions.map(a => a.id)
 const H = {
   root: () => path.join(home, 'polycontext'),
@@ -36,8 +39,9 @@ beforeEach(async () => {
     machine: { claudeManaged: [], codex: [] }
   }
   for (const dir of [H.c(), H.d()]) await fs.mkdir(path.join(dir, '.git', 'info'), { recursive: true })
+  profiles = []
   probes = []
-  engine = new SyncEngine({ userData: path.join(home, 'userData'), getSettings: () => settings, getProjects: () => [H.c(), H.d()], getPaths: async () => paths, getProbes: () => probes })
+  engine = new SyncEngine({ userData: path.join(home, 'userData'), getSettings: () => settings, getProjects: () => [H.c(), H.d()], getPaths: async () => paths, getProbes: () => probes, getProfiles: () => profiles })
   await engine.init()
 })
 
@@ -76,13 +80,153 @@ describe('Inventario per agente', () => {
   const dest = (name: string) => path.join(H.c(), '.agents', 'skills', name)
   const apply = (p: SyncPlan) => engine.apply(p.id, ids(p))
 
+  const migration = 'p="$' + '{CLAUDE_PLUGIN_ROOT}"; case "$p" in */plugins/cache/company/*) echo "migrate";; esac; exit 0'
+  const setupHook = async () => {
+    const dir = await synced()
+    const file = path.join(dir, 'hooks', 'hooks.json')
+    const script = path.join(dir, 'scripts', 'check.py')
+    await fs.mkdir(path.dirname(script))
+    await fs.writeFile(script, [
+      'import json, sys, pathlib',
+      'f = pathlib.Path(json.load(sys.stdin)["tool_input"]["file_path"])',
+      'print(f.name, file=sys.stderr)',
+      'sys.exit(2 if f.read_text() == "bad" else 0)'
+    ].join('\n'))
+    const handler = { type: 'command', command: 'python "$' + '{CLAUDE_PLUGIN_ROOT}/scripts/check.py" hook', timeout: 10 }
+    const group = { matcher: 'Edit|Write|MultiEdit', hooks: [handler] }
+    await json(file, { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: migration }] }], PostToolUse: [group] } })
+    return { file, script, group, handler, target: path.join(H.c(), '.codex', 'hooks.json') }
+  }
+
+  it('Poly Bridge adatta domande, shell e MCP, rivaluta la stessa sorgente quando cambia', async () => {
+    const dir = await synced()
+    const file = path.join(dir, 'skills', 'doc', 'SKILL.md')
+    await fs.appendFile(file, '\nAskUserQuestion · bash run.sh · mcp__plugin_wiki_wiki__readPage')
+    const plan = await engine.planReferences(H.c(), ['doc'])
+    expect(plan.items?.[0]).toMatchObject({ checked: false, reason: expect.stringContaining('wiki/readPage ?') })
+    expect((await apply(plan)).failed).toEqual([])
+    const text = await fs.readFile(path.join(dest('doc'), 'SKILL.md'), 'utf8')
+    expect(text).toContain('ask in chat')
+    expect(text).toContain('look up readPage')
+    expect(text).toContain('bash scripts')
+    expect(text).not.toContain('bash run.sh')
+    await fs.appendFile(file, '\npython check.py')
+    expect((await inventory()).projects.find(p => p.path === H.c())?.staleReferences).toEqual(['doc'])
+    expect((await engine.planReferences(H.c(), ['doc'])).items?.[0].reason).toContain('python')
+  })
+
+  it('include il servizio inline una sola volta e segnala la dipendenza di plugin', async () => {
+    const dir = await synced()
+    const mcpServers = { wiki: { url: 'https://example.test' } }
+    await json(path.join(dir, '.claude-plugin', 'plugin.json'), { name: 'team', mcpServers })
+    await json(path.join(dir, '.mcp.json'), { mcpServers })
+    expect((await inventory()).instances.filter(i => i.name === 'wiki')).toHaveLength(1)
+    expect((await engine.planReferences(H.c())).items?.[0].reason).toContain('MCP wiki ?')
+  })
+
+  it('propone solo operazioni MCP misurate sul server attivo, mai credenziali', async () => {
+    const dir = await synced()
+    await fs.appendFile(path.join(dir, 'skills', 'doc', 'SKILL.md'), '\nmcp__plugin_wiki_wiki__readPage mcp__wiki__editPage')
+    await fs.mkdir(paths.codex.home, { recursive: true })
+    await fs.writeFile(path.join(paths.codex.home, 'config.toml'), '[mcp_servers.wiki]\nurl="https://example.test"\nhttp_headers={Authorization="PrivateFixture"}')
+    const server = (await inventory()).instances.find(i => i.kind === 'mcp' && i.name === 'wiki')!
+    const weight = { openai: 1, claude: 1, claudeExact: false }
+    profiles.push({ configHash: server.mcpConfigHash!, serverName: 'wiki', ok: true, profiledAt: '', durationMs: 1, promptsCount: 0, total: weight, tools: [{ name: 'readPage', weight }] })
+    const plan = await engine.planReferences(H.c(), ['doc'])
+    expect(plan.items?.[0].reason).toContain('wiki/readPage · profilato')
+    expect(plan.items?.[0].reason).toContain('wiki/editPage ?')
+    expect((await apply(plan)).failed).toEqual([])
+    const text = await fs.readFile(path.join(dest('doc'), 'SKILL.md'), 'utf8')
+    expect(text).toContain('→ mcp__wiki__readPage')
+    expect(text).not.toContain('PrivateFixture')
+  })
+
+  it('distingue un plugin nativo con hook di migrazione e rispetta il manifesto Codex', async () => {
+    await setupHook()
+    const root = path.join(paths.codex.home, 'plugins', 'cache', 'org', 'team', '1')
+    await json(path.join(root, 'hooks', 'hooks.json'), { hooks: { SessionStart: [{ hooks: [{ command: migration }] }] } })
+    await create(path.join(root, 'skills'), 'doc')
+    await fs.writeFile(path.join(paths.codex.home, 'config.toml'), '[plugins."team@org"]\nenabled=true\n')
+    const p = await engine.planReferences(H.c())
+    expect(p.warnings.join(' ')).toContain('SessionStart')
+    expect(p.actions.map(a => a.itemKey)).toEqual(['skill:other'])
+    await json(path.join(root, '.codex-plugin', 'plugin.json'), { hooks: { hooks: {} } })
+    expect((await engine.planReferences(H.c())).warnings.join(' ')).not.toContain('SessionStart')
+  })
+
+  it('non traduce comandi condizionali, percorsi esterni o file utente', async () => {
+    const { file, group, handler, target } = await setupHook()
+    await json(file, { hooks: { PostToolUse: [{ ...group, hooks: [
+      { ...handler, if: 'some condition' }, { ...handler, command: handler.command + ' && run' },
+      { ...handler, command: handler.command.replace('scripts/', 'scripts/../scripts/') }
+    ] }] } })
+    const plan = await engine.planReferences(H.c())
+    expect(plan.items?.[0].reason).toContain('a mano')
+    expect(plan.actions).toHaveLength(2)
+    await json(file, { hooks: { PostToolUse: [group] } })
+    await json(target, { hooks: {} })
+    const next = await engine.planReferences(H.c())
+    expect(next.actions).toHaveLength(2)
+    expect(next.warnings.join()).toContain('protetto')
+    expect((await apply(next)).failed).toEqual([])
+    expect(await fs.readFile(target, 'utf8')).toBe('{"hooks":{}}')
+  })
+
+  it('un solo hook su più skill, opt-in, patch con rinomina, controllo hash e ripristino', async () => {
+    const { target, script } = await setupHook()
+    const p = await engine.planReferences(H.c())
+    const hook = p.actions.find(a => a.itemKey === 'bridge:hooks')!
+    expect(hook).toBeDefined()
+    expect(defaultChecks(p).has(hook.id)).toBe(false)
+    expect(riskyChecked(p, new Set([hook.id]))).toHaveLength(1)
+    expect(await engine.autoApplyBlock(p.id)).toBeTruthy()
+    expect((await engine.planReferences(H.c(), ['doc'])).actions).toHaveLength(1)
+    expect((await inspect(target)).kind).toBe('missing')
+    const result = await engine.apply(p.id, [hook.id])
+    expect(result.failed).toEqual([])
+    const config = JSON.parse(await fs.readFile(target, 'utf8'))
+    expect(Object.keys(config.hooks)).toEqual(['PostToolUse'])
+    const handlers = config.hooks.PostToolUse[0].hooks
+    expect(handlers).toHaveLength(1)
+    expect((await engine.planReferences(H.c())).actions).toHaveLength(2)
+    expect(await fs.readFile(path.join(H.c(), '.git', 'info', 'exclude'), 'utf8')).toContain('/.codex/hooks.json')
+    await fs.writeFile(path.join(H.c(), 'good file.xml'), 'ok')
+    await fs.writeFile(path.join(H.c(), 'bad.xml'), 'bad')
+    await fs.writeFile(path.join(H.d(), 'escape.xml'), 'bad')
+    const patch = ['*** Begin Patch', '*** Add File: good file.xml', '*** Update File: old.xml', '*** Move to: bad.xml',
+      '*** Update File: ../d/escape.xml', '*** Delete File: gone.xml', '*** End Patch'].join('\n')
+    const run = () => spawnSync(handlers[0].command, {
+      shell: true, cwd: H.c(), encoding: 'utf8', timeout: 10000,
+      input: JSON.stringify({ cwd: H.c(), hook_event_name: 'PostToolUse', tool_name: 'apply_patch', tool_input: { command: patch } })
+    })
+    const r = run()
+    expect(r.status, r.stderr).toBe(2)
+    expect(r.stderr).toContain('good file.xml')
+    expect(r.stderr).toContain('bad.xml')
+    expect(r.stderr).not.toContain('escape.xml')
+    await fs.appendFile(script, '\n# change')
+    expect(run().stderr).toContain('script changed')
+    const update = await engine.planReferences(H.c())
+    await fs.appendFile(script, '\n# change again')
+    await expect(apply(update)).rejects.toThrow(/anteprima/)
+    const undo = await apply(await engine.planRestore(result.backupId!))
+    expect(undo.failed).toEqual([])
+    expect((await inspect(target)).kind).toBe('missing')
+    expect((await apply(await engine.planRestore(undo.backupId!))).failed).toEqual([])
+    await fs.appendFile(target, '\n')
+    expect((await apply(await engine.planRestore(result.backupId!))).failed).toHaveLength(1)
+    expect((await inspect(target)).kind).toBe('file')
+  })
+
   it('legge manifest, generazione, namespace e switch locali senza installed_plugins', async () => {
     await synced()
     const inv = await inventory()
     expect(inv.instances.filter(i => i.synced).map(i => i.name)).toEqual(['doc', 'other'])
     expect(await installedPlugins(paths)).toEqual([{ id: 'team@synced', claude: false }])
     expect(skillMatrix(inv, 'claude', H.c()).rows.map(r => [r.name, r.expected])).toEqual([['team:doc', true], ['team:other', true]])
-    expect((await engine.planReferences(H.d())).actions).toHaveLength(0)
+    const inactive = await engine.planReferences(H.d())
+    expect(inactive.actions).toHaveLength(0)
+    expect(inactive.warnings.join(' ')).toContain('team@synced')
     await json(path.join(H.c(), '.claude', 'settings.local.json'), { enabledPlugins: { 'team@synced': false } })
     expect((await engine.planReferences(H.c())).actions).toHaveLength(0)
   })

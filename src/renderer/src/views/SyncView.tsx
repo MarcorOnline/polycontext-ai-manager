@@ -652,12 +652,13 @@ export const RISK_LABEL: Record<ScoutRisk, string> = {
 
 /** La seconda conferma per gli elementi a rischio alto. */
 export function RiskConfirm({ items, onCancel, onConfirm }: { items: PlanItemInfo[]; onCancel: () => void; onConfirm: () => void }) {
+  const hooks = items.some(i => i.key === 'bridge:hooks')
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="modal" onClick={(e) => e.stopPropagation()} role="alertdialog" aria-modal="true">
         <h3 className="divergent">{tr('Sei proprio sicuro?', 'Are you really sure?')}</h3>
         <p>
-          {items.length === 1
+          {hooks ? tr('Codex potrà eseguire questi script dopo ogni patch nella repo.', 'Codex will be able to run these scripts after every patch in the repo.') : items.length === 1
             ? tr('Stai installando una skill a rischio alto:', 'You are installing a high-risk skill:')
             : tr(`Stai installando ${items.length} skill a rischio alto:`, `You are installing ${items.length} high-risk skills:`)}
         </p>
@@ -670,7 +671,7 @@ export function RiskConfirm({ items, onCancel, onConfirm }: { items: PlanItemInf
           ))}
         </ul>
         <p className="small muted">
-          {tr(
+          {hooks ? tr('Verifica tutti gli script e le loro dipendenze prima di autorizzarli in /hooks. Puoi ripristinare il backup da Sincronizzazione.', 'Inspect all scripts and dependencies before trusting them in /hooks. Restore the backup from Sync.') : tr(
             'Una skill può far eseguire comandi all’agente con i tuoi permessi. Installala solo se hai letto i file segnalati e ti fidi di chi l’ha scritta. Si toglie ripristinando il backup dalla vista Sincronizzazione.',
             'A skill can make the agent run commands with your permissions. Install it only if you have read the flagged files and trust its author. You can remove it by restoring the backup from the Sync view.'
           )}
@@ -777,6 +778,8 @@ export function DiffView({ diff }: { diff: string }) {
 /** Piano a elementi: una riga per elemento, con verdetto, rischio e una spunta per tutte le sue operazioni. */
 function PlanItemsChecklist({ plan, checks, disabled }: { plan: SyncPlan; checks: PlanChecks; disabled?: boolean }) {
   const { checked, toggle } = checks
+  const [query, setQuery] = useState('')
+  const visible = plan.items!.filter(i => !query || (i.title + ' ' + i.reason).toLowerCase().includes(query.trim().toLowerCase()))
   const keys = new Set(plan.items!.map((i) => i.key))
   const rest = plan.actions.filter((a) => !keys.has(a.itemKey))
   const row = (a: SyncAction) => (
@@ -788,11 +791,17 @@ function PlanItemsChecklist({ plan, checks, disabled }: { plan: SyncPlan; checks
           {a.detail}
         </span>
       </label>
+      {a.diff && <DiffView diff={a.diff} />}
     </li>
   )
   return (
+    <>
+    {plan.referenceRepo && <label className="row">
+      <input type="search" style={{ flex: 1 }} aria-label={tr('Filtra Poly Bridge', 'Filter Poly Bridge')} placeholder={tr('Filtra per skill, plugin o dipendenza', 'Filter by skill, plugin or dependency')} value={query} onChange={e => setQuery(e.target.value)} />
+      <span className="small">{visible.length} / {plan.items!.length} · {tr('Selezionate', 'Selected')} {checked.size}</span>
+    </label>}
     <ul className="plan-list plan-items">
-      {plan.items!.map((it) => {
+      {visible.map((it) => {
         const acts = plan.actions.filter((a) => a.itemKey === it.key)
         const on = acts.filter((a) => checked.has(a.id)).length
         return (
@@ -837,17 +846,21 @@ function PlanItemsChecklist({ plan, checks, disabled }: { plan: SyncPlan; checks
         </li>
       ))}
     </ul>
+    </>
   )
 }
 
 export function PlanModal({ plan, busy, onCancel, onApply, moveToLibrary }: { plan: SyncPlan; busy: boolean; onCancel: () => void; onApply: (ids: string[]) => void; moveToLibrary?: boolean }) {
   const checks = usePlanChecks(plan)
   const { checked } = checks
+  const [confirm, setConfirm] = useState(false)
+  const risky = riskyChecked(plan, checked)
+  if (confirm && risky.length) return <RiskConfirm items={risky} onCancel={() => setConfirm(false)} onConfirm={() => { setConfirm(false); onApply([...checked]) }} />
   const backups = plan.actions.filter((a) => checked.has(a.id) && a.backup).length
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="modal wide" onClick={(e) => e.stopPropagation()}>
-        <h3>{plan.referenceRepo ? 'Claude → Codex · ' + plan.referenceRepo.split(/[\\/]/).pop() : moveToLibrary ? tr('Sposta nell’archivio di Poly', 'Move to Poly’s library') : PLAN_TITLE[plan.kind]}</h3>
+        <h3>{plan.referenceRepo ? 'Poly Bridge · Claude → Codex · ' + plan.referenceRepo.split(/[\\/]/).pop() : moveToLibrary ? tr('Sposta nell’archivio di Poly', 'Move to Poly’s library') : PLAN_TITLE[plan.kind]}</h3>
         {plan.actions.length === 0 ? (
           <p>{tr('Nessuna operazione da fare.', 'Nothing to do.')}</p>
         ) : (
@@ -875,7 +888,7 @@ export function PlanModal({ plan, busy, onCancel, onApply, moveToLibrary }: { pl
             {tr('Annulla', 'Cancel')}
           </button>
           {plan.actions.length > 0 && (
-            <button className="btn primary" disabled={busy || !checked.size || (moveToLibrary && !plan.actions.some(a => a.op === 'adopt' && checked.has(a.id)))} onClick={() => onApply([...checked])}>
+            <button className="btn primary" disabled={busy || !checked.size || (moveToLibrary && !plan.actions.some(a => a.op === 'adopt' && checked.has(a.id)))} onClick={() => risky.length ? setConfirm(true) : onApply([...checked])}>
               {checked.size === 1
                 ? tr(`Applica ${checked.size} operazione`, `Apply ${checked.size} operation`)
                 : tr(`Applica ${checked.size} operazioni`, `Apply ${checked.size} operations`)}

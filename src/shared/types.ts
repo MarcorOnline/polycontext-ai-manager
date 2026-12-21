@@ -72,6 +72,7 @@ export interface Instance {
   organization?: boolean
   requiredPlugin?: boolean
   referenceTo?: string
+  referenceStale?: boolean
   native?: boolean
   id: string
   kind: ItemKind

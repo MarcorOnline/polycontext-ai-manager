@@ -202,7 +202,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
       .filter(({ inst }) => inst.kind === 'skill' && inst.source !== 'poly-reference').map(({ inst }) => inst.name.toLowerCase()))
     const stale = here.filter(i => {
       const source = i.referenceTo && active.get(i.referenceTo)
-      return !source || source.description !== i.description || competitors.has(i.name.toLowerCase())
+      return !source || i.referenceStale || source.description !== i.description || competitors.has(i.name.toLowerCase())
     })
     if (stale.length) {
       project.staleReferences = stale.map(i => i.name)
@@ -377,7 +377,7 @@ async function scanClaudeHome(
         s.synced = true
         s.organization = cloud.organization
       }
-      const mcp = c.mcp(parseClaudeMcpMap(await readJson(path.join(dir, '.mcp.json')), { CLAUDE_PLUGIN_ROOT: dir }), pluginLoc, `plugin:${id}`)
+      const mcp = c.mcp(await pluginMcp(dir, 'claude'), pluginLoc, `plugin:${id}`)
       children.push(...skills, ...mcp)
       if (cloud?.required) for (const ch of children) ch.requiredPlugin = true
       if (!enabled) for (const ch of children) {
@@ -391,6 +391,14 @@ async function scanClaudeHome(
     if (cloud?.required) plugin.requiredPlugin = true
   }
   return res
+}
+
+async function pluginMcp(dir: string, client: 'codex' | 'claude') {
+  const manifest = await readJson<{ mcpServers?: unknown }>(path.join(dir, '.' + client + '-plugin', 'plugin.json'))
+  const vars = { CLAUDE_PLUGIN_ROOT: dir, PLUGIN_ROOT: dir }
+  const inline = parseClaudeMcpMap(manifest?.mcpServers, vars)
+  const file = parseClaudeMcpMap(await readJson(path.join(dir, '.mcp.json')), vars)
+  return [...inline, ...file.filter(s => !inline.some(i => i.name === s.name))]
 }
 
 // ---------------- Codex home ----------------
@@ -432,7 +440,7 @@ async function scanCodexHome(c: Collector, home: string, app: AppId, label: stri
     if (dir) {
       const pluginLoc = c.location(`user:${app}:plugin:${p.id}:${home}`, `${label} · plugin ${p.id}`, 'user', dir, consumers, readonly, undefined, account)
       children.push(...(await pluginSkills(c, dir, pluginLoc, p.id, true)))
-      children.push(...c.mcp(parseClaudeMcpMap(await readJson(path.join(dir, '.mcp.json'))), pluginLoc, `plugin:${p.id}`))
+      children.push(...c.mcp(await pluginMcp(dir, 'codex'), pluginLoc, `plugin:${p.id}`))
       if (!p.enabled) for (const ch of children) {
         ch.enabled = false
         ch.disabledReason = pluginOffReason()

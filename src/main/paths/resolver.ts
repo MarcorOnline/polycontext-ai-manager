@@ -54,6 +54,21 @@ async function firstExisting(cands: string[]): Promise<string | undefined> {
   return undefined
 }
 
+/** Solo eseguibili assoluti, mai la cartella di lavoro del progetto o l'alias WSL. */
+export async function bridgeTools() {
+  const win = process.platform === 'win32'
+  const dirs = (process.env.PATH ?? '').split(path.delimiter).filter(d => path.isAbsolute(d))
+  const python = await firstExisting([
+    ...dirs.filter(d => !/\\WindowsApps$/i.test(d)).map(d => path.join(d, win ? 'python.exe' : 'python3')),
+    ...(win ? [] : ['/opt/homebrew/bin/python3', '/usr/local/bin/python3', '/usr/bin/python3'])
+  ])
+  const bash = await firstExisting(win
+    ? [process.env.ProgramFiles, process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')]
+        .filter((d): d is string => !!d && path.isAbsolute(d)).map(d => path.join(d, 'Git', 'bin', 'bash.exe'))
+    : ['/bin/bash', '/usr/bin/bash'])
+  return { python, bash }
+}
+
 async function existing(cands: string[]): Promise<string[]> {
   const out: string[] = []
   for (const c of cands) if (await exists(c)) out.push(c)

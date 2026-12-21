@@ -82,6 +82,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
       getPaths: () => resolvePaths(),
       getProjects: () => this.inventory?.projects.map((p) => p.path) ?? [],
       getProbes: () => this.skillProbes.results(),
+      getProfiles: () => this.getProfiles(),
       // Solo per applicare una disinstallazione di plugin, su clic dell'utente.
       runClaude: (args, cwd) => runClaudeCommand(args, cwd)
     })

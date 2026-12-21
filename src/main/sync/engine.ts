@@ -1,4 +1,6 @@
+import { unifiedDiff } from '../core/diff'
 import { nativeMatcher } from '../core/native'
+import { applyHooks, type HookChange } from './bridgeHooks'
 import { applyReference, referenceRoot, references, replaceReference, type Reference } from './skillReferences'
 import { EventEmitter } from 'node:events'
 import fsSync, { promises as fs } from 'node:fs'
@@ -15,6 +17,7 @@ import type {
   LinkMode,
   ManagedItemStatus,
   McpTargetId,
+  McpProfileResult,
   PlanItemInfo,
   RepoScopeStatus,
   Rule,
@@ -122,6 +125,7 @@ const OP_ORDER: Record<SyncOp, number> = { scope: 0, adopt: 0, pull: 1, restore:
 type Source = SyncLogEntry['source']
 
 interface Internal {
+  restoreHooks?: HookChange
   restoreReference?: { expected?: string; next?: string }
   reference?: Reference
   fp?: string
@@ -202,6 +206,7 @@ interface Ctx {
 
 export interface SyncEngineOptions {
   getProbes?: () => SkillProbeResult[]
+  getProfiles?: () => McpProfileResult[]
   diagnostics?: Diagnostics
   userData: string
   getSettings: () => Settings
@@ -995,14 +1000,18 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     rec.internals.set(id, internal)
   }
 
-  private async referenceChanges(c: Ctx, { repo, only, remove }: NonNullable<PlanRecord['references']>) {
+  private async checkReferenceRepo(c: Ctx, repo: string) {
     const projects = await this.opts.getProjects?.()
     const protectedDirs = [c.root, this.opts.userData, ...c.paths.orca.claudeHomes, ...c.paths.orca.codexHomes,
       ...(c.paths.orca.root ? [c.paths.orca.root] : []), ...Object.values(c.paths.tools ?? {}).filter((p): p is string => !!p)]
     if (!projects?.includes(repo) || samePath(repo, c.paths.home) || isUserFile(c.paths, repo) ||
       protectedDirs.some(d => samePath(repo, d) || normalize(repo).startsWith(normalize(d) + path.sep)))
       throw new Error(tr('Scegli una repo dall’inventario.', 'Select a repository from inventory.'))
-    return references(c.paths, this.opts.userData, repo, this.opts.getProbes?.() ?? [], Object.keys(c.manifest.skills), only, remove)
+  }
+
+  private async referenceChanges(c: Ctx, { repo, only, remove }: NonNullable<PlanRecord['references']>) {
+    await this.checkReferenceRepo(c, repo)
+    return references(c.paths, this.opts.userData, repo, this.opts.getProbes?.() ?? [], Object.keys(c.manifest.skills), only, remove, this.opts.getProfiles?.() ?? [])
   }
 
   planReferences(repo: string, only?: string[], remove = false): Promise<SyncPlan> {
@@ -1013,12 +1022,26 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       rec.references = request
       rec.plan.referenceRepo = repo
       rec.plan.warnings.push(...warnings)
-      rec.plan.items = changes.map(({ name, next }) => ({
+      rec.plan.items = changes.map(({ name, next, reason, hooks }): PlanItemInfo => hooks ? {
+        key: 'bridge:hooks', title: hooks.next ? tr('Adatta i validatori PostToolUse', 'Adapt PostToolUse validators') : tr('Rimuovi i validatori di Poly Bridge', 'Remove Poly Bridge validators'),
+        risk: hooks.next ? 'high' : undefined, checked: false,
+        reason: tr('Tutto il progetto · .codex/hooks.json · controlla /hooks in Codex', 'Entire project · .codex/hooks.json · review /hooks in Codex'),
+        riskReasons: hooks.validators.map(v => v.script + ' · ' + v.timeout + ' s')
+      } : ({
+        reason,
         key: 'skill:' + name, title: next ? name + ' · ' + next.label : tr('Scollega ', 'Unlink ') + name,
         checked: next?.recommended ?? true
-      })).sort((a, b) => Number(b.checked) - Number(a.checked) || a.title.localeCompare(b.title))
+      })).sort((a, b) => Number(b.key === 'bridge:hooks') - Number(a.key === 'bridge:hooks') || Number(b.checked) - Number(a.checked) || a.title.localeCompare(b.title))
       for (const ref of changes) {
-        const { name, target, next } = ref
+        const { name, target, next, hooks } = ref
+        if (hooks) {
+          this.push(rec, {
+            op: 'repo', itemKey: 'bridge:hooks', path: target, auto: false, backup: true,
+            detail: hooks.next ? tr('Verifica i file di ogni apply_patch con gli script indicati', 'Check files from each apply_patch using the listed scripts') : tr('Rimuovi gli hook di Poly Bridge', 'Remove Poly Bridge hooks'),
+            diff: unifiedDiff(hooks.previous ?? '', hooks.next ?? '')
+          }, { reference: ref })
+          continue
+        }
         this.push(rec, {
           op: 'repo', itemKey: 'skill:' + name, path: target, auto: false, backup: true,
           detail: next
@@ -2146,6 +2169,16 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       }
       const home = (await this.opts.getPaths()).home
       for (const [i, e] of b.entries.entries()) {
+        if (e.bridgeHooks) {
+          const { previous, next } = e.bridgeHooks
+          if (previous) rec.plan.items = [{ key: 'bridge:hooks', title: tr('Ripristina i validatori di Poly Bridge', 'Restore Poly Bridge validators'), checked: false, risk: 'high' }]
+          this.push(rec, {
+            id: 'restore:' + b.id + ':' + i, op: 'restore', itemKey: 'bridge:hooks', path: e.originalPath, auto: false, backup: true,
+            detail: tr('Ripristina gli hook di Poly Bridge · ', 'Restore Poly Bridge hooks · ') + this.tilde(e.originalPath, home),
+            diff: unifiedDiff(next ?? '', previous ?? '')
+          }, { restoreHooks: { target: e.originalPath, previous: next, next: previous, validators: [] } })
+          continue
+        }
         if (e.reference) {
           this.push(rec, {
             id: `restore:${b.id}:${i}`, op: 'restore', itemKey: '', path: e.originalPath, auto: false, backup: true,
@@ -2330,7 +2363,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     const groupsDone = new Set<string>()
     try {
       // Fotografia dell'archivio prima di toccarlo.
-      const localReferences = !!rec.references || [...rec.internals.values()].every(i => i.restoreReference)
+      const localReferences = !!rec.references || [...rec.internals.values()].every(i => i.restoreReference || i.restoreHooks)
       if (!localReferences) await commitAll(c.root, tr('PolyContext: modifiche nell’archivio prima di applicare un piano', 'PolyContext: library changes before applying a plan')).catch(() => false)
       const actions = rec.plan.actions.filter((a) => ids.has(a.id)).sort((a, b) => OP_ORDER[a.op] - OP_ORDER[b.op])
       for (const a of actions) {
@@ -2475,6 +2508,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   }
 
   private async execute(c: Ctx, a: SyncAction, int: Internal, session: BackupSession): Promise<void> {
+    if (int.restoreHooks) await this.checkReferenceRepo(c, path.dirname(path.dirname(a.path)))
+    if (int.reference?.hooks || int.restoreHooks) return applyHooks(this.opts.userData, int.reference?.hooks ?? int.restoreHooks!, session)
     if (int.reference) return applyReference(this.opts.userData, int.reference, session)
     if (int.restoreReference) return replaceReference(this.opts.userData, a.path, int.restoreReference.expected, int.restoreReference.next, session)
     if (a.op === 'edit') return executeFileEdit(int.fileEdit!, session)

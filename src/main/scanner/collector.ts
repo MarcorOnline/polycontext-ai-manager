@@ -126,13 +126,14 @@ export class Collector {
       source: opts.source
     }
     if (loc.level === 'project') {
-      const ref = /^<!-- PolyContext skill reference v1 ([a-f0-9]{64}) -->/.exec(fm.body)
+      const ref = /^<!-- PolyContext skill reference v[12] ([a-f0-9]{64})(?: ([a-f0-9]{64}))? -->/.exec(fm.body)
       if (linked && ref && path.basename(path.dirname(real)) === sha256(text)) {
         inst.source = 'poly-reference'
         const source = this.instances.find(i => i.kind === 'skill' && i.name === name && i.source !== 'poly-reference' &&
           sha256(normalize(i.path)) === ref[1])
         if (source) {
           inst.referenceTo = source.id
+          inst.referenceStale = ref[2] !== source.contentHash
           inst.contentHash = source.contentHash
         }
       }

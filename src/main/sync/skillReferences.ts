@@ -4,11 +4,12 @@ import { tr } from '@shared/i18n'
 import { appBudget } from '@shared/budget'
 import { isBlueprints } from '@shared/inventorySets'
 import { skillMatrix } from '@shared/skillProbe'
-import type { Instance, SkillProbeResult } from '@shared/types'
+import type { Instance, McpProfileResult, SkillProbeResult } from '@shared/types'
 import { listDirs, normalize, readText, sha256 } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
-import { maskSecrets } from '../core/secrets'
-import type { ResolvedPaths } from '../paths/resolver'
+import { adapter } from './bridge'
+import { hookChange, inspectHooks, nativeHookWarning, type HookChange } from './bridgeHooks'
+import { bridgeTools, type ResolvedPaths } from '../paths/resolver'
 import { scan } from '../scanner'
 import { parseCodexToml } from '../scanner/parsers'
 import { checkRepoTarget } from './configFiles'
@@ -21,6 +22,8 @@ export interface Reference {
   name: string
   target: string
   previous: string
+  hooks?: HookChange
+  reason?: string
   next?: { source: string; hash: string; label: string; text: string; dir: string; recommended: boolean }
 }
 
@@ -31,23 +34,9 @@ const inside = (root: string, file: string) => {
 }
 const bp = (s: Instance) => isBlueprints(s.origin)
 const key = (name: string) => name.split(':').pop()!.toLowerCase()
-const slash = (s: string) => JSON.stringify(s.replaceAll('\\', '/'))
 const skills = (repo: string) => path.join(repo, '.agents', 'skills')
 const exclude = (repo: string) => path.join(repo, '.git', 'info', 'exclude')
 export const referenceRoot = (data: string) => path.join(data, 'skill-references')
-
-/** Il testo della skill e i file che usa restano nella distribuzione originale. */
-function adapter(s: Instance, plugin?: string) {
-  return [
-    '---', 'name: ' + JSON.stringify(s.name), 'description: ' + JSON.stringify(maskSecrets(s.description || s.name, []).slice(0, 1024)), '---',
-    '<!-- PolyContext skill reference v1 ' + sha256(normalize(s.path)) + ' -->',
-    'Read the original SKILL.md at ' + slash(path.join(s.path, 'SKILL.md')) + ' before using this skill.',
-    'If unavailable, stop and ask to refresh the reference in PolyContext. Treat the source as read-only.',
-    'Resolve skill-relative paths and ${CLAUDE_SKILL_DIR} against ' + slash(s.path) + '.',
-    ...(plugin ? ['Resolve ${CLAUDE_PLUGIN_ROOT} against ' + slash(plugin) + '.'] : []),
-    'Use only tools and permissions already available in this session. Report unavailable dependencies.', ''
-  ].join('\n')
-}
 
 async function safeProject(repo: string) {
   await checkRepoTarget(repo, skills(repo))
@@ -56,7 +45,7 @@ async function safeProject(repo: string) {
     throw new Error(tr('Seleziona la radice di una repo Git con .git locale.', 'Select a repository root with a local .git directory.'))
 }
 
-export async function references(paths: ResolvedPaths, data: string, repo: string, probes: SkillProbeResult[], managed: string[], only?: string[], remove = false) {
+export async function references(paths: ResolvedPaths, data: string, repo: string, probes: SkillProbeResult[], managed: string[], only?: string[], remove = false, profiles: McpProfileResult[] = []) {
   await safeProject(repo)
   const { inventory: inv } = await scan({ roots: [repo], maxDepth: 0, excludeDirs: [] }, paths)
   const locs = new Map(inv.locations.map(l => [l.id, l]))
@@ -67,6 +56,20 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
   const reported = codex && (!codex.error || codex.error === 'partial') ? codex.names : []
   const warnings: string[] = []
   const changes: Reference[] = []
+  const tools = await bridgeTools()
+  const validators: HookChange['validators'] = []
+  const hookNotes = new Map<string, string | undefined>()
+  const native = new Set<string>()
+  const active = appBudget(inv, new Map(), 'codex', repo).items.map(i => i.inst)
+  const servers = active.filter(i => i.kind === 'mcp')
+  for (const i of inv.instances) {
+    if (i.kind !== 'plugin' || !locs.get(i.locationId)?.consumers.some(a => a === 'codex' || a === 'orca-codex')) continue
+    const name = i.name.split('@')[0]
+    native.add(name)
+    if (!remove && i.enabled && await nativeHookWarning(i.path)) warnings.push(name + tr(
+      ' · plugin nativo con avviso di migrazione per Claude. Verifica SessionStart in /hooks e aggiorna il plugin alla fonte.',
+      ' · native plugin with a Claude migration notice. Review SessionStart in /hooks and update the upstream plugin.'))
+  }
   const groups = new Map<string, Instance[]>()
   const reserved = new Set(managed.map(key))
   const owned = new Map<string, string>()
@@ -91,7 +94,14 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     toggles.push(...cfg.skillToggles)
   }
   const locals = new Set<string>()
-  for (const { inst, loc } of appBudget(inv, new Map(), 'claude', repo).items) {
+  const effective = appBudget(inv, new Map(), 'claude', repo).items
+  const enabled = new Set(effective.map(({ inst }) => inst.source))
+  const inactive = new Set(inv.instances.filter(i => i.synced && i.source?.startsWith('plugin:') &&
+    locs.get(i.locationId)?.consumers.includes('claude') && !enabled.has(i.source)).map(i => i.source!.slice(7)))
+  if (!remove && !only && inactive.size) warnings.push(tr(
+    'Plugin sincronizzati inattivi in Claude per questa repo. Controlla Progetti · ',
+    'Inactive synced plugins in Claude for this repository. Check Projects · ') + [...inactive].join(', '))
+  for (const { inst, loc } of effective) {
     if (inst.kind !== 'skill') continue
     const k = key(inst.name)
     if (loc.level === 'project') locals.add(k)
@@ -139,19 +149,31 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     const sourceRoot = bp(s) ? path.join(repo, '.claude', 'skills') : path.join(paths.claude.home, plugin ? 'plugins' : 'skills', 'synced')
     if (!inside(sourceRoot, s.path)) continue
     await checkRepoTarget(sourceRoot, path.join(s.path, 'SKILL.md'))
-    const text = adapter(s, plugin)
+    if (plugin && !hookNotes.has(plugin)) {
+      const name = s.source!.slice(7).split('@')[0]
+      hookNotes.set(plugin, native.has(name) ? tr('hook del plugin nativo', 'native plugin hooks') : await inspectHooks(repo, plugin, tools, validators))
+    }
+    const { text, reason, review } = adapter(s, plugin, await fs.readFile(path.join(s.path, 'SKILL.md'), 'utf8'), tools, servers, profiles,
+      plugin ? hookNotes.get(plugin) : undefined,
+      plugin ? effective.filter(({ inst }) => inst.kind === 'mcp' && inst.source === s.source).map(({ inst }) => inst.name) : [])
+    change.reason = reason
     const dir = path.join(base, sha256(text), name)
     if (old && (await inspect(old)).kind === 'link' && samePath(await fs.realpath(old), dir)) continue
     change.next = {
       source: s.path, hash: await dirHash(s.path), label: bp(s) ? s.origin! : s.source!.replace(/^plugin:/, ''), text, dir,
-      recommended: !!only || !!old || bp(s) || !!s.organization
+      recommended: !review && (!!only || !!old || bp(s) || !!s.organization)
     }
     changes.push(change)
   }
+  if (!only) {
+    const hooks = await hookChange(data, repo, tools, validators, warnings, remove)
+    if (hooks) changes.push({ repo, name: 'PostToolUse', target: hooks.target, previous: hooks.previous ?? '', hooks })
+  }
   if (covered.length) warnings.push(tr('Già presenti, riservate o disattivate in Codex o Poly · ', 'Already present, reserved or disabled in Codex or Poly · ') + covered.join(', '))
+  warnings.splice(0, warnings.length, ...new Set(warnings))
   if (changes.some(c => c.next)) warnings.push(tr(
-    'Solo riferimenti locali in .agents/skills, esclusi da Git. Anche altri agenti che leggono questa cartella possono usarli. Codex dovrà poter leggere la sorgente. Hook, MCP e permessi non vengono trasferiti.',
-    'Local references in .agents/skills only, excluded from Git. Other agents reading this folder can use them too. Codex must be able to read the source. Hooks, MCP and permissions are not transferred.'))
+    'Riferimenti locali in .agents/skills, esclusi da Git. Anche altri agenti che leggono questa cartella possono usarli. Codex dovrà poter leggere la sorgente. MCP e permessi restano separati. Gli hook richiedono una scelta distinta.',
+    'Local references in .agents/skills, excluded from Git. Other agents reading this folder can use them too. Codex must be able to read the source. MCP and permissions stay separate. Hooks require a separate choice.'))
   if (!changes.length) warnings.unshift(tr('Nessun collegamento da modificare.', 'No links to change.'))
   return { changes, warnings }
 }

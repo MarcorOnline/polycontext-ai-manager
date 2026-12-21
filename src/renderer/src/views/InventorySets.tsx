@@ -235,9 +235,9 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
       <ProjectPicker projects={inv.projects} selected={project} choose={setRepo} />
       {project?.isGit && <button className="btn small" disabled={busy || status?.busy}
         title={tr('Verifica skill sincronizzate e Blueprints per questa repo. Scegli i collegamenti in anteprima.', 'Check synced and Blueprints skills for this repo. Choose links in the preview.')}
-        onClick={() => preview(() => window.api.planReferences(project.path))}>Claude → Codex…
+        onClick={() => preview(() => window.api.planReferences(project.path))}>Poly Bridge · Claude → Codex…
         {project.staleReferences && <span className="warn-text"> · {project.staleReferences.length} {tr('da verificare', 'to review')}</span>}</button>}
-      {project && inv.instances.some(i => i.source === 'poly-reference' && project.locationIds.includes(i.locationId)) &&
+      {project?.isGit &&
         <button className="btn small" disabled={busy || status?.busy} onClick={() => preview(() => window.api.planReferences(project.path, true))}>
           {tr('Scollega…', 'Unlink…')}</button>}
       <label className="inv-search"><SetIcon icon="search" />
@@ -349,7 +349,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
       </div> : <div className="inv-foot small">
         {kind === 'instructions' ? tr('Seleziona un file per vedere percorso e import.', 'Select a file to see its path and imports.') : project ? tr('Puoi centralizzare le skill locali mantenendole attive solo in questo progetto.', 'Centralize local skills while keeping them enabled only for this project.')
           : tr('Trascina in Poly o seleziona un pacchetto per vedere l’anteprima.', 'Drag to Poly or select a package to preview changes.')}
-        {' '}{tr('Per le skill sincronizzate scegli una repo e usa Claude → Codex.', 'For synced skills choose a repo and use Claude → Codex.')}
+        {' '}{tr('Per le skill sincronizzate scegli una repo e usa Poly Bridge.', 'For synced skills choose a repo and use Poly Bridge.')}
       </div>}
     </>}
   </section>

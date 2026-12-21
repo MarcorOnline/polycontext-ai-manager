@@ -220,6 +220,7 @@ export type ValueFormat = 'json' | 'toml' | 'toml-skill' | 'doc' | 'text'
 interface StoredEntry {
   /** Riferimento Claude → Codex. Il ripristino vale solo se c'è ancora il link previsto. */
   reference?: { expected?: string }
+  bridgeHooks?: { previous?: string; next?: string }
   originalPath: string
   /** absent: file che prima non c'era (rules.yaml nuovo, .orphaned_at scritto da un comando); il ripristino lo toglie. */
   kind: 'dir' | 'file' | 'link' | 'mcp' | 'value' | 'absent'
@@ -309,6 +310,11 @@ export class BackupSession {
   async keepAbsent(p: string): Promise<void> {
     if (this.entries.some((e) => e.kind === 'absent' && e.originalPath === p)) return
     this.entries.push({ originalPath: p, kind: 'absent' })
+    await this.flush()
+  }
+
+  async keepHooks(originalPath: string, previous?: string, next?: string): Promise<void> {
+    this.entries.push({ originalPath, kind: previous ? 'file' : 'absent', bridgeHooks: { previous, next } })
     await this.flush()
   }
 

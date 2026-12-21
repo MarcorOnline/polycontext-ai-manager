@@ -88,13 +88,15 @@ The interface is available in English and Italian: it follows your system langua
 
 The app stays in the tray and rescans every 30 minutes. If a scan starts while you're working elsewhere, Poly, the mascot, pops up in a corner of the screen and tells you what it found.
 
-### Use a Claude-synced skill in Codex
+### Poly Bridge for Claude-synced skills in Codex
 
-In **Dashboard**, select a Git repository root and open **Claude → Codex…**. Poly compares skills active in that project with Codex installations and the latest available probes for the same folder. A probe can confirm a name. Linking also requires the original file. You can ask Poly to “Link this repo’s company skills to Codex”.
+In **Dashboard**, select a Git repository root and open **Poly Bridge · Claude → Codex…**. Poly compares skills active in that project with Codex installations and the latest available probes for the same folder. A probe can confirm a name. Linking also requires the original file. You can ask Poly to “Link this repo’s company skills to Codex”.
 
-The preview preselects skills from organization plugins and Blueprints. Local Blueprints variants take precedence over plugin skills with the same name. Poly skips names already present or disabled in Codex and leaves existing skills, plugins and team settings in place. Select other synced skills individually. Confirm with **Apply**.
+The preview preselects organization and Blueprints skills that need no extra review. Filter by skill, plugin or dependency. Filtering keeps hidden selections. Local Blueprints variants take precedence over plugin skills with the same name. Poly skips names already present or disabled in Codex and leaves existing skills, plugins and team settings in place. Select other synced skills individually. Confirm with **Apply**.
 
-The link in `.agents/skills` stays local via `.git/info/exclude`. Other tools that read this folder can also see it. A short entry file directs the agent to read the original and identifies the directories used by Claude references. The agent needs access to the source and compatible tools. Hooks, MCP and permissions stay separate. Body changes are available at the same path. If the folder changes, preview again. Use **Unlink…** to remove references and **Sync** to restore them from backup.
+The link in `.agents/skills` stays local via `.git/info/exclude`. Other tools that read this folder can also see it. A short entry file directs the agent to read the original and identifies the directories used by Claude references. The agent needs access to the source and compatible tools. Poly adapts paths and interactive questions. It flags local interpreters, Claude-specific constraints and MCP services. Suggested MCP operations use existing profiler results. Verify accounts and permissions in the session. Body changes are available at the same path. Preview again to refresh adaptations.
+
+**Optional repository-wide validators.** A full preview can offer a separate item for Python or Bash hooks checking file paths after edits. Requires Python 3.9 or later and Git Bash for Bash scripts on Windows. Inspect scripts and dependencies before confirming twice and trusting the command in Codex `/hooks`. The adapter handles Codex patches. Check other writes manually. Poly preserves third-party hooks and native plugins. If a Codex plugin contains a Claude migration notice, update the upstream plugin. Use **Unlink…** to remove references and **Sync** to restore them from backup.
 
 ### Native items
 
