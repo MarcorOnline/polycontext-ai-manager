@@ -104,7 +104,9 @@ Filter by skill, plugin or dependency. Filtering keeps hidden selections. The pr
 
 A short entry file guides the agent to the original instructions and adapts paths, interactive questions and editing tools. The agent needs access to the source and compatible tools. Poly flags interpreters, agent-specific constraints and MCP dependencies, including those in `agents/openai.yaml`. It checks MCP operations against available profiles. Verify accounts and permissions in the session. Preview again after a source update.
 
-**Optional repository-wide validators.** Only a full Claude → Codex preview can offer a separate item for Python or Bash hooks checking file paths after edits. Requires Python 3.9 or later and Git Bash for Bash scripts on Windows. Inspect scripts and dependencies before confirming twice and trusting the command in Codex `/hooks`. The adapter handles Codex patches. Check other writes manually. Poly preserves third-party hooks and native plugins. If a Codex plugin contains a Claude migration notice, update the upstream plugin. Other directions require manual hook review.
+**Optional repository-wide validators.** In a full preview Poly converts supported plugin hooks both ways between Claude and Codex and from either to OpenCode 2. Select validators separately, inspect scripts and dependencies and confirm twice. Also review `/hooks` in Claude and Codex. OpenCode loads `.opencode/plugins/poly-bridge.js` automatically. To disable validators, unlink them in the same direction or restore the backup.
+
+Direct Python and Bash commands that check resulting files after edits are supported. Requires Python 3.9+ and Git Bash for Bash scripts on Windows. Review shell edits, permission hooks, `SessionStart` notices and scripts that need the full diff manually. Poly preserves third-party hooks and original plugins.
 
 ### Native items
 

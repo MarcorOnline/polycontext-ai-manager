@@ -6,7 +6,7 @@ import { appBudget } from '@shared/budget'
 import { isBlueprints } from '@shared/inventorySets'
 import { skillMatrix } from '@shared/skillProbe'
 import type { BridgeTarget, Instance, McpProfileResult, SkillProbeResult } from '@shared/types'
-import { exists, listDirs, normalize, readJson, readText, sha256 } from '../core/fsutil'
+import { listDirs, normalize, readJson, readText, sha256 } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
 import { adapter } from './bridge'
 import { hookChange, inspectHooks, nativeHookWarning, type HookChange } from './bridgeHooks'
@@ -74,14 +74,15 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
   const active = appBudget(inv, new Map(), app, repo).items.map(i => i.inst)
   const servers = active.filter(i => i.kind === 'mcp')
   for (const i of inv.instances) {
-    if (i.kind !== 'plugin' || app !== 'codex' || !forTarget(i)) continue
+    if (i.kind !== 'plugin' || !forTarget(i)) continue
     const name = i.name.split('@')[0]
     native.add(name)
-    if (!remove && i.enabled && await nativeHookWarning(i.path)) warnings.push(name + tr(
+    if (app === 'codex' && !remove && i.enabled && await nativeHookWarning(i.path)) warnings.push(name + tr(
       ' · plugin nativo con avviso di migrazione per Claude. Verifica SessionStart in /hooks e aggiorna il plugin alla fonte.',
       ' · native plugin with a Claude migration notice. Review SessionStart in /hooks and update the upstream plugin.'))
   }
   const groups = new Map<string, Instance[]>()
+  const shared = new Set<string>()
   const reserved = new Set(managed.map(key))
   const owned = new Map<string, string>()
   const base = referenceRoot(data)
@@ -96,6 +97,7 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     if (!forTarget(inst)) continue
     const k = key(inst.name)
     if (owned.get(k) === inst.path) continue
+    if (app === 'opencode' && inst.referenceTo && inst.source === 'poly-reference') shared.add(inst.referenceTo)
     reserved.add(k)
     if (app === 'opencode') reserved.add(key(path.basename(inst.path)))
   }
@@ -154,13 +156,15 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     const blocked = reserved.has(k) || reported.some(n => key(n) === k && (!old || n.includes(':'))) ||
       (app === 'codex' && disabled(k, target))
     if (blocked && !remove) covered.push(name)
-    if (!old && (blocked || remove)) continue
+    // Un collegamento alla skill condivisa copre il testo, non il validatore di OpenCode.
+    const hooksOnly = blocked && !only && !remove && candidates.length === 1 && shared.has(s.id)
+    if (!old && !hooksOnly && (blocked || remove)) continue
     if (await isTracked(target) || (!old && (await inspect(target)).kind !== 'missing')) {
       warnings.push(name + tr(' · destinazione occupata o versionata', ' · occupied or tracked target'))
       continue
     }
     const change: Reference = { repo, name, target, previous: await fingerprint(target) }
-    if (remove || blocked || !group.length) {
+    if (remove || (blocked && !hooksOnly) || !group.length) {
       if (old) changes.push(change)
       continue
     }
@@ -210,12 +214,14 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     }
     if (plugin && !hookNotes.has(plugin)) {
       const id = s.source!.slice(7).split('@')[0]
-      if (app === 'codex' && s.synced) hookNotes.set(plugin, native.has(id) ? tr('hook del plugin nativo', 'native plugin hooks') : await inspectHooks(repo, plugin, tools, validators))
-      else {
-        const manifest = await readJson<{ hooks?: unknown }>(path.join(plugin, '.' + from + '-plugin', 'plugin.json'))
-        const hooks = manifest?.hooks ?? await exists(path.join(plugin, 'hooks', 'hooks.json'))
-        hookNotes.set(plugin, hooks ? tr('hook da adattare a mano', 'custom hooks need review') : undefined)
-      }
+      const note = native.has(id) ? tr('hook del plugin nativo', 'native plugin hooks')
+        : await inspectHooks(repo, plugin, tools, validators, from, id)
+      hookNotes.set(plugin, note)
+      if (note && hooksOnly) warnings.push(id + ' · ' + note)
+    }
+    if (hooksOnly) {
+      if (old) changes.push(change)
+      continue
     }
     const { text, reason, review } = adapter(app, from, s, plugin, body, tools, servers, profiles,
       plugin ? hookNotes.get(plugin) : undefined, required)
@@ -228,8 +234,8 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     }
     changes.push(change)
   }
-  if (app === 'codex' && !only) {
-    const hooks = await hookChange(data, repo, tools, validators, warnings, remove)
+  if (!only) {
+    const hooks = await hookChange(data, repo, tools, validators, warnings, remove, app)
     if (hooks) changes.push({ repo, name: 'PostToolUse', target: hooks.target, previous: hooks.previous ?? '', hooks })
   }
   if (covered.length) warnings.push(tr('Già presenti, riservate o disattivate · ', 'Already present, reserved or disabled · ') + covered.join(', '))

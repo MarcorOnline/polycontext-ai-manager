@@ -356,6 +356,126 @@ describe('Inventario per agente', () => {
   }
   const linkPath = (app: string, name: string) => path.join(H.c(), '.' + app, 'skills', name)
 
+  const codexHook = async (inline = true) => {
+    const root = path.dirname(path.dirname(await codexPlugin()))
+    const script = path.join(root, 'scripts', 'check.py')
+    await fs.mkdir(path.dirname(script))
+    await fs.writeFile(script, [
+      'import json, sys, pathlib',
+      'event = json.load(sys.stdin)',
+      'assert event["tool_name"] == "apply_patch"',
+      'patch = event["tool_input"]["command"].splitlines()',
+      'assert len(patch) == 3 and patch[1].startswith(("*** Update File: ", "*** Add File: "))',
+      'f = pathlib.Path(patch[1].split(": ", 1)[1])',
+      'print(f.name, file=sys.stderr)',
+      'sys.exit(2 if f.read_text() == "bad" else 0)'
+    ].join('\n'))
+    const handler = { type: 'command', command: 'python3 -I "$' + '{PLUGIN_ROOT}/scripts/check.py" hook',
+      commandWindows: 'python -I "%PLUGIN_ROOT%/scripts/check.py" hook', timeout: 8 }
+    const group = { matcher: '^apply_patch$', hooks: [handler] }
+    const config = { hooks: { PostToolUse: [group] } }
+    const file = path.join(root, 'hooks.json')
+    if (inline) await json(path.join(root, '.codex-plugin', 'plugin.json'), { skills: './team', hooks: config })
+    else await json(file, config)
+    return { file, group, script, target: path.join(H.c(), '.claude', 'settings.local.json') }
+  }
+
+  it('Codex → Claude converte solo i percorsi, conserva le impostazioni e ripristina la sola chiave hooks', async () => {
+    const { target } = await codexHook()
+    const before = { env: { EXAMPLE: 'private-test-value' }, permissions: { allow: ['Read'] } }
+    await json(target, before)
+    const preview = () => engine.planReferences(H.c(), undefined, false, 'claude')
+    const p = await preview()
+    const hook = p.actions.find(a => a.itemKey === 'bridge:hooks')!
+    expect(hook.path).toBe(target)
+    expect(JSON.stringify(p)).not.toContain('private-test-value')
+    expect(defaultChecks(p).has(hook.id)).toBe(false)
+    expect(riskyChecked(p, new Set([hook.id]))).toHaveLength(1)
+    expect(await engine.autoApplyBlock(p.id)).toBeTruthy()
+    const result = await engine.apply(p.id, [hook.id])
+    expect(result.failed).toEqual([])
+    const cfg = JSON.parse(await fs.readFile(target, 'utf8'))
+    expect(cfg).toMatchObject(before)
+    expect((await preview()).actions.map(a => a.itemKey)).toEqual(['skill:review'])
+    const group = cfg.hooks.PostToolUse[0]
+    expect(group.matcher).toBe('^(Edit|Write|MultiEdit)$')
+    const file = path.join(H.c(), 'bad file.xml')
+    await fs.writeFile(file, 'bad')
+    const run = (tool: string, file_path = file) => spawnSync(group.hooks[0].command, {
+      shell: true, cwd: H.c(), encoding: 'utf8', timeout: 10000,
+      input: JSON.stringify({ cwd: H.c(), hook_event_name: 'PostToolUse', tool_name: tool, tool_input: { file_path, content: 'private' } })
+    })
+    expect(run('Write').status).toBe(2)
+    expect(run('Edit').stderr).toContain('bad file.xml')
+    expect(run('Bash').stderr).toBe('')
+    await fs.writeFile(file, 'good')
+    expect(run('Edit').status).toBe(0)
+    await json(target, { ...cfg, extra: true })
+    const undo = await engine.planRestore(result.backupId!)
+    expect(JSON.stringify(undo)).not.toContain('private-test-value')
+    expect((await apply(undo)).failed).toEqual([])
+    expect(JSON.parse(await fs.readFile(target, 'utf8'))).toEqual({ ...before, extra: true })
+  })
+
+  it('rifiuta hook locali estranei, filtri aggiuntivi e modifiche al validatore Codex', async () => {
+    const { target, script, file, group } = await codexHook(false)
+    const preview = () => engine.planReferences(H.c(), undefined, false, 'claude')
+    const plan = await preview()
+    expect(plan.actions).toHaveLength(2)
+    await fs.appendFile(script, '\n# change')
+    await expect(apply(plan)).rejects.toThrow(/anteprima/)
+    await json(file, { hooks: { PostToolUse: [{ ...group, matcher: '.*' }] } })
+    expect((await preview()).actions).toHaveLength(1)
+    await json(file, { hooks: { PostToolUse: [group] } })
+    await json(target, { hooks: { Stop: [] } })
+    expect((await preview()).warnings.join()).toContain('protetto')
+    expect((await preview()).actions).toHaveLength(1)
+  })
+
+  it.each(['claude', 'codex'] as const)('%s → OpenCode 2 verifica edit, write e patch anche con skill già condivise', async from => {
+    if (from === 'claude') await setupHook()
+    else await codexHook(false)
+    paths.tools = { opencode: path.join(home, 'oc') }
+    const other = from === 'claude' ? 'codex' : 'claude'
+    const share = await engine.planReferences(H.c(), undefined, false, other)
+    expect((await engine.apply(share.id, share.actions.filter(a => a.itemKey !== 'bridge:hooks').map(a => a.id))).failed).toEqual([])
+    const preview = (remove = false) => engine.planReferences(H.c(), undefined, remove, 'opencode')
+    const plan = await preview()
+    expect(plan.actions.map(a => a.itemKey)).toEqual(['bridge:hooks'])
+    expect(defaultChecks(plan).size).toBe(0)
+    const target = plan.actions[0].path
+    expect(target).toBe(path.join(H.c(), '.opencode', 'plugins', 'poly-bridge.js'))
+    const result = await apply(plan)
+    expect(result.failed).toEqual([])
+    expect((await preview()).actions).toHaveLength(0)
+    expect(await fs.readFile(path.join(H.c(), '.git', 'info', 'exclude'), 'utf8')).toContain('/.opencode/plugins/poly-bridge.js')
+    await fs.writeFile(path.join(H.c(), 'bad.xml'), 'bad')
+    await fs.writeFile(path.join(H.c(), 'good.xml'), 'ok')
+    await fs.writeFile(path.join(H.d(), 'escape.xml'), 'bad')
+    const code = await fs.readFile(target, 'utf8')
+    const test = spawnSync(process.execPath, ['--input-type=module'], {
+      cwd: H.c(), encoding: 'utf8', timeout: 15000,
+      input: code.replace('export default {', 'const plugin = {') + `
+        let after
+        await plugin.setup({ location: {directory: process.cwd()}, tool: { hook: (name, fn) => {if (name === 'execute.after') after = fn} } })
+        for (const [tool, path, status = 'completed'] of [['edit','bad.xml'],['write','bad.xml'],['patch','bad.xml'],
+          ['edit','good.xml'],['write','../d/escape.xml'],['edit','bad.xml','error'],['bash','bad.xml']]) {
+          const event = {tool, status, input:{path, patchText:'*** Begin Patch\\n*** Update File: '+path+'\\n*** End Patch'},result:{content:'original'}}
+          await after(event)
+          console.log(event.result.content.includes('Poly Bridge'))
+        }`
+    })
+    expect(test.status, test.stderr).toBe(0)
+    expect(test.stdout.trim().split(/\s+/)).toEqual(['true','true','true','false','false','false','false'])
+    const undo = await apply(await preview(true))
+    expect(undo.failed).toEqual([])
+    expect((await inspect(target)).kind).toBe('missing')
+    expect((await apply(await engine.planRestore(undo.backupId!))).failed).toEqual([])
+    await fs.appendFile(target, '\n// user change')
+    expect((await preview(true)).actions).toHaveLength(0)
+    expect((await apply(await engine.planRestore(result.backupId!))).failed).toHaveLength(1)
+  })
+
   it('Codex → Claude usa il manifesto e le dipendenze, niente hook, conferma e ripristino', async () => {
     const skill = await codexPlugin()
     await create(path.join(paths.codex.home, 'skills', '.system'), 'built-in')
@@ -426,7 +546,7 @@ describe('Inventario per agente', () => {
   it('OpenCode riunisce due fonti e conserva le skill già accessibili, senza riciclare riferimenti', async () => {
     paths.tools = { opencode: path.join(home, 'oc') }
     const { target } = await setupHook()
-    await codexPlugin()
+    await codexHook()
     await create(paths.codex.agentsSkills, 'shared')
     await create(path.join(paths.codex.home, 'skills'), 'flat')
     await fs.writeFile(path.join(paths.codex.agentsSkills, 'flat.md'), 'Test')
@@ -434,8 +554,10 @@ describe('Inventario per agente', () => {
     await create(path.join(paths.tools.opencode!, 'skills'), 'other')
     const preview = (remove = false) => engine.planReferences(H.c(), undefined, remove, 'opencode')
     const p = await preview()
-    expect(p.actions.map(a => a.path).sort()).toEqual(['doc', 'review'].map(n => linkPath('opencode', n)))
-    expect((await apply(p)).applied).toBe(2)
+    const plugin = path.join(H.c(), '.opencode', 'plugins', 'poly-bridge.js')
+    expect(p.actions.map(a => a.path).sort()).toEqual([plugin, ...['doc', 'review'].map(n => linkPath('opencode', n))])
+    expect(p.items?.find(i => i.key === 'bridge:hooks')?.riskReasons).toHaveLength(2)
+    expect((await apply(p)).applied).toBe(3)
     expect(await inspect(target)).toEqual({ kind: 'missing' })
     const text = await fs.readFile(path.join(linkPath('opencode', 'review'), 'SKILL.md'), 'utf8')
     expect(text).toContain('to OpenCode')
@@ -446,9 +568,22 @@ describe('Inventario per agente', () => {
     const cleanup = await preview()
     expect(cleanup.actions.map(a => a.path)).toEqual([linkPath('opencode', 'doc')])
     expect(cleanup.actions[0].detail).toContain('Rimuovi solo')
-    expect((await apply(await preview(true))).applied).toBe(2)
+    expect((await apply(await preview(true))).applied).toBe(3)
     expect((await inspect(dest('doc'))).kind).toBe('link')
-    expect((await preview()).actions.map(a => a.path)).toEqual([linkPath('opencode', 'review')])
+    expect((await preview()).actions.map(a => a.path)).toEqual([linkPath('opencode', 'review'), plugin])
+  })
+
+  it('OpenCode rifiuta una cartella plugin reindirizzata anche dopo l’anteprima', async () => {
+    paths.tools = { opencode: path.join(home, 'oc') }
+    await codexHook()
+    const preview = () => engine.planReferences(H.c(), undefined, false, 'opencode')
+    const p = await preview()
+    const dir = path.join(H.c(), '.opencode')
+    await fs.mkdir(dir)
+    await fs.symlink(H.d(), path.join(dir, 'plugins'), process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(apply(p)).rejects.toThrow(/anteprima/)
+    expect((await preview()).warnings.join()).toContain('protetto')
+    expect((await inspect(path.join(H.d(), 'poly-bridge.js'))).kind).toBe('missing')
   })
 
   it('OpenCode evita fonti ambigue, percorsi reindirizzati e destinazioni non autorizzate', async () => {

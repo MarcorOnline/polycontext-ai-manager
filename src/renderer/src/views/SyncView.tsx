@@ -659,7 +659,7 @@ export function RiskConfirm({ items, onCancel, onConfirm }: { items: PlanItemInf
       <div className="modal" onClick={(e) => e.stopPropagation()} role="alertdialog" aria-modal="true">
         <h3 className="divergent">{tr('Sei proprio sicuro?', 'Are you really sure?')}</h3>
         <p>
-          {hooks ? tr('Codex potrà eseguire questi script dopo ogni patch nella repo.', 'Codex will be able to run these scripts after every patch in the repo.') : items.length === 1
+          {hooks ? tr('L’agente potrà eseguire questi script dopo ogni modifica supportata nella repo.', 'The agent can run these scripts after each supported edit in the repo.') : items.length === 1
             ? tr('Stai installando una skill a rischio alto:', 'You are installing a high-risk skill:')
             : tr(`Stai installando ${items.length} skill a rischio alto:`, `You are installing ${items.length} high-risk skills:`)}
         </p>
@@ -672,7 +672,7 @@ export function RiskConfirm({ items, onCancel, onConfirm }: { items: PlanItemInf
           ))}
         </ul>
         <p className="small muted">
-          {hooks ? tr('Verifica tutti gli script e le loro dipendenze prima di autorizzarli in /hooks. Puoi ripristinare il backup da Sincronizzazione.', 'Inspect all scripts and dependencies before trusting them in /hooks. Restore the backup from Sync.') : tr(
+          {hooks ? tr('Verifica tutti gli script e le loro dipendenze prima di confermare. OpenCode carica il plugin automaticamente. Puoi ripristinare il backup da Sincronizzazione.', 'Inspect all scripts and dependencies before confirming. OpenCode loads the plugin automatically. Restore the backup from Sync.') : tr(
             'Una skill può far eseguire comandi all’agente con i tuoi permessi. Installala solo se hai letto i file segnalati e ti fidi di chi l’ha scritta. Si toglie ripristinando il backup dalla vista Sincronizzazione.',
             'A skill can make the agent run commands with your permissions. Install it only if you have read the flagged files and trust its author. You can remove it by restoring the backup from the Sync view.'
           )}

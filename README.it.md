@@ -104,7 +104,9 @@ Filtra per skill, plugin o dipendenza e controlla le spunte anche sulle righe na
 
 Un breve file di ingresso indirizza l’agente al testo originale e adatta percorsi, domande interattive e strumenti di modifica. Servono accesso alla sorgente e strumenti compatibili. Poly segnala gli interpreti, i vincoli specifici e le dipendenze MCP, comprese quelle in `agents/openai.yaml`. Confronta le operazioni MCP con i profili disponibili. Verifica account e permessi nella sessione. Ripeti l’anteprima dopo un aggiornamento della sorgente.
 
-**Validatori facoltativi per tutta la repo.** Solo da Claude a Codex, il piano completo può proporre una voce separata per gli hook Python o Bash che verificano il percorso del file dopo una modifica. Richiede Python 3.9 o successivo e, per gli script Bash su Windows, Git Bash. Controlla gli script e le dipendenze prima di confermare due volte e di autorizzare il comando in `/hooks` di Codex. L’adattatore elabora le patch di Codex. Gli altri tipi di scrittura richiedono una verifica manuale. Poly lascia intatti gli hook di terzi e i plugin nativi. Se rileva un avviso di migrazione di Claude in un plugin Codex, aggiorna il plugin alla fonte. Negli altri percorsi gli hook richiedono una verifica manuale.
+**Validatori facoltativi per tutta la repo.** Nell’anteprima completa Poly converte gli hook di plugin compatibili tra Claude e Codex in entrambi i sensi e da entrambi verso OpenCode 2. Seleziona a parte i validatori, esamina gli script e le dipendenze e conferma due volte. In Claude e Codex verifica anche `/hooks`. OpenCode carica automaticamente `.opencode/plugins/poly-bridge.js`. Per disattivarli usa Scollega nella stessa direzione o ripristina il backup.
+
+Sono supportati i comandi diretti Python e Bash che controllano i file risultanti dopo una modifica. Servono Python 3.9+ e, per Bash su Windows, Git Bash. Le modifiche via shell, gli hook di autorizzazione, gli avvisi `SessionStart` e gli script che richiedono il diff completo restano da verificare a mano. Poly conserva gli hook di terzi e i plugin originali.
 
 ### Elementi nativi
 

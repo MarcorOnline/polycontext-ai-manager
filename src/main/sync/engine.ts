@@ -1,6 +1,6 @@
 import { unifiedDiff } from '../core/diff'
 import { nativeMatcher } from '../core/native'
-import { applyHooks, type HookChange } from './bridgeHooks'
+import { applyHooks, hookRepo, type HookChange } from './bridgeHooks'
 import { applyReference, referenceRoot, references, replaceReference, type Reference } from './skillReferences'
 import { EventEmitter } from 'node:events'
 import fsSync, { promises as fs } from 'node:fs'
@@ -1029,7 +1029,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       rec.plan.items = changes.map(({ name, next, reason, hooks }): PlanItemInfo => hooks ? {
         key: 'bridge:hooks', title: hooks.next ? tr('Adatta i validatori PostToolUse', 'Adapt PostToolUse validators') : tr('Rimuovi i validatori di Poly Bridge', 'Remove Poly Bridge validators'),
         risk: hooks.next ? 'high' : undefined, checked: false,
-        reason: tr('Tutto il progetto · .codex/hooks.json · controlla /hooks in Codex', 'Entire project · .codex/hooks.json · review /hooks in Codex'),
+        reason: tr('Tutto il progetto · ', 'Entire project · ') + hookRepo(hooks.target).file +
+          (target === 'opencode' ? tr(' · caricamento automatico in OpenCode 2', ' · auto-loaded by OpenCode 2') : tr(' · controlla /hooks in ', ' · review /hooks in ') + agent),
         riskReasons: hooks.validators.map(v => v.script + ' · ' + v.timeout + ' s')
       } : ({
         reason,
@@ -1041,7 +1042,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         if (hooks) {
           this.push(rec, {
             op: 'repo', itemKey: 'bridge:hooks', path: target, auto: false, backup: true,
-            detail: hooks.next ? tr('Verifica i file di ogni apply_patch con gli script indicati', 'Check files from each apply_patch using the listed scripts') : tr('Rimuovi gli hook di Poly Bridge', 'Remove Poly Bridge hooks'),
+            detail: hooks.next ? tr('Verifica i file modificati con gli script indicati · ', 'Check edited files with the listed scripts · ') + agent : tr('Rimuovi gli hook di Poly Bridge', 'Remove Poly Bridge hooks'),
             diff: unifiedDiff(hooks.previous ?? '', hooks.next ?? '')
           }, { reference: ref })
           continue
@@ -2512,7 +2513,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   }
 
   private async execute(c: Ctx, a: SyncAction, int: Internal, session: BackupSession): Promise<void> {
-    if (int.restoreHooks) await this.checkReferenceRepo(c, path.dirname(path.dirname(a.path)))
+    if (int.restoreHooks) await this.checkReferenceRepo(c, hookRepo(a.path).repo)
     if (int.reference?.hooks || int.restoreHooks) return applyHooks(this.opts.userData, int.reference?.hooks ?? int.restoreHooks!, session)
     if (int.reference) return applyReference(this.opts.userData, int.reference, session)
     if (int.restoreReference) {
