@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { checkGroup, defaultChecks, riskyChecked } from '@shared/plans'
 import {
+  BRIDGE_ROUTES,
   SYNC_TARGET_LABELS,
   type AdoptCandidate,
   type AdoptRequest,
@@ -860,7 +861,7 @@ export function PlanModal({ plan, busy, onCancel, onApply, moveToLibrary }: { pl
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="modal wide" onClick={(e) => e.stopPropagation()}>
-        <h3>{plan.referenceRepo ? 'Poly Bridge · Claude → Codex · ' + plan.referenceRepo.split(/[\\/]/).pop() : moveToLibrary ? tr('Sposta nell’archivio di Poly', 'Move to Poly’s library') : PLAN_TITLE[plan.kind]}</h3>
+        <h3>{plan.referenceRepo ? 'Poly Bridge · ' + BRIDGE_ROUTES[plan.referenceTarget ?? 'codex'] + ' · ' + plan.referenceRepo.split(/[\\/]/).pop() : moveToLibrary ? tr('Sposta nell’archivio di Poly', 'Move to Poly’s library') : PLAN_TITLE[plan.kind]}</h3>
         {plan.actions.length === 0 ? (
           <p>{tr('Nessuna operazione da fare.', 'Nothing to do.')}</p>
         ) : (

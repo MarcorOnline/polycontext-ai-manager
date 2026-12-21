@@ -197,16 +197,26 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
   if (refs.length) for (const project of projects) {
     const here = refs.filter(i => project.locationIds.includes(i.locationId))
     if (!here.length) continue
-    const active = new Map(appBudget(inventory, new Map(), 'claude', project.path).items.map(({ inst }) => [inst.id, inst]))
-    const competitors = new Set(appBudget(inventory, new Map(), 'codex', project.path).items
-      .filter(({ inst }) => inst.kind === 'skill' && inst.source !== 'poly-reference').map(({ inst }) => inst.name.toLowerCase()))
+    const active = new Map((['claude', 'codex'] as const).flatMap(app =>
+      appBudget(inventory, new Map(), app, project.path).items.map(({ inst }) => [inst.id, inst] as const)))
     const stale = here.filter(i => {
       const source = i.referenceTo && active.get(i.referenceTo)
-      return !source || i.referenceStale || source.description !== i.description || competitors.has(i.name.toLowerCase())
+      const app = c.locations.get(i.locationId)!.consumers[0]
+      return !source || i.referenceStale || source.description !== i.description || c.instances.some(other => {
+        if (other === i || other.kind !== 'skill' || other.name.toLowerCase() !== i.name.toLowerCase()) return false
+        const loc = c.locations.get(other.locationId)!
+        return (!loc.project || loc.project === project.path) && loc.consumers.includes(app)
+      })
     })
     if (stale.length) {
       project.staleReferences = stale.map(i => i.name)
-      c.issue(project.path, tr('Verifica i riferimenti Claude → Codex · ', 'Review Claude → Codex references · ') + project.staleReferences.join(', '))
+      project.staleByTarget = {}
+      for (const i of stale) {
+        const app = c.locations.get(i.locationId)!.consumers[0]
+        if (app === 'claude' || app === 'codex' || app === 'opencode')
+          project.staleByTarget[app] = (project.staleByTarget[app] ?? 0) + 1
+      }
+      c.issue(project.path, tr('Verifica i riferimenti di Poly Bridge · ', 'Review Poly Bridge references · ') + project.staleReferences.join(', '))
     }
   }
   return { inventory, mcpDefs: c.mcpDefs }

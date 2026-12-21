@@ -1,17 +1,18 @@
 import path from 'node:path'
+import { parse as parseYaml } from 'yaml'
 import { promises as fs } from 'node:fs'
 import { tr } from '@shared/i18n'
 import { appBudget } from '@shared/budget'
 import { isBlueprints } from '@shared/inventorySets'
 import { skillMatrix } from '@shared/skillProbe'
-import type { Instance, McpProfileResult, SkillProbeResult } from '@shared/types'
-import { listDirs, normalize, readText, sha256 } from '../core/fsutil'
+import type { BridgeTarget, Instance, McpProfileResult, SkillProbeResult } from '@shared/types'
+import { exists, listDirs, normalize, readJson, readText, sha256 } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
 import { adapter } from './bridge'
 import { hookChange, inspectHooks, nativeHookWarning, type HookChange } from './bridgeHooks'
 import { bridgeTools, type ResolvedPaths } from '../paths/resolver'
 import { scan } from '../scanner'
-import { parseCodexToml } from '../scanner/parsers'
+import { parseCodexToml, parseFrontmatter } from '../scanner/parsers'
 import { checkRepoTarget } from './configFiles'
 import { dirHash, fingerprint, inspect, removeLink, samePath } from './fsops'
 import { setExcluded } from './repo'
@@ -34,36 +35,46 @@ const inside = (root: string, file: string) => {
 }
 const bp = (s: Instance) => isBlueprints(s.origin)
 const key = (name: string) => name.split(':').pop()!.toLowerCase()
-const skills = (repo: string) => path.join(repo, '.agents', 'skills')
+const folders = { codex: '.agents', claude: '.claude', opencode: '.opencode' }
+const skills = (repo: string, app: BridgeTarget) => path.join(repo, folders[app], 'skills')
+const targets = Object.keys(folders) as BridgeTarget[]
 const exclude = (repo: string) => path.join(repo, '.git', 'info', 'exclude')
 export const referenceRoot = (data: string) => path.join(data, 'skill-references')
 
-async function safeProject(repo: string) {
-  await checkRepoTarget(repo, skills(repo))
+async function safeProject(repo: string, app: BridgeTarget) {
+  await checkRepoTarget(repo, skills(repo, app))
   await checkRepoTarget(repo, exclude(repo))
   if ((await inspect(path.join(repo, '.git'))).kind !== 'dir')
     throw new Error(tr('Seleziona la radice di una repo Git con .git locale.', 'Select a repository root with a local .git directory.'))
 }
 
-export async function references(paths: ResolvedPaths, data: string, repo: string, probes: SkillProbeResult[], managed: string[], only?: string[], remove = false, profiles: McpProfileResult[] = []) {
-  await safeProject(repo)
-  const { inventory: inv } = await scan({ roots: [repo], maxDepth: 0, excludeDirs: [] }, paths)
+export async function references(paths: ResolvedPaths, data: string, repo: string, app: BridgeTarget, probes: SkillProbeResult[], managed: string[], only?: string[], remove = false, profiles: McpProfileResult[] = [], nativeRules?: string[]) {
+  await safeProject(repo, app)
+  const folder = skills(repo, app)
+  const openCode = paths.tools?.opencode
+  if (app === 'opencode' && !openCode && !remove)
+    throw new Error(tr('OpenCode non rilevato. Avvialo e ripeti la scansione.', 'OpenCode not detected. Start it and scan again.'))
+  const { inventory: inv } = await scan({ native: nativeRules, roots: [repo], maxDepth: 0, excludeDirs: [] }, paths)
   const locs = new Map(inv.locations.map(l => [l.id, l]))
   const cli = (family: string) => probes.find(p => p.family === family && samePath(repo, p.cwd))
-  const claude = cli('claude')
-  const observed = new Set(skillMatrix(inv, 'claude', repo, claude).rows.filter(r => r.available).map(r => r.name.toLowerCase()))
-  const codex = cli('codex')
-  const reported = codex && (!codex.error || codex.error === 'partial') ? codex.names : []
+  const probe = cli(app)
+  const reported = probe && (!probe.error || probe.error === 'partial') ? probe.names : []
+  const sources = (['claude', 'codex'] as const).filter(a => a !== app)
+  const observed = new Map(sources.map(a => {
+    const p = cli(a)
+    return [a, p && !p.error ? new Set(skillMatrix(inv, a, repo, p).rows.filter(r => r.available).map(r => r.name.toLowerCase())) : undefined]
+  }))
+  const forTarget = (i: Instance) => locs.get(i.locationId)!.consumers.some(a => a === app || a === 'orca-' + app)
   const warnings: string[] = []
   const changes: Reference[] = []
   const tools = await bridgeTools()
   const validators: HookChange['validators'] = []
   const hookNotes = new Map<string, string | undefined>()
   const native = new Set<string>()
-  const active = appBudget(inv, new Map(), 'codex', repo).items.map(i => i.inst)
+  const active = appBudget(inv, new Map(), app, repo).items.map(i => i.inst)
   const servers = active.filter(i => i.kind === 'mcp')
   for (const i of inv.instances) {
-    if (i.kind !== 'plugin' || !locs.get(i.locationId)?.consumers.some(a => a === 'codex' || a === 'orca-codex')) continue
+    if (i.kind !== 'plugin' || app !== 'codex' || !forTarget(i)) continue
     const name = i.name.split('@')[0]
     native.add(name)
     if (!remove && i.enabled && await nativeHookWarning(i.path)) warnings.push(name + tr(
@@ -74,7 +85,7 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
   const reserved = new Set(managed.map(key))
   const owned = new Map<string, string>()
   const base = referenceRoot(data)
-  for (const dir of await listDirs(skills(repo))) {
+  for (const dir of await listDirs(folder)) {
     const link = await inspect(dir)
     if (link.kind !== 'link' || !inside(base, link.target)) continue
     const text = await readText(path.join(link.target, 'SKILL.md'))
@@ -82,32 +93,49 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
   }
   for (const inst of inv.instances) {
     if (inst.kind !== 'skill') continue
-    const loc = locs.get(inst.locationId)!
-    if (!loc.consumers.some(a => a === 'codex' || a === 'orca-codex')) continue
+    if (!forTarget(inst)) continue
     const k = key(inst.name)
-    if (owned.get(k) !== inst.path) reserved.add(k)
+    if (owned.get(k) === inst.path) continue
+    reserved.add(k)
+    if (app === 'opencode') reserved.add(key(path.basename(inst.path)))
   }
-  const toggles = []
-  for (const file of [path.join(paths.codex.home, 'config.toml'), path.join(repo, '.codex', 'config.toml')]) {
+  if (app === 'opencode' && openCode && !remove) {
+    // OpenCode riconosce anche le skill in un file Markdown alla radice.
+    const dirs = [folder, path.join(openCode, 'skills'), paths.codex.agentsSkills,
+      path.join(paths.claude.home, 'skills'), skills(repo, 'claude'), skills(repo, 'codex')]
+    for (const dir of dirs) {
+      if ((await inspect(dir)).kind === 'missing') continue
+      for (const file of await fs.readdir(dir)) if (/^[^.].*\.md$/i.test(file)) reserved.add(key(file.slice(0, -3)))
+    }
+  }
+  const toggles: ReturnType<typeof parseCodexToml>['skillToggles'] = []
+  if (!remove) for (const file of [path.join(paths.codex.home, 'config.toml'), path.join(repo, '.codex', 'config.toml')]) {
     const cfg = parseCodexToml(await readText(file) ?? '')
     if (cfg.parseError) throw new Error(tr('Correggi prima il config.toml di Codex.', 'Fix the Codex config.toml first.'))
     toggles.push(...cfg.skillToggles)
   }
+  const disabled = (k: string, dir: string) => toggles.some(t => !t.enabled && (t.name?.toLowerCase() === k ||
+    (t.path && (samePath(t.path, dir) || samePath(t.path, path.join(dir, 'SKILL.md'))))))
+  if (app === 'claude') {
+    const settings = await readJson<{ skillOverrides?: Record<string, unknown> }>(path.join(paths.claude.home, 'settings.json'))
+    for (const [name, value] of Object.entries(settings?.skillOverrides ?? {})) if (value === 'off') reserved.add(key(name))
+    for (const o of inv.projects.find(p => samePath(p.path, repo))?.overrides ?? [])
+      if (o.kind === 'skill' && o.apps.includes(app) && o.value === 'off') reserved.add(key(o.name))
+  }
   const locals = new Set<string>()
-  const effective = appBudget(inv, new Map(), 'claude', repo).items
+  const effective = sources.flatMap(a => appBudget(inv, new Map(), a, repo).items)
   const enabled = new Set(effective.map(({ inst }) => inst.source))
   const inactive = new Set(inv.instances.filter(i => i.synced && i.source?.startsWith('plugin:') &&
     locs.get(i.locationId)?.consumers.includes('claude') && !enabled.has(i.source)).map(i => i.source!.slice(7)))
-  if (!remove && !only && inactive.size) warnings.push(tr(
+  if (app !== 'claude' && !remove && !only && inactive.size) warnings.push(tr(
     'Plugin sincronizzati inattivi in Claude per questa repo. Controlla Progetti · ',
     'Inactive synced plugins in Claude for this repository. Check Projects · ') + [...inactive].join(', '))
   for (const { inst, loc } of effective) {
-    if (inst.kind !== 'skill') continue
+    if (inst.kind !== 'skill' || inst.source === 'poly-reference') continue
     const k = key(inst.name)
     if (loc.level === 'project') locals.add(k)
-    if (loc.readonly || inst.linked) continue
-    if (!inst.synced && !bp(inst)) continue
-    if (!valid(inst.name)) continue
+    if (loc.readonly || inst.linked || inst.source === 'system' || (inst.native && !inst.synced && !bp(inst)) || (inst.source === 'claude.ai' && !inst.synced)) continue
+    if (!valid(inst.name) || (loc.consumers.includes('codex') && disabled(k, inst.path))) continue
     const group = groups.get(k) ?? []
     group.push(inst)
     groups.set(k, group)
@@ -118,14 +146,15 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     if (only && !only.some(n => key(n) === k)) continue
     const old = owned.get(k)
     const group = groups.get(k) ?? []
-    const sources = locals.has(k) ? group.filter(bp) : group
-    const s = sources[0]
+    const candidates = locals.has(k) ? group.filter(i => locs.get(i.locationId)?.level === 'project') : group
+    const s = candidates[0]
     const name = old ? path.basename(old) : group[0]?.name
     if (!name || !valid(name)) continue
-    const target = old ?? path.join(skills(repo), name)
-    const blocked = reserved.has(k) || reported.some(n => key(n) === k && (!old || n.includes(':'))) || toggles.some(t =>
-      !t.enabled && (t.name?.toLowerCase() === k || (t.path && (samePath(t.path, target) || samePath(t.path, path.join(target, 'SKILL.md'))))))
+    const target = old ?? path.join(folder, name)
+    const blocked = reserved.has(k) || reported.some(n => key(n) === k && (!old || n.includes(':'))) ||
+      (app === 'codex' && disabled(k, target))
     if (blocked && !remove) covered.push(name)
+    if (!old && (blocked || remove)) continue
     if (await isTracked(target) || (!old && (await inspect(target)).kind !== 'missing')) {
       warnings.push(name + tr(' · destinazione occupata o versionata', ' · occupied or tracked target'))
       continue
@@ -135,52 +164,92 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
       if (old) changes.push(change)
       continue
     }
-    if (sources.length !== 1) {
+    if (candidates.length !== 1) {
       warnings.push(name + tr(' · sorgente ambigua o skill locale prioritaria', ' · ambiguous source or local skill takes precedence'))
       continue
     }
-    const plugin = s.source?.startsWith('plugin:') ? locs.get(s.locationId)!.path : undefined
+    const loc = locs.get(s.locationId)!
+    const from = loc.consumers.includes('claude') ? 'claude' : 'codex'
+    const plugin = s.source?.startsWith('plugin:') ? loc.path : undefined
     const qualified = (plugin ? s.source!.slice(7).split('@')[0] + ':' : s.synced ? 'anthropic-skills:' : '') + s.name
-    if (claude && !claude.error && !observed.has(qualified.toLowerCase()) &&
-      !(s.source === 'claude.ai' && observed.has(k + ':' + k))) {
-      warnings.push(name + tr(' · assente nella sonda Claude, ripeti la verifica', ' · absent from Claude probe, check again'))
+    const seen = observed.get(from)
+    const label = from === 'claude' ? 'Claude' : 'Codex'
+    if (seen && !seen.has(qualified.toLowerCase()) && !(s.source === 'claude.ai' && seen.has(k + ':' + k))) {
+      warnings.push(name + tr(' · assente nella sonda ', ' · absent from probe ') + label)
       continue
     }
-    const sourceRoot = bp(s) ? path.join(repo, '.claude', 'skills') : path.join(paths.claude.home, plugin ? 'plugins' : 'skills', 'synced')
-    if (!inside(sourceRoot, s.path)) continue
-    await checkRepoTarget(sourceRoot, path.join(s.path, 'SKILL.md'))
-    if (plugin && !hookNotes.has(plugin)) {
-      const name = s.source!.slice(7).split('@')[0]
-      hookNotes.set(plugin, native.has(name) ? tr('hook del plugin nativo', 'native plugin hooks') : await inspectHooks(repo, plugin, tools, validators))
+    const root = loc.level === 'project' ? repo : plugin
+      ? path.join(paths[from].home, 'plugins', s.synced ? 'synced' : 'cache')
+      : from === 'codex' && inside(paths.codex.agentsSkills, s.path) ? paths.codex.agentsSkills : path.join(paths[from].home, 'skills')
+    try {
+      if (!inside(root, s.path) || (plugin && !inside(plugin, s.path))) throw new Error()
+      await checkRepoTarget(root, path.join(s.path, 'SKILL.md'))
+    } catch {
+      warnings.push(name + tr(' · sorgente esterna o reindirizzata', ' · external or redirected source'))
+      continue
     }
-    const { text, reason, review } = adapter(s, plugin, await fs.readFile(path.join(s.path, 'SKILL.md'), 'utf8'), tools, servers, profiles,
-      plugin ? hookNotes.get(plugin) : undefined,
-      plugin ? effective.filter(({ inst }) => inst.kind === 'mcp' && inst.source === s.source).map(({ inst }) => inst.name) : [])
+    const body = await fs.readFile(path.join(s.path, 'SKILL.md'), 'utf8')
+    const required = plugin ? effective.filter(({ inst }) => inst.kind === 'mcp' && inst.locationId === s.locationId).map(({ inst }) => inst.name) : []
+    // Le cartelle di compatibilità sono visibili anche a client che ignorano i vincoli di invocazione.
+    try {
+      if (parseFrontmatter(body).restricted) throw new Error()
+      const config = path.join(s.path, 'agents', 'openai.yaml')
+      if (from === 'codex' && (await inspect(config)).kind !== 'missing') {
+        await checkRepoTarget(s.path, config)
+        const info = parseYaml(await fs.readFile(config, 'utf8'))
+        if (info?.policy?.allow_implicit_invocation === false) throw new Error()
+        for (const dep of info?.dependencies?.tools ?? []) {
+          if (dep?.type !== 'mcp' || typeof dep.value !== 'string' || !/^[\w.-]{1,128}$/.test(dep.value)) throw new Error()
+          if (!required.includes(dep.value)) required.push(dep.value)
+        }
+      }
+    } catch {
+      warnings.push(name + tr(' · vincoli di invocazione o metadati non trasferibili', ' · incompatible invocation policy or metadata'))
+      if (old) changes.push(change)
+      continue
+    }
+    if (plugin && !hookNotes.has(plugin)) {
+      const id = s.source!.slice(7).split('@')[0]
+      if (app === 'codex' && s.synced) hookNotes.set(plugin, native.has(id) ? tr('hook del plugin nativo', 'native plugin hooks') : await inspectHooks(repo, plugin, tools, validators))
+      else {
+        const manifest = await readJson<{ hooks?: unknown }>(path.join(plugin, '.' + from + '-plugin', 'plugin.json'))
+        const hooks = manifest?.hooks ?? await exists(path.join(plugin, 'hooks', 'hooks.json'))
+        hookNotes.set(plugin, hooks ? tr('hook da adattare a mano', 'custom hooks need review') : undefined)
+      }
+    }
+    const { text, reason, review } = adapter(app, from, s, plugin, body, tools, servers, profiles,
+      plugin ? hookNotes.get(plugin) : undefined, required)
     change.reason = reason
     const dir = path.join(base, sha256(text), name)
     if (old && (await inspect(old)).kind === 'link' && samePath(await fs.realpath(old), dir)) continue
     change.next = {
-      source: s.path, hash: await dirHash(s.path), label: bp(s) ? s.origin! : s.source!.replace(/^plugin:/, ''), text, dir,
+      source: s.path, hash: await dirHash(s.path), label: label + ' · ' + (bp(s) ? s.origin! : s.source?.replace(/^plugin:/, '') ?? loc.label), text, dir,
       recommended: !review && (!!only || !!old || bp(s) || !!s.organization)
     }
     changes.push(change)
   }
-  if (!only) {
+  if (app === 'codex' && !only) {
     const hooks = await hookChange(data, repo, tools, validators, warnings, remove)
     if (hooks) changes.push({ repo, name: 'PostToolUse', target: hooks.target, previous: hooks.previous ?? '', hooks })
   }
-  if (covered.length) warnings.push(tr('Già presenti, riservate o disattivate in Codex o Poly · ', 'Already present, reserved or disabled in Codex or Poly · ') + covered.join(', '))
+  if (covered.length) warnings.push(tr('Già presenti, riservate o disattivate · ', 'Already present, reserved or disabled · ') + covered.join(', '))
   warnings.splice(0, warnings.length, ...new Set(warnings))
-  if (changes.some(c => c.next)) warnings.push(tr(
-    'Riferimenti locali in .agents/skills, esclusi da Git. Anche altri agenti che leggono questa cartella possono usarli. Codex dovrà poter leggere la sorgente. MCP e permessi restano separati. Gli hook richiedono una scelta distinta.',
-    'Local references in .agents/skills, excluded from Git. Other agents reading this folder can use them too. Codex must be able to read the source. MCP and permissions stay separate. Hooks require a separate choice.'))
+  if (changes.some(c => c.next)) warnings.push(folders[app] + '/skills · ' + tr(
+    'Collegamenti locali esclusi da Git, visibili anche agli altri agenti che leggono questa cartella. Serve accesso alla sorgente. MCP e permessi restano separati.',
+    'Local links excluded from Git, visible to other agents reading this folder. Source access is required. MCP and permissions stay separate.'))
   if (!changes.length) warnings.unshift(tr('Nessun collegamento da modificare.', 'No links to change.'))
   return { changes, warnings }
 }
 
+function targetApp(repo: string, target: string) {
+  const app = targets.find(a => samePath(path.dirname(target), skills(repo, a)))
+  if (!app || !valid(path.basename(target))) throw new Error(tr('Percorso di destinazione non valido.', 'Invalid target path.'))
+  return app
+}
+
 export async function applyReference(data: string, ref: Reference, backup: BackupSession) {
   const { repo, target, previous, next } = ref
-  await safeProject(repo)
+  await safeProject(repo, targetApp(repo, target))
   if (await isTracked(target) || await fingerprint(target) !== previous) throw new Error(tr('Destinazione cambiata.', 'Target changed.'))
   if (next) {
     await fs.mkdir(data, { recursive: true })
@@ -200,8 +269,9 @@ export async function replaceReference(data: string, target: string, expected: s
   const name = path.basename(target)
   const repo = path.dirname(path.dirname(path.dirname(target)))
   const refuse = () => new Error(tr('Il collegamento è cambiato. Ripeti la verifica.', 'The link changed. Check again.'))
-  if (!valid(name) || !samePath(target, path.join(skills(repo), name)) || await isTracked(target)) throw refuse()
-  await safeProject(repo)
+  const app = targetApp(repo, target)
+  if (await isTracked(target)) throw refuse()
+  await safeProject(repo, app)
   const base = referenceRoot(data)
   for (const dir of [expected, next]) if (dir) {
     const file = path.join(dir, 'SKILL.md')
@@ -212,11 +282,11 @@ export async function replaceReference(data: string, target: string, expected: s
   }
   const before = await inspect(target)
   if (expected ? before.kind !== 'link' || !samePath(before.target, expected) : before.kind !== 'missing') throw refuse()
-  const rule = { file: exclude(repo), line: '/.agents/skills/' + name }
+  const rule = { file: exclude(repo), line: '/' + folders[app] + '/skills/' + name }
   const link = (dir: string) => fs.symlink(dir, target, process.platform === 'win32' ? 'junction' : 'dir')
   await backup.keepReference(target, expected, next)
   if (next) {
-    await fs.mkdir(skills(repo), { recursive: true })
+    await fs.mkdir(skills(repo, app), { recursive: true })
     await setExcluded(rule, true)
   }
   if (expected) await removeLink(target)

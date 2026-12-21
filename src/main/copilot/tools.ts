@@ -2,6 +2,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import type {
   AdoptCandidate,
+  BridgeTarget,
   ScoutSkill,
   ScoutVerdict,
   SpectorResult,
@@ -263,7 +264,7 @@ function row(inv: Inventory, e: Entity, byId: Map<string, Instance>) {
     ...(projects.length ? { progetti: projects } : {}),
     ...(insts.find((i) => i.source)?.source ? { da: insts.find((i) => i.source)!.source } : {}),
     ...(insts.some(i => i.synced) ? { sincronizzate: [...new Set(insts.filter(i => i.synced).map(i => i.source))] } : {}),
-    ...(insts.some(i => i.source === 'poly-reference') ? { riferimentoCodex: true } : {}),
+    ...(insts.some(i => i.source === 'poly-reference') ? { riferimentoPolyBridge: true } : {}),
     token: tokens(e.weight),
     descrizione: clip(insts.find((i) => i.description)?.description, 120)
   }
@@ -611,16 +612,17 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
     },
     {
       name: 'proponi_skill_codex',
-      description: 'Collega a Codex per la sola repo le skill attive di claude.ai, dei plugin @synced e di Blueprints. Prevale la variante locale. Esclude nomi già presenti in Codex e controlla la sonda. Senza nomi Poly Bridge analizza anche gli hook e propone a parte i validatori compatibili per tutta la repo. Con rimuovi scollega solo quelli di Poly. Sempre con anteprima e clic.',
+      description: 'Poly Bridge per una repo. Destinazione codex (default) da Claude, claude da Codex, opencode da entrambi. Solo skill attive e assenti nella destinazione. Prevale la variante locale. Solo verso Codex senza nomi propone a parte anche i validatori compatibili. Con rimuovi scollega solo quelli di Poly. Sempre con anteprima e clic.',
       input: {
         ...planFields,
         progetto: z.string(),
+        destinazione: z.enum(['codex', 'claude', 'opencode']).optional(),
         nomi: z.array(z.string()).min(1).max(200).optional(),
         rimuovi: z.boolean().optional()
       },
       async run(a) {
         const repo = findProject(needInventory(src), String(a.progetto)).path
-        return planReply(await propose(a, { kind: 'references', repo, only: a.nomi as string[] | undefined, remove: a.rimuovi === true }))
+        return planReply(await propose(a, { kind: 'references', repo, target: a.destinazione as BridgeTarget | undefined, only: a.nomi as string[] | undefined, remove: a.rimuovi === true }))
       }
     },
     {

@@ -107,7 +107,7 @@ beforeAll(async () => {
     adoptCandidates: () => engine.candidates(),
     propose: async (title, req, requested) => {
       const plan =
-        req.kind === 'references' ? await engine.planReferences(req.repo, req.only, req.remove) :
+        req.kind === 'references' ? await engine.planReferences(req.repo, req.only, req.remove, req.target) :
         req.kind === 'scope' ? await engine.planScope(req.changes) : req.kind === 'adopt' ? await engine.planAdopt(req.requests) : req.kind === 'unmanage'
               ? await engine.planUnmanage(req.keys)
               : req.kind === 'uninstall'
@@ -263,6 +263,8 @@ describe('strumenti di proposta del copilota', () => {
   it('proponi_skill_codex vincola la scelta al progetto in inventario', async () => {
     await run('proponi_skill_codex', { titolo: 'Condividi doc', progetto: repoA(), nomi: ['doc'] })
     expect(proposed.at(-1)?.req).toEqual({ kind: 'references', repo: repoA(), only: ['doc'], remove: false })
+    await run('proponi_skill_codex', { titolo: 'Adatta doc', progetto: repoA(), destinazione: 'claude' })
+    expect(proposed.at(-1)?.req).toMatchObject({ kind: 'references', target: 'claude' })
     await expect(run('proponi_skill_codex', { titolo: 'Condividi doc', progetto: home })).rejects.toThrow(/panoramica/)
   })
 

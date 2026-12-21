@@ -1,9 +1,15 @@
 // Contratto condiviso main <-> renderer. Nessun import da Node o DOM qui.
 import type { Lang, LangSetting } from './i18n'
 
+export const BRIDGE_ROUTES = {
+  codex: 'Claude → Codex',
+  claude: 'Codex → Claude',
+  opencode: 'Claude / Codex → OpenCode'
+} as const
+export type BridgeTarget = keyof typeof BRIDGE_ROUTES
 export type AppId = 'claude' | 'codex' | 'orca-claude' | 'orca-codex' | ToolAppId
 /**
- * Altri strumenti di coding, per ora in sola lettura: PolyContext legge le loro cartelle e i loro file, non ci scrive.
+ * Strumenti aggiuntivi con home in sola lettura. Poly Bridge può collegare skill OpenCode di progetto.
  * Compaiono solo se installati (cartella di configurazione presente).
  */
 export type ToolAppId = 'opencode' | 'cursor' | 'copilot' | 'antigravity'
@@ -122,6 +128,7 @@ export interface Entity {
 
 export interface ProjectInfo {
   staleReferences?: string[]
+  staleByTarget?: Partial<Record<BridgeTarget, number>>
   path: string
   name: string
   root: string
@@ -498,6 +505,7 @@ export interface SyncAction {
 
 export interface SyncPlan {
   referenceRepo?: string
+  referenceTarget?: BridgeTarget
   id: string
   kind: 'adopt' | 'realign' | 'unmanage' | 'restore' | 'scope' | 'uninstall' | 'rules' | 'remove' | 'install' | 'edit'
   createdAt: string
@@ -871,7 +879,7 @@ export interface CopilotImageInput {
 
 /** Le richieste di piano che il copilota può fare: le stesse della UI, rifatte dall'app quando l'anteprima scade. */
 export type CopilotPlanRequest =
-  | { kind: 'references'; repo: string; only?: string[]; remove?: boolean }
+  | { kind: 'references'; repo: string; target?: BridgeTarget; only?: string[]; remove?: boolean }
   | { kind: 'scope'; changes: ScopeChange[] }
   | { kind: 'adopt'; requests: AdoptRequest[] }
   | { kind: 'unmanage'; keys: string[] }

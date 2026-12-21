@@ -1,7 +1,7 @@
 import { NativeAction } from './NativeAction'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { tr } from '@shared/i18n'
-import { APP_LABELS, type SyncStatus, type AppId, type Inventory, type ProjectInfo, type SyncPlan } from '@shared/types'
+import { APP_LABELS, BRIDGE_ROUTES, type BridgeTarget, type SyncStatus, type AppId, type Inventory, type ProjectInfo, type SyncPlan } from '@shared/types'
 import { inventorySets, type Package } from '@shared/inventorySets'
 import { AskButton } from '../copilot/AskButton'
 import { askDoubleLoaded } from '../copilot/prompts'
@@ -130,6 +130,8 @@ function AgentBudget({ budget, max, ctx, inv }: Pick<Props, 'ctx' | 'inv'> & { b
 export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props) {
   const project = inv.projects.find(p => p.path === repo)
   const [query, setQuery] = useState('')
+  const [bridge, setBridge] = useState<BridgeTarget>('codex')
+  const stale = project?.staleByTarget
   const [kind, setKind] = useState('')
   const [active, setActive] = useState<string>()
   const [agent, setAgent] = useState<AppId>()
@@ -223,7 +225,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
       <SetIcon icon={p.kind} />
       <span>{p.name}{file && <small>{scope}</small>}
         {p.entries[0]?.inst.synced && <small>{p.entries[0].inst.organization ? tr('Organizzazione', 'Organization') : 'claude.ai'}</small>}
-        {p.entries[0]?.inst.source === 'poly-reference' && <small>{tr('Da Claude', 'From Claude')}</small>}
+        {p.entries[0]?.inst.source === 'poly-reference' && <small>Poly Bridge</small>}
       </span>
       {issue && <i title={tr('Da verificare', 'Review needed')}><SetIcon icon="warning" /></i>}
       {p.managed ? <small className={enabled === false ? 'inv-inactive' : undefined}>{state}</small>
@@ -233,13 +235,16 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
   return <section className="inv-sets">
     <div className="inv-tools">
       <ProjectPicker projects={inv.projects} selected={project} choose={setRepo} />
-      {project?.isGit && <button className="btn small" disabled={busy || status?.busy}
-        title={tr('Verifica skill sincronizzate e Blueprints per questa repo. Scegli i collegamenti in anteprima.', 'Check synced and Blueprints skills for this repo. Choose links in the preview.')}
-        onClick={() => preview(() => window.api.planReferences(project.path))}>Poly Bridge · Claude → Codex…
-        {project.staleReferences && <span className="warn-text"> · {project.staleReferences.length} {tr('da verificare', 'to review')}</span>}</button>}
-      {project?.isGit &&
-        <button className="btn small" disabled={busy || status?.busy} onClick={() => preview(() => window.api.planReferences(project.path, true))}>
-          {tr('Scollega…', 'Unlink…')}</button>}
+      {project?.isGit && <div className="row">
+        <select aria-label={tr('Direzione di Poly Bridge', 'Poly Bridge direction')} value={bridge} onChange={e => setBridge(e.target.value as BridgeTarget)}>
+          {Object.entries(BRIDGE_ROUTES).map(([id, label]) => <option key={id} value={id}>{label}{stale?.[id as BridgeTarget] ? ' · ' + stale[id as BridgeTarget] + tr(' da verificare', ' to review') : ''}</option>)}
+        </select>
+        <button className="btn small" disabled={busy || status?.busy}
+          title={tr('Scegli quali skill collegare in questa repo.', 'Choose skills to link in this repository.')}
+          onClick={() => preview(() => window.api.planReferences(project.path, false, bridge))}>Poly Bridge…</button>
+        <button className="btn small" disabled={busy || status?.busy} onClick={() => preview(() => window.api.planReferences(project.path, true, bridge))}>
+          {tr('Scollega…', 'Unlink…')}</button>
+      </div>}
       <label className="inv-search"><SetIcon icon="search" />
         <input type="search" placeholder={tr('Cerca per nome…', 'Search by name…')} aria-label={tr('Cerca per nome', 'Search by name')} value={query} onChange={e => setQuery(e.target.value)} />
       </label>
@@ -302,7 +307,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
           const tokens = (list: Package[]) => list.reduce((sum, p) => sum + (tokensFor(p.entries[0]?.weight, app)?.n ?? 0), 0).toLocaleString()
           return <section key={app} className={'inv-agent ' + app} aria-label={APP_LABELS[app]}>
             <header><h3>{label(app)}</h3>
-              {app !== 'claude' && app !== 'codex' && <i title={tr('Sola lettura', 'Read-only')}><SetIcon icon="lock" /></i>}
+              {app !== 'claude' && app !== 'codex' && <i title={app === 'opencode' ? tr('Per collegare skill alla repo usa Poly Bridge', 'Use Poly Bridge to link skills in this repo') : tr('Sola lettura', 'Read-only')}><SetIcon icon="lock" /></i>}
               <span title={tr('Elementi nella colonna', 'Items in this column')}>{packages.length}</span>
             </header>
             <AgentBudget ctx={ctx} inv={inv} budget={budget} max={maxTokens} />

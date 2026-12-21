@@ -54,7 +54,7 @@ PolyContext reads all of this, shows it in one place and suggests fixes. **It ne
 | **Claude** (Desktop and Claude Code) | `~/.claude/`, `~/.claude.json`, `claude_desktop_config.json`, managed settings |
 | **Codex** (Desktop and CLI) | `~/.codex/`, `~/.agents/skills/` |
 | **Orca** | each user's Claude profiles and Codex accounts, read-only |
-| **OpenCode, Cursor, GitHub Copilot, Antigravity** | their own folders and the shared ones they also load, read-only and only if installed: what each one loads and how much it weighs |
+| **OpenCode, Cursor, GitHub Copilot, Antigravity** | their own folders and the shared ones they also load, with per-agent totals when installed. Poly Bridge can link project skills to OpenCode |
 | **Your projects** | `.claude/`, `.agents/skills/`, `.codex/config.toml`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md` |
 
 ## Install
@@ -88,15 +88,23 @@ The interface is available in English and Italian: it follows your system langua
 
 The app stays in the tray and rescans every 30 minutes. If a scan starts while you're working elsewhere, Poly, the mascot, pops up in a corner of the screen and tells you what it found.
 
-### Poly Bridge for Claude-synced skills in Codex
+### Poly Bridge for Claude, Codex and OpenCode
 
-In **Dashboard**, select a Git repository root and open **Poly Bridge · Claude → Codex…**. Poly compares skills active in that project with Codex installations and the latest available probes for the same folder. A probe can confirm a name. Linking also requires the original file. You can ask Poly to “Link this repo’s company skills to Codex”.
+In **Dashboard**, select a Git repository, choose a direction and open **Poly Bridge…**. You can also ask Poly to “Adapt Codex skills for Claude in this repo”. Each plan covers one destination.
 
-The preview preselects organization and Blueprints skills that need no extra review. Filter by skill, plugin or dependency. Filtering keeps hidden selections. Local Blueprints variants take precedence over plugin skills with the same name. Poly skips names already present or disabled in Codex and leaves existing skills, plugins and team settings in place. Select other synced skills individually. Confirm with **Apply**.
+| Direction | Links in the repository |
+| --- | --- |
+| Claude → Codex | `.agents/skills` |
+| Codex → Claude | `.claude/skills` |
+| Claude / Codex → OpenCode | `.opencode/skills`, only for missing skills |
 
-The link in `.agents/skills` stays local via `.git/info/exclude`. Other tools that read this folder can also see it. A short entry file directs the agent to read the original and identifies the directories used by Claude references. The agent needs access to the source and compatible tools. Poly adapts paths and interactive questions. It flags local interpreters, Claude-specific constraints and MCP services. Suggested MCP operations use existing profiler results. Verify accounts and permissions in the session. Body changes are available at the same path. Preview again to refresh adaptations.
+Poly checks active skills on disk, including plugin skills, against available Claude and Codex probes for that folder. Local variants, including Blueprints, take precedence. Poly flags ambiguous sources and skips existing or reserved names, system skills and skills that require explicit invocation. OpenCode also reads `.agents/skills` and `.claude/skills`. If you add a shared link after linking to OpenCode directly, preview OpenCode again to remove the redundant link.
 
-**Optional repository-wide validators.** A full preview can offer a separate item for Python or Bash hooks checking file paths after edits. Requires Python 3.9 or later and Git Bash for Bash scripts on Windows. Inspect scripts and dependencies before confirming twice and trusting the command in Codex `/hooks`. The adapter handles Codex patches. Check other writes manually. Poly preserves third-party hooks and native plugins. If a Codex plugin contains a Claude migration notice, update the upstream plugin. Use **Unlink…** to remove references and **Sync** to restore them from backup.
+Filter by skill, plugin or dependency. Filtering keeps hidden selections. The preview preselects organization and Blueprints skills that need no extra review. Confirm with **Apply**. Links stay local via `.git/info/exclude`. **Unlink…** affects only the selected destination. Use **Sync** to restore a backup.
+
+A short entry file guides the agent to the original instructions and adapts paths, interactive questions and editing tools. The agent needs access to the source and compatible tools. Poly flags interpreters, agent-specific constraints and MCP dependencies, including those in `agents/openai.yaml`. It checks MCP operations against available profiles. Verify accounts and permissions in the session. Preview again after a source update.
+
+**Optional repository-wide validators.** Only a full Claude → Codex preview can offer a separate item for Python or Bash hooks checking file paths after edits. Requires Python 3.9 or later and Git Bash for Bash scripts on Windows. Inspect scripts and dependencies before confirming twice and trusting the command in Codex `/hooks`. The adapter handles Codex patches. Check other writes manually. Poly preserves third-party hooks and native plugins. If a Codex plugin contains a Claude migration notice, update the upstream plugin. Other directions require manual hook review.
 
 ### Native items
 
@@ -123,7 +131,7 @@ PolyContext touches files you use every day, so it follows strict rules:
 - **Chat text stays out of the cache.** PolyContext extracts the names of listed or used skills, names of MCP servers called, folders and timestamps from local histories. It flags partial lists and labels Codex skills from Curated or Orca when the source is identifiable.
 - **Scripts run only after you confirm.** Code blocks in the chat have a Copy button. PowerShell, Bash and cmd blocks also have Run, which shows the script in a confirmation dialog first. Run is not offered in conversations where Poly read outside content (web pages, downloaded skills, videos, pasted screenshots): there you copy the script and check it yourself.
 - **Skills from the web stay in quarantine.** They are downloaded without running anything. A high-risk skill is never ticked by default, and installing it anyway asks for a second confirmation.
-- **Orca's files are read-only**, and so are those of OpenCode, Cursor, GitHub Copilot and Antigravity, apart from a project's `opencode.json`, which Poly can edit through a plan.
+- **Orca's files are read-only**, and so are those of OpenCode, Cursor, GitHub Copilot and Antigravity, with two exceptions for approved OpenCode project plans, `opencode.json(c)` and links in `.opencode/skills`.
 
 ## Development
 

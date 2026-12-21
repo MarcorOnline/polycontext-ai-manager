@@ -463,7 +463,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
   private copilotPlan(req: CopilotPlanRequest, refresh = false): Promise<SyncPlan> {
     switch (req.kind) {
       case 'references':
-        return this.sync.planReferences(req.repo, req.only, req.remove)
+        return this.sync.planReferences(req.repo, req.only, req.remove, req.target)
       case 'scope':
         return this.sync.planScope(req.changes)
       case 'adopt':

@@ -1,7 +1,7 @@
 import os from 'node:os'
 import path from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron'
-import type { AdoptRequest, CopilotImageInput, PluginScope, ScopeChange, Settings, UninstallRequest } from '@shared/types'
+import type { BridgeTarget, AdoptRequest, CopilotImageInput, PluginScope, ScopeChange, Settings, UninstallRequest } from '@shared/types'
 import trayIconPath from '../../resources/tray.png?asset'
 import appIconPath from '../../resources/icon.png?asset'
 import { applyAutostart, launchedAtLogin } from './autostart'
@@ -309,7 +309,7 @@ function registerIpc(): void {
   ipcMain.handle('sync:candidates', () => service.adoptCandidates())
   ipcMain.handle('sync:planShare', (_e, app: string, id: string, repo?: string) =>
     service.sync.planShare(service.getInventory(), app, id, repo))
-  ipcMain.handle('sync:planReferences', (_e, repo: string, remove: boolean) => service.sync.planReferences(repo, undefined, remove === true))
+  ipcMain.handle('sync:planReferences', (_e, repo: string, remove: boolean, target?: BridgeTarget) => service.sync.planReferences(repo, undefined, remove === true, target))
   ipcMain.handle('sync:planAdopt', (_e, reqs: AdoptRequest[]) =>
     service.sync.planAdopt(
       (Array.isArray(reqs) ? reqs : [])

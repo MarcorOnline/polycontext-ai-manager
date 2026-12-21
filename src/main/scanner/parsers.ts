@@ -12,6 +12,7 @@ export interface Frontmatter {
   description?: string
   raw: string
   body: string
+  restricted?: boolean
 }
 
 export function parseFrontmatter(text: string): Frontmatter {
@@ -19,9 +20,11 @@ export function parseFrontmatter(text: string): Frontmatter {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(t)
   if (!m) return { raw: '', body: t }
   let data: Record<string, unknown> = {}
+  let malformed = false
   try {
     data = (parseYaml(m[1]) as Record<string, unknown>) ?? {}
   } catch {
+    malformed = true
     // Frontmatter malformato: si prova a estrarre name/description riga per riga.
     for (const line of m[1].split(/\r?\n/)) {
       const kv = /^(name|description):\s*(.*)$/.exec(line)
@@ -31,6 +34,7 @@ export function parseFrontmatter(text: string): Frontmatter {
   return {
     name: typeof data.name === 'string' ? data.name : undefined,
     description: typeof data.description === 'string' ? data.description : undefined,
+    restricted: malformed || !!data['disable-model-invocation'] || data['user-invocable'] === false,
     raw: m[0],
     body: t.slice(m[0].length)
   }

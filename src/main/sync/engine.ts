@@ -12,6 +12,7 @@ import type {
   AdoptRequest,
   Inventory,
   BackupInfo,
+  BridgeTarget,
   InstructionsTargetId,
   ItemDefault,
   LinkMode,
@@ -40,7 +41,7 @@ import type {
   UninstallRequest,
   EditOp
 } from '@shared/types'
-import { CODEX_BUNDLED_KEY } from '@shared/types'
+import { BRIDGE_ROUTES, CODEX_BUNDLED_KEY } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { defaultChecks } from '@shared/plans'
 import { exists, expandHome, isDir, normalize, readText } from '../core/fsutil'
@@ -188,7 +189,7 @@ interface McpSource {
 }
 
 interface PlanRecord {
-  references?: { repo: string; only?: string[]; remove: boolean }
+  references?: { target: BridgeTarget; repo: string; only?: string[]; remove: boolean }
   /** Anche un accesso negato impedisce di applicare da solo il resto della proposta. */
   repoAccessRequested?: boolean
   /** Archivio scelto al momento del trascinamento. */
@@ -1009,18 +1010,21 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       throw new Error(tr('Scegli una repo dall’inventario.', 'Select a repository from inventory.'))
   }
 
-  private async referenceChanges(c: Ctx, { repo, only, remove }: NonNullable<PlanRecord['references']>) {
+  private async referenceChanges(c: Ctx, { repo, only, remove, target }: NonNullable<PlanRecord['references']>) {
     await this.checkReferenceRepo(c, repo)
-    return references(c.paths, this.opts.userData, repo, this.opts.getProbes?.() ?? [], Object.keys(c.manifest.skills), only, remove, this.opts.getProfiles?.() ?? [])
+    return references(c.paths, this.opts.userData, repo, target, this.opts.getProbes?.() ?? [], Object.keys(c.manifest.skills), only, remove, this.opts.getProfiles?.() ?? [], this.opts.getSettings().native)
   }
 
-  planReferences(repo: string, only?: string[], remove = false): Promise<SyncPlan> {
+  planReferences(repo: string, only?: string[], remove = false, target: BridgeTarget = 'codex'): Promise<SyncPlan> {
     return this.exclusive(async () => {
-      const request = { repo, only, remove }
+      if (typeof target !== 'string' || !Object.hasOwn(BRIDGE_ROUTES, target)) throw new Error(tr('Destinazione non valida', 'Invalid target'))
+      const agent = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' }[target]
+      const request = { repo, only, remove, target }
       const { changes, warnings } = await this.referenceChanges(await this.ctx(), request)
       const rec = this.newPlan('scope')
       rec.references = request
       rec.plan.referenceRepo = repo
+      rec.plan.referenceTarget = target
       rec.plan.warnings.push(...warnings)
       rec.plan.items = changes.map(({ name, next, reason, hooks }): PlanItemInfo => hooks ? {
         key: 'bridge:hooks', title: hooks.next ? tr('Adatta i validatori PostToolUse', 'Adapt PostToolUse validators') : tr('Rimuovi i validatori di Poly Bridge', 'Remove Poly Bridge validators'),
@@ -1045,7 +1049,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         this.push(rec, {
           op: 'repo', itemKey: 'skill:' + name, path: target, auto: false, backup: true,
           detail: next
-            ? tr(`Collega ${name} a Codex · ${next.label} → ${next.source}`, `Link ${name} to Codex · ${next.label} → ${next.source}`)
+            ? tr(`Collega ${name} a ${agent} · ${next.label} → ${next.source}`, `Link ${name} to ${agent} · ${next.label} → ${next.source}`)
             : tr(`Rimuovi solo il collegamento di Poly a ${name}`, `Remove Poly’s link to ${name} only`)
         }, { reference: ref })
       }
@@ -2182,7 +2186,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         if (e.reference) {
           this.push(rec, {
             id: `restore:${b.id}:${i}`, op: 'restore', itemKey: '', path: e.originalPath, auto: false, backup: true,
-            detail: tr(`Ripristina il collegamento Claude → Codex in ${this.tilde(e.originalPath, home)}`, `Restore Claude → Codex link state at ${this.tilde(e.originalPath, home)}`)
+            detail: tr(`Ripristina il collegamento di Poly Bridge in ${this.tilde(e.originalPath, home)}`, `Restore Poly Bridge link state at ${this.tilde(e.originalPath, home)}`)
           }, { restoreReference: { expected: e.reference.expected, next: e.linkTarget } })
           continue
         }
@@ -2511,7 +2515,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     if (int.restoreHooks) await this.checkReferenceRepo(c, path.dirname(path.dirname(a.path)))
     if (int.reference?.hooks || int.restoreHooks) return applyHooks(this.opts.userData, int.reference?.hooks ?? int.restoreHooks!, session)
     if (int.reference) return applyReference(this.opts.userData, int.reference, session)
-    if (int.restoreReference) return replaceReference(this.opts.userData, a.path, int.restoreReference.expected, int.restoreReference.next, session)
+    if (int.restoreReference) {
+      await this.checkReferenceRepo(c, path.dirname(path.dirname(path.dirname(a.path))))
+      return replaceReference(this.opts.userData, a.path, int.restoreReference.expected, int.restoreReference.next, session)
+    }
     if (a.op === 'edit') return executeFileEdit(int.fileEdit!, session)
     if (a.op === 'scope') {
       c.manifest = int.manifest!

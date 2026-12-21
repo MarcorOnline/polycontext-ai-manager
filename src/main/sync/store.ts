@@ -218,7 +218,7 @@ export class SyncLog {
 export type ValueFormat = 'json' | 'toml' | 'toml-skill' | 'doc' | 'text'
 
 interface StoredEntry {
-  /** Riferimento Claude → Codex. Il ripristino vale solo se c'è ancora il link previsto. */
+  /** Riferimento di Poly Bridge. Il ripristino vale solo se c'è ancora il link previsto. */
   reference?: { expected?: string }
   bridgeHooks?: { previous?: string; next?: string }
   originalPath: string

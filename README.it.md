@@ -54,7 +54,7 @@ PolyContext legge tutto questo, te lo mostra in un unico posto e ti propone le c
 | **Claude** (Desktop e Claude Code) | `~/.claude/`, `~/.claude.json`, `claude_desktop_config.json`, impostazioni gestite |
 | **Codex** (Desktop e CLI) | `~/.codex/`, `~/.agents/skills/` |
 | **Orca** | profili Claude e account Codex di ogni utente, in sola lettura |
-| **OpenCode, Cursor, GitHub Copilot, Antigravity** | le loro cartelle e quelle condivise che caricano anche loro, in sola lettura e solo se installati: cosa carica ognuno e quanto pesa |
+| **OpenCode, Cursor, GitHub Copilot, Antigravity** | le loro cartelle e quelle condivise che caricano anche loro, con il peso per agente se installato. Poly Bridge può collegare skill di progetto a OpenCode |
 | **I tuoi progetti** | `.claude/`, `.agents/skills/`, `.codex/config.toml`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md` |
 
 ## Installazione
@@ -88,15 +88,23 @@ L'interfaccia è in italiano e in inglese: segue la lingua del sistema e si camb
 
 L'app resta nella tray e ripete la scansione ogni 30 minuti. Se la scansione parte mentre lavori altrove, Poly, la mascotte, compare in un angolo dello schermo e ti dice cosa ha trovato.
 
-### Poly Bridge per usare in Codex una skill sincronizzata da Claude
+### Poly Bridge per Claude, Codex e OpenCode
 
-In **Dashboard** scegli la radice della repo Git e apri **Poly Bridge · Claude → Codex…**. Poly confronta le skill attive nel progetto con le installazioni Codex e le ultime sonde disponibili per la stessa cartella. La sonda da sola può confermare un nome. Per collegarlo serve anche il file originale. Puoi chiedere a Poly «Collega a Codex le skill aziendali di questa repo».
+In **Dashboard** scegli una repo Git, seleziona la direzione e apri **Poly Bridge…**. Puoi anche chiedere a Poly «Adatta le skill di Codex a Claude per questa repo». Il piano riguarda una sola destinazione.
 
-L'anteprima preseleziona le skill dell’organizzazione e di Blueprints che non richiedono verifiche. Filtra per nome, plugin o dipendenza. Il filtro conserva le spunte anche sulle righe nascoste. Le varianti locali di Blueprints hanno precedenza sulle omonime del plugin. Poly salta i nomi già presenti o disattivati in Codex e lascia al loro posto le skill, i plugin e le impostazioni del team. Le altre skill sincronizzate si scelgono singolarmente. Conferma con **Applica**.
+| Direzione | Collegamenti nella repo |
+| --- | --- |
+| Claude → Codex | `.agents/skills` |
+| Codex → Claude | `.claude/skills` |
+| Claude / Codex → OpenCode | `.opencode/skills`, solo per le skill mancanti |
 
-Il collegamento in `.agents/skills` resta locale, escluso tramite `.git/info/exclude`. Anche gli altri strumenti che leggono questa cartella possono vederlo. Il breve file di ingresso chiede all'agente di leggere l'originale e indica le cartelle da usare per i riferimenti di Claude. Servono accesso alla sorgente e strumenti compatibili. Poly adatta i percorsi e le domande interattive. Segnala gli interpreti locali, i vincoli specifici di Claude e i servizi MCP. Per suggerire un’operazione MCP usa i risultati del profiler già disponibili. Account e permessi vanno verificati nella sessione. Le modifiche al testo sono disponibili allo stesso percorso. Ripeti l’anteprima per aggiornare gli adattamenti.
+Poly considera le skill attive su disco, anche di plugin, e confronta le sonde disponibili di Claude e Codex per la stessa cartella. Una variante locale, comprese quelle di Blueprints, ha la precedenza. Se due sorgenti restano ambigue Poly le segnala. Salta i nomi già presenti o riservati, le skill di sistema e quelle a invocazione solo esplicita. OpenCode legge anche `.agents/skills` e `.claude/skills`. Se aggiungi uno di questi collegamenti dopo quello dedicato a OpenCode, ripeti l’anteprima verso OpenCode per togliere quello superfluo.
 
-**Validatori facoltativi per tutta la repo.** Il piano completo può proporre una voce separata per gli hook Python o Bash che verificano il percorso del file dopo una modifica. Richiede Python 3.9 o successivo e, per gli script Bash su Windows, Git Bash. Controlla gli script e le dipendenze prima di confermare due volte e di autorizzare il comando in `/hooks` di Codex. L’adattatore elabora le patch di Codex. Gli altri tipi di scrittura richiedono una verifica manuale. Poly lascia intatti gli hook di terzi e i plugin nativi. Se rileva un avviso di migrazione di Claude in un plugin Codex, aggiorna il plugin alla fonte. Usa **Scollega…** per togliere i riferimenti e **Sincronizzazione** per ripristinarli dal backup.
+Filtra per skill, plugin o dipendenza e controlla le spunte anche sulle righe nascoste. Le skill dell’organizzazione e di Blueprints sono preselezionate se non richiedono verifiche. Conferma con **Applica**. I collegamenti restano locali tramite `.git/info/exclude`. **Scollega…** agisce solo sulla destinazione selezionata. **Sincronizzazione** permette di ripristinare il backup.
+
+Un breve file di ingresso indirizza l’agente al testo originale e adatta percorsi, domande interattive e strumenti di modifica. Servono accesso alla sorgente e strumenti compatibili. Poly segnala gli interpreti, i vincoli specifici e le dipendenze MCP, comprese quelle in `agents/openai.yaml`. Confronta le operazioni MCP con i profili disponibili. Verifica account e permessi nella sessione. Ripeti l’anteprima dopo un aggiornamento della sorgente.
+
+**Validatori facoltativi per tutta la repo.** Solo da Claude a Codex, il piano completo può proporre una voce separata per gli hook Python o Bash che verificano il percorso del file dopo una modifica. Richiede Python 3.9 o successivo e, per gli script Bash su Windows, Git Bash. Controlla gli script e le dipendenze prima di confermare due volte e di autorizzare il comando in `/hooks` di Codex. L’adattatore elabora le patch di Codex. Gli altri tipi di scrittura richiedono una verifica manuale. Poly lascia intatti gli hook di terzi e i plugin nativi. Se rileva un avviso di migrazione di Claude in un plugin Codex, aggiorna il plugin alla fonte. Negli altri percorsi gli hook richiedono una verifica manuale.
 
 ### Elementi nativi
 
@@ -123,7 +131,7 @@ PolyContext tocca file che usi tutti i giorni, quindi segue regole rigide:
 - **Il testo delle chat resta fuori dalla cache.** PolyContext estrae dalle cronologie locali i nomi delle skill elencate o usate, i nomi dei server MCP chiamati, le cartelle e gli orari. Segnala gli elenchi parziali e, quando riconoscibile, l’origine Curated o Orca delle skill di Codex.
 - **Gli script partono solo dopo la tua conferma.** I blocchi di codice nella chat hanno il tasto Copia. Quelli PowerShell, Bash e cmd hanno anche Esegui, che prima mostra lo script in una finestra di conferma. Esegui non c'è nelle conversazioni in cui Poly ha letto contenuti da fuori (pagine web, skill scaricate, video, screenshot incollati): lì copi lo script e lo controlli tu.
 - **Le skill prese in rete restano in quarantena.** Si scaricano senza eseguire nulla. Una skill a rischio alto non è mai spuntata di default, e installarla lo stesso chiede una seconda conferma.
-- **I file di Orca sono in sola lettura**, come quelli di OpenCode, Cursor, GitHub Copilot e Antigravity, tranne l'`opencode.json` di un progetto, che Poly può modificare con un piano.
+- **I file di Orca sono in sola lettura**, come quelli di OpenCode, Cursor, GitHub Copilot e Antigravity, con due eccezioni su piano approvato per OpenCode, `opencode.json(c)` e i riferimenti in `.opencode/skills` di progetto.
 
 ## Sviluppo
 

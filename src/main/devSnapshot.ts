@@ -150,12 +150,16 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       await click('.inv-pop [role=option]', '')
       await wait(250)
       await shot('02e-repo')
-      if (await click('.inv-tools button', 'Poly Bridge')) {
+      for (const target of ['codex', 'claude', 'opencode']) {
+        if (!await win.webContents.executeJavaScript("!!document.querySelector('.inv-tools .row select')")) break
+        await selectOption('.inv-tools .row select', target)
+        await wait(100)
+        if (!await click('.inv-tools button', 'Poly Bridge')) break
         for (let attempt = 0; attempt < 100; attempt++) {
           await wait(200)
           if (await win.webContents.executeJavaScript("!!document.querySelector('.modal, [role=alert]')")) break
         }
-        await shot('02e-references')
+        await shot('02e-references' + (target === 'codex' ? '' : '-' + target))
         await click('.modal .btn', tr('Annulla', 'Cancel'))
       }
       await selectOption('.inv-tools > select', 'instructions')

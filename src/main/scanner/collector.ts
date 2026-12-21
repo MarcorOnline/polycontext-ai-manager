@@ -35,6 +35,7 @@ export interface SkillToggle {
 export class Collector {
   locations = new Map<string, Location>()
   instances: Instance[] = []
+  private references = new Map<Instance, RegExpExecArray>()
   issues: ScanIssue[] = []
   /** Definizioni MCP con i segreti reali: restano nel main process per il profiler. */
   mcpDefs = new Map<string, McpServerDef>()
@@ -129,13 +130,7 @@ export class Collector {
       const ref = /^<!-- PolyContext skill reference v[12] ([a-f0-9]{64})(?: ([a-f0-9]{64}))? -->/.exec(fm.body)
       if (linked && ref && path.basename(path.dirname(real)) === sha256(text)) {
         inst.source = 'poly-reference'
-        const source = this.instances.find(i => i.kind === 'skill' && i.name === name && i.source !== 'poly-reference' &&
-          sha256(normalize(i.path)) === ref[1])
-        if (source) {
-          inst.referenceTo = source.id
-          inst.referenceStale = ref[2] !== source.contentHash
-          inst.contentHash = source.contentHash
-        }
+        this.references.set(inst, ref)
       }
       // Skill locale: chi l'ha installata e se è versionata (per proporre di portarla fuori).
       const origin = originText(await skillOrigin(dir, text, loc.project))
@@ -248,16 +243,27 @@ export class Collector {
 
   /** Raggruppa le istanze in entità e calcola lo stato. */
   entities(rules?: string[]): Entity[] {
+    // Una skill di progetto può essere scansionata dopo il suo riferimento.
+    for (const [inst, ref] of this.references) {
+      const source = this.instances.find(i => i.kind === 'skill' && i.name === inst.name && i.source !== 'poly-reference' &&
+        sha256(normalize(i.path)) === ref[1])
+      if (source) {
+        inst.referenceTo = source.id
+        inst.referenceStale = ref[2] !== source.contentHash
+        inst.contentHash = source.contentHash
+      }
+    }
     const matches = nativeMatcher(this.home, rules)
     const groups = new Map<string, Instance[]>()
     for (const i of this.instances) {
       // Le istruzioni sono legate al loro file: non si confrontano per nome fra progetti.
       const key = i.kind === 'instructions' ? `${i.kind}:${normalize(i.realPath)}` : `${i.kind}:${i.name.toLowerCase()}`
-      i.native = i.referenceTo ? this.instances.find(s => s.id === i.referenceTo)?.native : matches(key, i.path, i.source)
+      i.native = matches(key, i.path, i.source)
       const g = groups.get(key)
       if (g) g.push(i)
       else groups.set(key, [i])
     }
+    for (const inst of this.references.keys()) if (inst.referenceTo) inst.native = this.instances.find(s => s.id === inst.referenceTo)?.native
     const out: Entity[] = []
     for (const [key, insts] of groups) {
       // La stessa copia in account diversi di Orca (stesso posto nella home, stesso contenuto) conta una volta sola:
