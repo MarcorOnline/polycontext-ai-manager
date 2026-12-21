@@ -68,7 +68,7 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
   const warnings: string[] = []
   const changes: Reference[] = []
   const tools = await bridgeTools()
-  const validators: HookChange['validators'] = []
+  const adapters: HookChange['adapters'] = []
   const hookNotes = new Map<string, string | undefined>()
   const native = new Set<string>()
   const active = appBudget(inv, new Map(), app, repo).items.map(i => i.inst)
@@ -156,7 +156,7 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     const blocked = reserved.has(k) || reported.some(n => key(n) === k && (!old || n.includes(':'))) ||
       (app === 'codex' && disabled(k, target))
     if (blocked && !remove) covered.push(name)
-    // Un collegamento alla skill condivisa copre il testo, non il validatore di OpenCode.
+    // Un collegamento alla skill condivisa copre il testo, non gli hook di OpenCode.
     const hooksOnly = blocked && !only && !remove && candidates.length === 1 && shared.has(s.id)
     if (!old && !hooksOnly && (blocked || remove)) continue
     if (await isTracked(target) || (!old && (await inspect(target)).kind !== 'missing')) {
@@ -215,7 +215,7 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     if (plugin && !hookNotes.has(plugin)) {
       const id = s.source!.slice(7).split('@')[0]
       const note = native.has(id) ? tr('hook del plugin nativo', 'native plugin hooks')
-        : await inspectHooks(repo, plugin, tools, validators, from, id)
+        : await inspectHooks(repo, plugin, tools, adapters, from, id)
       hookNotes.set(plugin, note)
       if (note && hooksOnly) warnings.push(id + ' · ' + note)
     }
@@ -235,8 +235,8 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     changes.push(change)
   }
   if (!only) {
-    const hooks = await hookChange(data, repo, tools, validators, warnings, remove, app)
-    if (hooks) changes.push({ repo, name: 'PostToolUse', target: hooks.target, previous: hooks.previous ?? '', hooks })
+    const hooks = await hookChange(data, repo, tools, adapters, warnings, remove, app)
+    if (hooks) changes.push({ repo, name: [...new Set(hooks.adapters.map(v => v.allowed ? 'SessionStart' : 'PostToolUse'))].join(' + '), target: hooks.target, previous: hooks.previous ?? '', hooks })
   }
   if (covered.length) warnings.push(tr('Già presenti, riservate o disattivate · ', 'Already present, reserved or disabled · ') + covered.join(', '))
   warnings.splice(0, warnings.length, ...new Set(warnings))

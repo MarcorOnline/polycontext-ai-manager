@@ -380,6 +380,128 @@ describe('Inventario per agente', () => {
     return { file, group, script, target: path.join(H.c(), '.claude', 'settings.local.json') }
   }
 
+  const start = (command: string, source: string, cwd = H.c()) => spawnSync(command, {
+    shell: true, cwd: H.c(), encoding: 'utf8', timeout: 10000,
+    input: JSON.stringify({ cwd, hook_event_name: 'SessionStart', source, session_id: 'test', transcript_path: 'private' })
+  })
+
+  it('SessionStart Claude → Codex conserva il filtro, riduce i dati e convive con PostToolUse', async () => {
+    const { file, group, target } = await setupHook()
+    const script = path.join(path.dirname(file), 'start.py')
+    await fs.writeFile(script, [
+      'import json, sys, os',
+      'e = json.load(sys.stdin)',
+      'assert set(e) == {"cwd", "source", "session_id", "hook_event_name"}',
+      'assert os.environ["CLAUDE_PROJECT_DIR"] == e["cwd"]',
+      'print(e["source"] + " " + e["session_id"])'
+    ].join('\n'))
+    const handler = { type: 'command', command: 'python "$' + '{CLAUDE_PLUGIN_ROOT}/hooks/start.py"' }
+    const session = { matcher: 'resume|startup', hooks: [handler] }
+    await json(file, { hooks: { SessionStart: [session, { ...session, matcher: 'startup' }], PostToolUse: [group] } })
+    const plan = await engine.planReferences(H.c())
+    const hook = plan.actions.find(a => a.itemKey === 'bridge:hooks')!
+    expect(defaultChecks(plan).has(hook.id)).toBe(false)
+    expect(await engine.autoApplyBlock(plan.id)).toBeTruthy()
+    expect(plan.items?.find(i => i.key === 'bridge:hooks')?.title).toContain('SessionStart')
+    expect((await engine.apply(plan.id, [hook.id])).failed).toEqual([])
+    const { hooks } = JSON.parse(await fs.readFile(target, 'utf8'))
+    expect(hooks.PostToolUse).toHaveLength(1)
+    expect(hooks.SessionStart).toHaveLength(1)
+    expect(hooks.SessionStart[0].matcher).toBe('^(startup|resume)$')
+    const cmd = hooks.SessionStart[0].hooks[0].command
+    for (const source of ['startup', 'resume']) {
+      const result = start(cmd, source)
+      expect(result.status, result.stderr).toBe(0)
+      expect(JSON.parse(result.stdout).hookSpecificOutput).toEqual({ hookEventName: 'SessionStart', additionalContext: source + ' test' })
+    }
+    expect(start(cmd, 'fork').stdout).toBe('')
+    expect(start(cmd, 'startup', H.d()).status).toBe(1)
+    await fs.appendFile(script, '\n# change')
+    expect(start(cmd, 'startup').stderr).toContain('script changed')
+  })
+
+  it('SessionStart Codex → Claude filtra i comandi e rifiuta output di controllo e segreti su stderr', async () => {
+    const { file, script, target } = await codexHook(false)
+    const handler = { type: 'command', command: 'python3 "$' + '{PLUGIN_ROOT}/scripts/check.py"', commandWindows: 'python "%PLUGIN_ROOT%/scripts/check.py"' }
+    const hooks = [handler]
+    await json(file, { hooks: { SessionStart: [{ matcher: '^fork$', hooks }, { matcher: 'start.*', hooks },
+      { hooks: [{ ...handler, async: true }, { ...handler, command: 'echo bad', commandWindows: 'echo bad' }] }] } })
+    const preview = () => engine.planReferences(H.c(), undefined, false, 'claude')
+    for (const field of ['transcript_path', 'permissionDecision']) {
+      await fs.writeFile(script, 'print("' + field + '")')
+      expect((await preview()).actions).toHaveLength(1)
+    }
+    const output = { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'context' }, systemMessage: 'notice' }
+    for (const value of [output, { continue: false }, { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: 'wrong event' } }]) {
+      await fs.writeFile(script, 'import sys, os\nassert os.environ["PLUGIN_ROOT"]\nprint("private", file=sys.stderr)\nprint(' + JSON.stringify(JSON.stringify(value)) + ')')
+      const plan = await preview()
+      expect((await apply(plan)).failed).toEqual([])
+      const groups = JSON.parse(await fs.readFile(target, 'utf8')).hooks.SessionStart
+      expect(groups).toHaveLength(1)
+      const cmd = groups[0].hooks[0].command
+      const result = start(cmd, 'fork')
+      expect(result.stderr).not.toContain('private')
+      if (value === output) expect(JSON.parse(result.stdout)).toEqual(output)
+      else expect(result.status).toBe(1)
+    }
+  })
+
+  it('SessionStart di migrazione legge solo il testo letterale nella cache corrispondente', async () => {
+    const root = path.join(paths.claude.home, 'plugins', 'cache', 'company', 'example', '1')
+    await create(path.join(root, 'skills'), 'review')
+    await json(path.join(paths.claude.home, 'plugins', 'installed_plugins.json'), { plugins: { 'example@company': [{ scope: 'user', installPath: root }] } })
+    await json(path.join(paths.claude.home, 'settings.json'), { enabledPlugins: { 'example@company': true } })
+    const file = path.join(root, 'hooks', 'hooks.json')
+    const cmd = migration.replace('$p', '$' + '{p//\\\\//}')
+    const commands = [cmd, migration.replace('company', 'other'), migration.replace('migrate', '$(pwd)')]
+    await json(file, { hooks: { SessionStart: [{ hooks: commands.map(command => ({ type: 'command', command })) }] } })
+    const p = await engine.planReferences(H.c())
+    expect(JSON.stringify(p)).not.toContain('migrate')
+    const hook = p.actions.find(a => a.itemKey === 'bridge:hooks')!
+    expect((await engine.apply(p.id, [hook.id])).failed).toEqual([])
+    const groups = JSON.parse(await fs.readFile(hook.path, 'utf8')).hooks.SessionStart
+    expect(groups).toHaveLength(1)
+    const command = groups[0].hooks[0].command
+    expect(JSON.parse(start(command, 'startup').stdout).hookSpecificOutput.additionalContext).toBe('migrate')
+    await fs.appendFile(file, ' ')
+    expect(start(command, 'startup').stderr).toContain('script changed')
+  })
+
+  it('OpenCode avvia Bash una volta per sessione e filtra riprese, figli e altre cartelle', async () => {
+    paths.tools = { opencode: path.join(home, 'oc') }
+    const { file } = await setupHook()
+    await fs.writeFile(path.join(path.dirname(file), 'start.sh'), 'echo run >> calls.txt\necho "ready"\n')
+    const hooks = [{ type: 'command', command: 'bash "$' + '{CLAUDE_PLUGIN_ROOT}/hooks/start.sh"' }]
+    const preview = () => engine.planReferences(H.c(), undefined, false, 'opencode')
+    await json(file, { hooks: { SessionStart: [{ matcher: 'resume', hooks }] } })
+    expect((await preview()).actions.some(a => a.itemKey === 'bridge:hooks')).toBe(false)
+    await json(file, { hooks: { SessionStart: [{ matcher: 'startup|resume', hooks }, { matcher: 'startup|fork', hooks }] } })
+    const p = await preview()
+    const hook = p.actions.find(a => a.itemKey === 'bridge:hooks')!
+    expect((await engine.apply(p.id, [hook.id])).failed).toEqual([])
+    const code = await fs.readFile(hook.path, 'utf8')
+    const test = spawnSync(process.execPath, ['--input-type=module'], {
+      cwd: H.c(), encoding: 'utf8', timeout: 15000,
+      input: code.replace('export default {', 'const plugin = {') + `
+        let context
+        const location = { directory: process.cwd() }
+        const dispose = await plugin.setup({ location, session: {
+          get: ({sessionID}) => ({location, fork: sessionID === 'fork'}),
+          hook: (name, fn) => {if (name === 'context') context = fn}
+        }, event: { async *subscribe() {
+          for (const sessionID of ['new','fork','child','other','new']) yield {type:'session.created', data: {
+            sessionID, location: sessionID === 'other' ? {directory:'other'} : location, parentID: sessionID === 'child' ? 'parent' : undefined }}
+        } } })
+        await new Promise(resolve => setImmediate(resolve))
+        const run = async sessionID => { const system = []; await context({ sessionID, system }); return system.map(s => s.text).join() }
+        console.log(JSON.stringify(await Promise.all(['new','new','fork','child','other','resume'].map(run))))
+        dispose()`
+    })
+    expect(test.status, test.stderr).toBe(0)
+    expect(JSON.parse(test.stdout)).toEqual(['ready','ready','ready','','',''])
+    expect((await fs.readFile(path.join(H.c(), 'calls.txt'), 'utf8')).trim().split(/\s+/)).toHaveLength(2)
+  })
+
   it('Codex → Claude converte solo i percorsi, conserva le impostazioni e ripristina la sola chiave hooks', async () => {
     const { target } = await codexHook()
     const before = { env: { EXAMPLE: 'private-test-value' }, permissions: { allow: ['Read'] } }

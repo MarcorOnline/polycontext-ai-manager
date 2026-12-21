@@ -104,9 +104,14 @@ Filtra per skill, plugin o dipendenza e controlla le spunte anche sulle righe na
 
 Un breve file di ingresso indirizza l’agente al testo originale e adatta percorsi, domande interattive e strumenti di modifica. Servono accesso alla sorgente e strumenti compatibili. Poly segnala gli interpreti, i vincoli specifici e le dipendenze MCP, comprese quelle in `agents/openai.yaml`. Confronta le operazioni MCP con i profili disponibili. Verifica account e permessi nella sessione. Ripeti l’anteprima dopo un aggiornamento della sorgente.
 
-**Validatori facoltativi per tutta la repo.** Nell’anteprima completa Poly converte gli hook di plugin compatibili tra Claude e Codex in entrambi i sensi e da entrambi verso OpenCode 2. Seleziona a parte i validatori, esamina gli script e le dipendenze e conferma due volte. In Claude e Codex verifica anche `/hooks`. OpenCode carica automaticamente `.opencode/plugins/poly-bridge.js`. Per disattivarli usa Scollega nella stessa direzione o ripristina il backup.
+**Hook facoltativi per tutta la repo.** Nell’anteprima completa Poly converte gli hook di plugin compatibili tra Claude e Codex in entrambi i sensi e da entrambi verso OpenCode 2. Seleziona a parte il gruppo di hook, esamina gli script e le dipendenze e conferma due volte. In Claude e Codex verifica anche `/hooks`. OpenCode carica automaticamente `.opencode/plugins/poly-bridge.js`. Per disattivarli usa Scollega nella stessa direzione o ripristina il backup.
 
-Sono supportati i comandi diretti Python e Bash che controllano i file risultanti dopo una modifica. Servono Python 3.9+ e, per Bash su Windows, Git Bash. Le modifiche via shell, gli hook di autorizzazione, gli avvisi `SessionStart` e gli script che richiedono il diff completo restano da verificare a mano. Poly conserva gli hook di terzi e i plugin originali.
+Servono Python 3.9+ e, per gli script Bash su Windows, Git Bash. Poly riconosce comandi diretti Python e Bash nei plugin delle skill attive.
+
+- `SessionStart` può fornire contesto al modello. Controlla che l’output sia privo di segreti e verifica gli effetti dello script prima di abilitarlo. Claude e Codex conservano i filtri semplici per `startup`, `resume`, `clear`, `compact` e `fork`. OpenCode esegue lo script una volta al primo contesto di una nuova sessione principale o di un fork osservato dal plugin. Ripresa, pulizia e compattazione restano escluse.
+- `PostToolUse` verifica i file risultanti dopo una modifica. Le modifiche via shell, gli hook di autorizzazione e gli script che richiedono il diff completo restano da verificare a mano.
+
+Un avviso di migrazione riconosciuto viene letto come testo solo se la cache di origine corrisponde. Poly conserva gli hook di terzi e i plugin originali. Se un plugin già installato nella destinazione fallisce all’avvio, controlla `/hooks` e aggiorna il plugin alla fonte.
 
 ### Elementi nativi
 

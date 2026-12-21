@@ -1027,11 +1027,11 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       rec.plan.referenceTarget = target
       rec.plan.warnings.push(...warnings)
       rec.plan.items = changes.map(({ name, next, reason, hooks }): PlanItemInfo => hooks ? {
-        key: 'bridge:hooks', title: hooks.next ? tr('Adatta i validatori PostToolUse', 'Adapt PostToolUse validators') : tr('Rimuovi i validatori di Poly Bridge', 'Remove Poly Bridge validators'),
+        key: 'bridge:hooks', title: hooks.next ? tr('Adatta hook · ', 'Adapt hooks · ') + name : tr('Rimuovi gli hook di Poly Bridge', 'Remove Poly Bridge hooks'),
         risk: hooks.next ? 'high' : undefined, checked: false,
         reason: tr('Tutto il progetto · ', 'Entire project · ') + hookRepo(hooks.target).file +
           (target === 'opencode' ? tr(' · caricamento automatico in OpenCode 2', ' · auto-loaded by OpenCode 2') : tr(' · controlla /hooks in ', ' · review /hooks in ') + agent),
-        riskReasons: hooks.validators.map(v => v.script + ' · ' + v.timeout + ' s')
+        riskReasons: hooks.adapters.map(v => (v.allowed ? 'SessionStart (' + v.allowed.join('|') + ')' : 'PostToolUse') + ' · ' + v.script + ' · ' + v.timeout + ' s')
       } : ({
         reason,
         key: 'skill:' + name, title: next ? name + ' · ' + next.label : tr('Scollega ', 'Unlink ') + name,
@@ -1042,7 +1042,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         if (hooks) {
           this.push(rec, {
             op: 'repo', itemKey: 'bridge:hooks', path: target, auto: false, backup: true,
-            detail: hooks.next ? tr('Verifica i file modificati con gli script indicati · ', 'Check edited files with the listed scripts · ') + agent : tr('Rimuovi gli hook di Poly Bridge', 'Remove Poly Bridge hooks'),
+            detail: hooks.next ? tr('Esegui gli hook indicati in ', 'Run the listed hooks in ') + agent : tr('Rimuovi gli hook di Poly Bridge', 'Remove Poly Bridge hooks'),
             diff: unifiedDiff(hooks.previous ?? '', hooks.next ?? '')
           }, { reference: ref })
           continue
@@ -2176,12 +2176,12 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       for (const [i, e] of b.entries.entries()) {
         if (e.bridgeHooks) {
           const { previous, next } = e.bridgeHooks
-          if (previous) rec.plan.items = [{ key: 'bridge:hooks', title: tr('Ripristina i validatori di Poly Bridge', 'Restore Poly Bridge validators'), checked: false, risk: 'high' }]
+          if (previous) rec.plan.items = [{ key: 'bridge:hooks', title: tr('Ripristina gli hook di Poly Bridge', 'Restore Poly Bridge hooks'), checked: false, risk: 'high' }]
           this.push(rec, {
             id: 'restore:' + b.id + ':' + i, op: 'restore', itemKey: 'bridge:hooks', path: e.originalPath, auto: false, backup: true,
             detail: tr('Ripristina gli hook di Poly Bridge · ', 'Restore Poly Bridge hooks · ') + this.tilde(e.originalPath, home),
             diff: unifiedDiff(next ?? '', previous ?? '')
-          }, { restoreHooks: { target: e.originalPath, previous: next, next: previous, validators: [] } })
+          }, { restoreHooks: { target: e.originalPath, previous: next, next: previous, adapters: [] } })
           continue
         }
         if (e.reference) {

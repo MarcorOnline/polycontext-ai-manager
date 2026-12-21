@@ -104,9 +104,14 @@ Filter by skill, plugin or dependency. Filtering keeps hidden selections. The pr
 
 A short entry file guides the agent to the original instructions and adapts paths, interactive questions and editing tools. The agent needs access to the source and compatible tools. Poly flags interpreters, agent-specific constraints and MCP dependencies, including those in `agents/openai.yaml`. It checks MCP operations against available profiles. Verify accounts and permissions in the session. Preview again after a source update.
 
-**Optional repository-wide validators.** In a full preview Poly converts supported plugin hooks both ways between Claude and Codex and from either to OpenCode 2. Select validators separately, inspect scripts and dependencies and confirm twice. Also review `/hooks` in Claude and Codex. OpenCode loads `.opencode/plugins/poly-bridge.js` automatically. To disable validators, unlink them in the same direction or restore the backup.
+**Optional repository-wide hooks.** In a full preview Poly converts supported plugin hooks both ways between Claude and Codex and from either to OpenCode 2. Select the hook group separately, inspect scripts and dependencies and confirm twice. Also review `/hooks` in Claude and Codex. OpenCode loads `.opencode/plugins/poly-bridge.js` automatically. To disable these hooks, unlink them in the same direction or restore the backup.
 
-Direct Python and Bash commands that check resulting files after edits are supported. Requires Python 3.9+ and Git Bash for Bash scripts on Windows. Review shell edits, permission hooks, `SessionStart` notices and scripts that need the full diff manually. Poly preserves third-party hooks and original plugins.
+Requires Python 3.9+ and Git Bash for Bash scripts on Windows. Poly recognizes direct Python and Bash commands in plugins for active skills.
+
+- `SessionStart` can supply context to the model. Check the output for secrets and review script side effects before enabling it. Claude and Codex preserve simple filters for `startup`, `resume`, `clear`, `compact` and `fork`. OpenCode runs the script once at first context for a new top-level session or fork observed by the plugin. Resume, clear and compaction are excluded.
+- `PostToolUse` checks resulting files after edits. Review shell edits, permission hooks and scripts that need the full diff manually.
+
+Poly reads recognized migration notices as text only when the source cache matches. It preserves third-party hooks and original plugins. If a plugin already installed in the target agent fails at startup, check `/hooks` and update the upstream plugin.
 
 ### Native items
 
