@@ -298,7 +298,8 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
       <div className="inv-agents" ref={agents}>
         {columns.map(({ app, packages, enabled, budget }) => {
           const natives = packages.filter(p => p.native)
-          const total = natives.reduce((sum, p) => sum + (tokensFor(p.entries[0].weight, app)?.n ?? 0), 0)
+          const installed = packages.filter(p => !p.native)
+          const tokens = (list: Package[]) => list.reduce((sum, p) => sum + (tokensFor(p.entries[0]?.weight, app)?.n ?? 0), 0).toLocaleString()
           return <section key={app} className={'inv-agent ' + app} aria-label={APP_LABELS[app]}>
             <header><h3>{label(app)}</h3>
               {app !== 'claude' && app !== 'codex' && <i title={tr('Sola lettura', 'Read-only')}><SetIcon icon="lock" /></i>}
@@ -312,11 +313,14 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
               {tr('Da Poly', 'From Poly')} · {summary(enabled)} <SetIcon icon="prev" />
             </button>}
             <div className="inv-packages" key={query + kind + repo}>
-              <details className="native-items">
-                <summary>{tr('Nativi', 'Native')} ({natives.length}) · {total.toLocaleString()} {tr('token', 'tokens')}</summary>
+              {!!natives.length && <details className="inv-group native">
+                <summary>{tr('Nativi', 'Native')} ({natives.length}) · {tokens(natives)} {tr('token', 'tokens')}</summary>
                 {natives.map(tile)}
-              </details>
-              {packages.filter(p => !p.native).map(tile)}
+              </details>}
+              {!!installed.length && <details className="inv-group" open>
+                <summary>{tr('Installati', 'Installed')} ({installed.length}) · {tokens(installed)} {tr('token', 'tokens')}</summary>
+                {installed.map(tile)}
+              </details>}
               {!packages.length && <div className="inv-empty">{tr('Nessun elemento', 'No items')}</div>}
             </div>
           </section>

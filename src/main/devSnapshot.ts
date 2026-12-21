@@ -46,10 +46,10 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   for (let i = 0; i < 40 && await win.webContents.executeJavaScript(`!!document.querySelector('.guide[aria-busy="true"]')`); i++) await wait(250)
   for (let i = 0; i < 40 && !await win.webContents.executeJavaScript("!!document.querySelector('.agent-total')"); i++) await wait(250)
   await shot('00b-dashboard')
-  if (await click('.native-items summary', '')) {
+  if (await click('.inv-group.native summary', '')) {
     await wait(180)
     await shot('00b-native')
-    await click('.native-items summary', '')
+    await click('.inv-group.native summary', '')
   }
   if (await click('.poly-bell', '')) {
     await wait(220)
