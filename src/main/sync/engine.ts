@@ -1,4 +1,5 @@
 import { nativeMatcher } from '../core/native'
+import { applyReference, referenceRoot, references, replaceReference, type Reference } from './skillReferences'
 import { EventEmitter } from 'node:events'
 import fsSync, { promises as fs } from 'node:fs'
 import type { Diagnostics } from '../core/diagnostics'
@@ -21,6 +22,7 @@ import type {
   ScopeChange,
   ScopeValue,
   Settings,
+  SkillProbeResult,
   SkillTargetId,
   SyncAction,
   SyncApplyResult,
@@ -88,7 +90,7 @@ import { checkRepoTarget, ConfigPathError, configScope, type RepoAccess } from '
 import { describeOps, docTextFp, docValueFp, executeFileEdit, fileEditFp, planFileEdit, restoreDocText, restoreDocValue, type FileEdit } from './configEdit'
 import { DocEditError } from './docEdit'
 import { gitLayout, setExcluded } from './repo'
-import { adoptionBlock } from '@shared/inventorySets'
+import { adoptionBlock, isBlueprints } from '@shared/inventorySets'
 import { appBudget } from '@shared/budget'
 import { claudeSettingEdits, pickString, skillText } from './claudeSettings'
 import { claudeInstallations, installedPlugins, installedPluginsFile, pluginEdits, scopeSettingsFile, type ClaudeInstallation } from './plugins'
@@ -120,6 +122,8 @@ const OP_ORDER: Record<SyncOp, number> = { scope: 0, adopt: 0, pull: 1, restore:
 type Source = SyncLogEntry['source']
 
 interface Internal {
+  restoreReference?: { expected?: string; next?: string }
+  reference?: Reference
   fp?: string
   source?: string
   sourceFp?: string
@@ -180,6 +184,7 @@ interface McpSource {
 }
 
 interface PlanRecord {
+  references?: { repo: string; only?: string[]; remove: boolean }
   /** Anche un accesso negato impedisce di applicare da solo il resto della proposta. */
   repoAccessRequested?: boolean
   /** Archivio scelto al momento del trascinamento. */
@@ -196,6 +201,7 @@ interface Ctx {
 }
 
 export interface SyncEngineOptions {
+  getProbes?: () => SkillProbeResult[]
   diagnostics?: Diagnostics
   userData: string
   getSettings: () => Settings
@@ -630,6 +636,11 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     return this.exclusive(() => this.computeCandidates())
   }
 
+  private distributedSource(c: Ctx, real: string) {
+    return [referenceRoot(this.opts.userData), ...['plugins', 'skills'].map(d => path.join(c.paths.claude.home, d, 'synced'))]
+      .some(d => normalize(real).startsWith(normalize(d) + path.sep))
+  }
+
   private async computeCandidates(pick?: { skill: string; repo?: string }): Promise<AdoptCandidate[]> {
     const c = await this.ctx()
     const rules = this.opts.getSettings().native
@@ -659,7 +670,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           continue // link rotto o cartella senza SKILL.md
         }
         // Già dentro l'archivio (link creato a mano): non è un candidato.
-        if (samePath(path.dirname(real), path.join(c.root, 'skills'))) continue
+        if (samePath(path.dirname(real), path.join(c.root, 'skills')) || this.distributedSource(c, real)) continue
         const list = byName.get(e.name) ?? []
         list.push({ path: full, realPath: real, target: t, hash: await dirHash(real), mtime: mtime.toISOString(), linked: e.isSymbolicLink() })
         byName.set(e.name, list)
@@ -803,10 +814,12 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             continue
           }
           if (samePath(path.dirname(real), path.join(c.root, 'skills'))) continue
+          if (this.distributedSource(c, real)) continue
           const list = out.get(e.name) ?? []
           // .claude/skills e .agents/skills che puntano alla stessa cartella skills/ del repo: una copia sola.
           if (list.some((x) => samePath(x.realPath, real))) continue
           const origin = originText(await skillOrigin(full, (await readText(md)) ?? '', proj))
+          if (isBlueprints(origin)) continue
           const tracked = (await isTracked(full)) || (!samePath(real, full) && (await isTracked(real)))
           // Installata: la cartella vera sta in .claude/skills o .agents/skills, oppure è un collegamento. Altrimenti è la sorgente del repo (skills/).
           const authored = !e.isSymbolicLink() && !/[\\/]\.(claude|agents)[\\/]skills$/i.test(path.dirname(real))
@@ -980,6 +993,41 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     const id = a.id ?? `${a.op}:${a.itemKey}:${a.target ?? a.path}`
     rec.plan.actions.push({ ...a, id })
     rec.internals.set(id, internal)
+  }
+
+  private async referenceChanges(c: Ctx, { repo, only, remove }: NonNullable<PlanRecord['references']>) {
+    const projects = await this.opts.getProjects?.()
+    const protectedDirs = [c.root, this.opts.userData, ...c.paths.orca.claudeHomes, ...c.paths.orca.codexHomes,
+      ...(c.paths.orca.root ? [c.paths.orca.root] : []), ...Object.values(c.paths.tools ?? {}).filter((p): p is string => !!p)]
+    if (!projects?.includes(repo) || samePath(repo, c.paths.home) || isUserFile(c.paths, repo) ||
+      protectedDirs.some(d => samePath(repo, d) || normalize(repo).startsWith(normalize(d) + path.sep)))
+      throw new Error(tr('Scegli una repo dall’inventario.', 'Select a repository from inventory.'))
+    return references(c.paths, this.opts.userData, repo, this.opts.getProbes?.() ?? [], Object.keys(c.manifest.skills), only, remove)
+  }
+
+  planReferences(repo: string, only?: string[], remove = false): Promise<SyncPlan> {
+    return this.exclusive(async () => {
+      const request = { repo, only, remove }
+      const { changes, warnings } = await this.referenceChanges(await this.ctx(), request)
+      const rec = this.newPlan('scope')
+      rec.references = request
+      rec.plan.referenceRepo = repo
+      rec.plan.warnings.push(...warnings)
+      rec.plan.items = changes.map(({ name, next }) => ({
+        key: 'skill:' + name, title: next ? name + ' · ' + next.label : tr('Scollega ', 'Unlink ') + name,
+        checked: next?.recommended ?? true
+      })).sort((a, b) => Number(b.checked) - Number(a.checked) || a.title.localeCompare(b.title))
+      for (const ref of changes) {
+        const { name, target, next } = ref
+        this.push(rec, {
+          op: 'repo', itemKey: 'skill:' + name, path: target, auto: false, backup: true,
+          detail: next
+            ? tr(`Collega ${name} a Codex · ${next.label} → ${next.source}`, `Link ${name} to Codex · ${next.label} → ${next.source}`)
+            : tr(`Rimuovi solo il collegamento di Poly a ${name}`, `Remove Poly’s link to ${name} only`)
+        }, { reference: ref })
+      }
+      return rec.plan
+    })
   }
 
   /** The renderer selects a scanned package, never a path or a destination. */
@@ -2072,6 +2120,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     if (kind === 'install' || kind === 'uninstall') return tr('installa o disinstalla qualcosa', 'it installs or uninstalls something')
     if (kind === 'restore') return tr('è un ripristino', 'it is a restore')
     if (rec.repoAccessRequested) return tr('la modifica richiede il tuo consenso sul progetto', 'this project change needs your approval')
+    if (rec.references) return tr('la condivisione delle skill richiede conferma', 'skill sharing requires confirmation')
     const ids = defaultChecks(rec.plan)
     const chosen = rec.plan.actions.filter((a) => ids.has(a.id))
     if (!chosen.length) return tr('nessuna operazione', 'no operations')
@@ -2097,6 +2146,13 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       }
       const home = (await this.opts.getPaths()).home
       for (const [i, e] of b.entries.entries()) {
+        if (e.reference) {
+          this.push(rec, {
+            id: `restore:${b.id}:${i}`, op: 'restore', itemKey: '', path: e.originalPath, auto: false, backup: true,
+            detail: tr(`Ripristina il collegamento Claude → Codex in ${this.tilde(e.originalPath, home)}`, `Restore Claude → Codex link state at ${this.tilde(e.originalPath, home)}`)
+          }, { restoreReference: { expected: e.reference.expected, next: e.linkTarget } })
+          continue
+        }
         if (e.kind === 'value' && (e.format === 'doc' || e.format === 'text')) {
           const stored = (await this.backupMcpEntry(b.dir, e.stored)) ?? {}
           const shown = this.tilde(e.originalPath, home)
@@ -2239,6 +2295,13 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   private async executeRecord(rec: PlanRecord, ids: Set<string>, source: Source): Promise<SyncApplyResult> {
     const result: SyncApplyResult = { applied: 0, skipped: [], failed: [], committed: false }
     const c = await this.ctx()
+    if (rec.references) {
+      const { changes } = await this.referenceChanges(c, rec.references)
+      const current = new Map(changes.map(r => [r.target, r]))
+      for (const a of rec.plan.actions) if (ids.has(a.id) &&
+        JSON.stringify(current.get(a.path)) !== JSON.stringify(rec.internals.get(a.id)?.reference))
+        throw new Error(tr('Sorgente, destinazione o plugin cambiati. Ripeti l’anteprima.', 'Source, target or plugins changed. Preview again.'))
+    }
     if (rec.libraryRoot) {
       const adoption = rec.plan.actions.find(a => a.op === 'adopt')
       if (!adoption || !ids.has(adoption.id) || !samePath(rec.libraryRoot, c.root) || (await inspect(adoption.path)).kind !== 'missing')
@@ -2267,7 +2330,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     const groupsDone = new Set<string>()
     try {
       // Fotografia dell'archivio prima di toccarlo.
-      await commitAll(c.root, tr('PolyContext: modifiche nell’archivio prima di applicare un piano', 'PolyContext: library changes before applying a plan')).catch(() => false)
+      const localReferences = !!rec.references || [...rec.internals.values()].every(i => i.restoreReference)
+      if (!localReferences) await commitAll(c.root, tr('PolyContext: modifiche nell’archivio prima di applicare un piano', 'PolyContext: library changes before applying a plan')).catch(() => false)
       const actions = rec.plan.actions.filter((a) => ids.has(a.id)).sort((a, b) => OP_ORDER[a.op] - OP_ORDER[b.op])
       for (const a of actions) {
         const int = rec.internals.get(a.id) ?? {}
@@ -2340,7 +2404,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       }
       // Senza archivio (piani di soli plugin o default per l'utente, e il loro ripristino) non c'è un manifest da salvare.
       if (
-        actions.some((a) => a.op === 'adopt' || a.op === 'unmanage' || a.op === 'remove' || a.op === 'restore' || (a.op === 'scope' && !result.failed.some((f) => f.id === a.id) && !result.skipped.some((x) => x.id === a.id))) &&
+        !localReferences && actions.some((a) => a.op === 'adopt' || a.op === 'unmanage' || a.op === 'remove' || a.op === 'restore' || (a.op === 'scope' && !result.failed.some((f) => f.id === a.id) && !result.skipped.some((x) => x.id === a.id))) &&
         (await isDir(c.root))
       )
         await saveManifest(c.root, c.manifest)
@@ -2349,7 +2413,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         .filter((a) => !result.failed.some((f) => f.id === a.id) && !result.skipped.some((s) => s.id === a.id))
         .map((a) => `- ${a.detail}`)
       // Un piano di soli plugin scrive nei repo e può girare senza archivio: niente commit in quel caso.
-      if (summary.length && (await isDir(c.root))) {
+      if (!localReferences && summary.length && (await isDir(c.root))) {
         try {
           result.committed = await commitAll(c.root, tr(`PolyContext: ${label}${source === 'utente' ? '' : ` automatico (${source})`}\n\n${summary.join('\n')}`, `PolyContext: ${label}${source === 'utente' ? '' : ` automatic (${source === 'scansione' ? 'scan' : source})`}\n\n${summary.join('\n')}`))
           if (result.committed) logs.push({ at: new Date().toISOString(), source, op: 'commit', itemKey: '', path: c.root, ok: true, detail: tr(`Commit nell'archivio: ${label}`, `Commit in the library: ${label}`) })
@@ -2411,6 +2475,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   }
 
   private async execute(c: Ctx, a: SyncAction, int: Internal, session: BackupSession): Promise<void> {
+    if (int.reference) return applyReference(this.opts.userData, int.reference, session)
+    if (int.restoreReference) return replaceReference(this.opts.userData, a.path, int.restoreReference.expected, int.restoreReference.next, session)
     if (a.op === 'edit') return executeFileEdit(int.fileEdit!, session)
     if (a.op === 'scope') {
       c.manifest = int.manifest!

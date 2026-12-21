@@ -81,6 +81,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
       getSettings: () => this.settings.get(),
       getPaths: () => resolvePaths(),
       getProjects: () => this.inventory?.projects.map((p) => p.path) ?? [],
+      getProbes: () => this.skillProbes.results(),
       // Solo per applicare una disinstallazione di plugin, su clic dell'utente.
       runClaude: (args, cwd) => runClaudeCommand(args, cwd)
     })
@@ -460,6 +461,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
   /** Il piano di una proposta del copilota: lo stesso motore e le stesse anteprime della UI. */
   private copilotPlan(req: CopilotPlanRequest, refresh = false): Promise<SyncPlan> {
     switch (req.kind) {
+      case 'references':
+        return this.sync.planReferences(req.repo, req.only, req.remove)
       case 'scope':
         return this.sync.planScope(req.changes)
       case 'adopt':

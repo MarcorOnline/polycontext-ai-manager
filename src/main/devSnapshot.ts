@@ -150,6 +150,14 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       await click('.inv-pop [role=option]', '')
       await wait(250)
       await shot('02e-repo')
+      if (await click('.inv-tools button', 'Claude → Codex')) {
+        for (let attempt = 0; attempt < 100; attempt++) {
+          await wait(200)
+          if (await win.webContents.executeJavaScript("!!document.querySelector('.modal, [role=alert]')")) break
+        }
+        await shot('02e-references')
+        await click('.modal .btn', tr('Annulla', 'Cancel'))
+      }
       await selectOption('.inv-tools > select', 'instructions')
       await wait(200)
       if (await click('.inv-agent .inv-packages > .inv-package', '')) {

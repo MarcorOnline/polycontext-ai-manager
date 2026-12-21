@@ -117,10 +117,22 @@ La campanella della guida raccoglie le segnalazioni della scansione e le differe
 
 ## Casi reali gestiti dallo scanner
 
-- Le skill dei plugin si cercano solo in `skills/<nome>/SKILL.md`: le sottocartelle come `skills/v1/` non vengono caricate dalle app e non vanno contate. Si scende di livello solo in `synced/<bucket>/` (skill di claude.ai) e in `.system/` (Codex).
+- Lo scanner cerca le skill dei plugin in `skills/<nome>/SKILL.md` e nei percorsi espliciti del manifest Claude o Codex. Evita la ricorsione arbitraria, le cartelle di staging, i percorsi esterni e i doppioni fra destinazione standard e dichiarata. Nelle cartelle delle skill scende anche in `synced/<bucket>/` e `.system/`.
+- I [plugin di claude.ai](https://code.claude.com/docs/en/discover-plugins#plugins-from-your-claude-ai-account) possono mancare da `installed_plugins.json`. In `scanner/synced.ts` si incrociano `plugins/synced/<bucket>/manifest.json`, i file `*.meta.json` e `.claude-plugin/plugin.json` per ricostruire `nome@synced` anche con UUID o suffisso di generazione. È un formato osservato, soggetto a cambiamenti. Più sorgenti per lo stesso id generano un avviso. Scanner e interruttori condividono la lettura. Le disinstallazioni restano riservate al registro di Claude. Per Codex contano i plugin configurati con la loro cache e le osservazioni della CLI. La sola disponibilità nel [workspace ChatGPT](https://help.openai.com/en/articles/20001066-skills-in-chatgpt) non prova un'installazione locale.
+
+### Riferimenti a skill distribuite
+
+La Dashboard e `proponi_skill_codex` usano `SyncEngine.planReferences` e `sync/skillReferences.ts`. Un piano `scope` con `referenceRepo` riguarda una sola radice Git dell'inventario con `.git` locale e destinazione senza link intermedi. La scansione ricalcola le sorgenti Claude del progetto e confronta i nomi con Codex, Orca · Codex, archivio, interruttori e sonde della stessa cartella. La sonda completa di Claude può smentire una previsione. Una sonda parziale fornisce solo evidenza positiva. Nessuna sonda genera percorsi o avvia un piano.
+
+Il plugin sincronizzato resta governato da `enabledPlugins` con precedenza alle impostazioni locali. Il manifest di Blueprints identifica le varianti di progetto, che restano con i relativi file di supporto e prevalgono a parità di nome. I riferimenti e queste sorgenti sono esclusi dall'adozione ordinaria. Un plugin Codex già installato conserva la precedenza anche se diverge. Chi usa altri strumenti che leggono `.agents/skills` vede gli stessi collegamenti.
+
+Ogni operazione approvata usa una junction o un symlink a `userData/skill-references/<hash>/<nome>`. Il file di ingresso con nome e descrizione rinvia al testo originale e indica le radici del plugin e della skill. La risoluzione dei percorsi è affidata al modello. Il piano non avvia script, non installa plugin e non trasferisce hook, MCP o credenziali. Il riferimento locale è riutilizzabile fra repo e resta disponibile per ripristinare il backup. Prima di applicare si ricontrollano le sorgenti, gli hash e le destinazioni. Ripristino e scollegamento verificano che il percorso appartenga ancora a Poly. La scansione successiva segnala riferimenti da rivedere se cambia la sorgente o compare un'altra installazione. Le modifiche richiedono sempre conferma.
+
+### Altri casi dello scanner
+
 - Un symlink relativo dentro `~/.claude/skills` si rompe quando la cartella viene vista attraverso la junction di Orca: viene segnalato come "link non risolvibile". Su Windows `fs.access` non basta a rilevarlo, perché controlla il reparse point e non il bersaglio: serve `stat`.
 - `CLAUDE_CONFIG_DIR` e `CODEX_HOME` vengono ignorate: descrivono l'ambiente del processo che scansiona, non quello delle app desktop.
-- I plugin installati ma assenti da `enabledPlugins` sono considerati attivi e generano una segnalazione.
+- I plugin del registro locale assenti da `enabledPlugins` sono considerati attivi e generano una segnalazione. Per quelli sincronizzati si usa il default del manifest e si rispetta il flag obbligatorio.
 - Le sequenze lunghe senza spazi, o di soli spazi, come un'immagine in base64 dentro una SKILL.md o una riga minificata, si contano a blocchi di 128 caratteri. Il tokenizer le tratta come un pezzo unico e il suo tempo cresce col quadrato della lunghezza: 20.000 caratteri richiedevano circa 28 s. Il conto cambia di pochi token per sequenza (`src/main/core/tokens.ts`).
 - I conteggi dei token sono messi in cache per hash del contenuto: la prima scansione delle due root richiede circa 5 s, le successive circa 1,7 s.
 

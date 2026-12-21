@@ -88,6 +88,14 @@ L'interfaccia è in italiano e in inglese: segue la lingua del sistema e si camb
 
 L'app resta nella tray e ripete la scansione ogni 30 minuti. Se la scansione parte mentre lavori altrove, Poly, la mascotte, compare in un angolo dello schermo e ti dice cosa ha trovato.
 
+### Usare in Codex una skill sincronizzata da Claude
+
+In **Dashboard** scegli la radice della repo Git e apri **Claude → Codex…**. Poly confronta le skill attive nel progetto con le installazioni Codex e le ultime sonde disponibili per la stessa cartella. La sonda da sola può confermare un nome. Per collegarlo serve anche il file originale. Puoi chiedere a Poly «Collega a Codex le skill aziendali di questa repo».
+
+L'anteprima preseleziona le skill dei plugin dell'organizzazione e quelle di Blueprints. Le varianti locali di Blueprints hanno precedenza sulle omonime del plugin. Poly salta i nomi già presenti o disattivati in Codex e lascia al loro posto le skill, i plugin e le impostazioni del team. Le altre skill sincronizzate si scelgono singolarmente. Conferma con **Applica**.
+
+Il collegamento in `.agents/skills` resta locale, escluso tramite `.git/info/exclude`. Anche gli altri strumenti che leggono questa cartella possono vederlo. Il breve file di ingresso chiede all'agente di leggere l'originale e indica le cartelle da usare per i riferimenti di Claude. Servono accesso alla sorgente e strumenti compatibili. Hook, MCP e autorizzazioni restano separati. Le modifiche al corpo sono disponibili allo stesso percorso. Se cambia cartella, ripeti l'anteprima. Usa **Scollega…** per togliere i riferimenti e **Sincronizzazione** per ripristinarli dal backup.
+
 ### Elementi nativi
 
 Dashboard e Inventario raggruppano le skill di sistema di Codex, quelle sincronizzate da claude.ai e quelle dei marketplace ufficiali. Il gruppo Nativi si apre con un clic. Il peso resta nei totali. Le versioni native possono differire tra agenti. Una copia personale omonima resta segnalata.

@@ -217,6 +217,8 @@ export async function checkConfigPath(scope: ConfigScope, input: string, mode: '
   const why = denied(area, abs)
   if (why) throw new ConfigPathError(`${input}: ${why}`)
   const real = await realOf(abs)
+  if (mode === 'write' && [abs, real].some(p => ['skills', 'plugins'].some(d => inside(p, path.join(scope.claudeHome, d, 'synced')))))
+    throw new ConfigPathError(tr('Le sorgenti sincronizzate da claude.ai sono in sola lettura.', 'Sources synced from claude.ai are read-only.'))
   if (normalize(real) !== normalize(abs)) {
     const ra = areaOf(scope, real)
     // Per esempio .claude/skills -> ../skills. Valida e autorizza la destinazione

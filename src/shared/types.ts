@@ -67,6 +67,11 @@ export interface McpServerDef {
 }
 
 export interface Instance {
+  /** Skill distribuita via claude.ai, esclusi gli esempi di Anthropic. */
+  synced?: boolean
+  organization?: boolean
+  requiredPlugin?: boolean
+  referenceTo?: string
   native?: boolean
   id: string
   kind: ItemKind
@@ -115,6 +120,7 @@ export interface Entity {
 }
 
 export interface ProjectInfo {
+  staleReferences?: string[]
   path: string
   name: string
   root: string
@@ -490,6 +496,7 @@ export interface SyncAction {
 }
 
 export interface SyncPlan {
+  referenceRepo?: string
   id: string
   kind: 'adopt' | 'realign' | 'unmanage' | 'restore' | 'scope' | 'uninstall' | 'rules' | 'remove' | 'install' | 'edit'
   createdAt: string
@@ -863,6 +870,7 @@ export interface CopilotImageInput {
 
 /** Le richieste di piano che il copilota può fare: le stesse della UI, rifatte dall'app quando l'anteprima scade. */
 export type CopilotPlanRequest =
+  | { kind: 'references'; repo: string; only?: string[]; remove?: boolean }
   | { kind: 'scope'; changes: ScopeChange[] }
   | { kind: 'adopt'; requests: AdoptRequest[] }
   | { kind: 'unmanage'; keys: string[] }

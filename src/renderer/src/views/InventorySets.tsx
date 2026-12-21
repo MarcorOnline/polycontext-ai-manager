@@ -221,7 +221,10 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
       }}
       onDragEnd={() => { setDrag(undefined); setOver(false) }}>
       <SetIcon icon={p.kind} />
-      <span>{p.name}{file && <small>{scope}</small>}</span>
+      <span>{p.name}{file && <small>{scope}</small>}
+        {p.entries[0]?.inst.synced && <small>{p.entries[0].inst.organization ? tr('Organizzazione', 'Organization') : 'claude.ai'}</small>}
+        {p.entries[0]?.inst.source === 'poly-reference' && <small>{tr('Da Claude', 'From Claude')}</small>}
+      </span>
       {issue && <i title={tr('Da verificare', 'Review needed')}><SetIcon icon="warning" /></i>}
       {p.managed ? <small className={enabled === false ? 'inv-inactive' : undefined}>{state}</small>
         : ['claude', 'codex'].includes(p.entries[0].app) && <SetIcon icon={p.reason ? 'lock' : 'drag'} />}
@@ -230,6 +233,13 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
   return <section className="inv-sets">
     <div className="inv-tools">
       <ProjectPicker projects={inv.projects} selected={project} choose={setRepo} />
+      {project?.isGit && <button className="btn small" disabled={busy || status?.busy}
+        title={tr('Verifica skill sincronizzate e Blueprints per questa repo. Scegli i collegamenti in anteprima.', 'Check synced and Blueprints skills for this repo. Choose links in the preview.')}
+        onClick={() => preview(() => window.api.planReferences(project.path))}>Claude → Codex…
+        {project.staleReferences && <span className="warn-text"> · {project.staleReferences.length} {tr('da verificare', 'to review')}</span>}</button>}
+      {project && inv.instances.some(i => i.source === 'poly-reference' && project.locationIds.includes(i.locationId)) &&
+        <button className="btn small" disabled={busy || status?.busy} onClick={() => preview(() => window.api.planReferences(project.path, true))}>
+          {tr('Scollega…', 'Unlink…')}</button>}
       <label className="inv-search"><SetIcon icon="search" />
         <input type="search" placeholder={tr('Cerca per nome…', 'Search by name…')} aria-label={tr('Cerca per nome', 'Search by name')} value={query} onChange={e => setQuery(e.target.value)} />
       </label>
@@ -339,7 +349,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
       </div> : <div className="inv-foot small">
         {kind === 'instructions' ? tr('Seleziona un file per vedere percorso e import.', 'Select a file to see its path and imports.') : project ? tr('Puoi centralizzare le skill locali mantenendole attive solo in questo progetto.', 'Centralize local skills while keeping them enabled only for this project.')
           : tr('Trascina in Poly o seleziona un pacchetto per vedere l’anteprima.', 'Drag to Poly or select a package to preview changes.')}
-        {' '}{tr('Il lucchetto indica una sorgente non trasferibile.', 'Locked sources cannot be moved.')}
+        {' '}{tr('Per le skill sincronizzate scegli una repo e usa Claude → Codex.', 'For synced skills choose a repo and use Claude → Codex.')}
       </div>}
     </>}
   </section>

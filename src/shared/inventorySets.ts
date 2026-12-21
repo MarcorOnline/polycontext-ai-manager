@@ -15,7 +15,11 @@ export interface Package {
   reason?: string
 }
 
+export const isBlueprints = (origin?: string) => /^(?:[\w.-]+-)?blueprints(?: |,|$)/i.test(origin ?? '')
+
 export function adoptionBlock({ inst, loc }: Entry, app: AppId, repo?: string) {
+  if (inst.source === 'poly-reference') return tr('Riferimento di Poly alla skill originale.', 'Poly reference to the original skill.')
+  if (inst.synced || isBlueprints(inst.origin)) return tr('Per condividerla seleziona la repo e usa Claude → Codex.', 'To share it, select a repo and use Claude → Codex.')
   if (inst.native) return tr('Elemento nativo', 'Native item')
   if (inst.kind === 'instructions') return loc.level === 'user' && !loc.readonly && (app === 'claude' || app === 'codex')
     ? tr('Puoi confrontare e centralizzare le istruzioni globali in Sincronizzazione.', 'Compare and centralize global instructions in Sync.')

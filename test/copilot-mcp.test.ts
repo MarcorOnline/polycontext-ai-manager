@@ -107,6 +107,7 @@ beforeAll(async () => {
     adoptCandidates: () => engine.candidates(),
     propose: async (title, req, requested) => {
       const plan =
+        req.kind === 'references' ? await engine.planReferences(req.repo, req.only, req.remove) :
         req.kind === 'scope' ? await engine.planScope(req.changes) : req.kind === 'adopt' ? await engine.planAdopt(req.requests) : req.kind === 'unmanage'
               ? await engine.planUnmanage(req.keys)
               : req.kind === 'uninstall'
@@ -259,6 +260,12 @@ function raw(method: string, headers: Record<string, string>, body = ''): Promis
 }
 
 describe('strumenti di proposta del copilota', () => {
+  it('proponi_skill_codex vincola la scelta al progetto in inventario', async () => {
+    await run('proponi_skill_codex', { titolo: 'Condividi doc', progetto: repoA(), nomi: ['doc'] })
+    expect(proposed.at(-1)?.req).toEqual({ kind: 'references', repo: repoA(), only: ['doc'], remove: false })
+    await expect(run('proponi_skill_codex', { titolo: 'Condividi doc', progetto: home })).rejects.toThrow(/panoramica/)
+  })
+
   it('proponi_adozione: copia più recente, destinazioni proposte, acceso solo nei progetti; il piano non scrive nulla', async () => {
     const before = await fs.readdir(home)
     const r = await run('proponi_adozione', { titolo: 'Porta fuori condivisa', elementi: [{ chiave: 'skill:condivisa' }] })

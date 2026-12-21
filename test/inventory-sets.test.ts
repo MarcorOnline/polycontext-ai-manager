@@ -2,7 +2,9 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { Settings, SyncPlan } from '../src/shared/types'
+import type { Settings, SkillProbeResult, SyncPlan } from '../src/shared/types'
+import { installedPlugins } from '../src/main/sync/plugins'
+import { skillMatrix } from '../src/shared/skillProbe'
 import { DEFAULT_SETTINGS } from '../src/main/core/settings'
 import type { ResolvedPaths } from '../src/main/paths/resolver'
 import { SyncEngine } from '../src/main/sync/engine'
@@ -14,6 +16,7 @@ let home: string
 let settings: Settings
 let paths: ResolvedPaths
 let engine: SyncEngine
+let probes: SkillProbeResult[]
 const ids = (p: SyncPlan) => p.actions.map(a => a.id)
 const H = {
   root: () => path.join(home, 'polycontext'),
@@ -33,7 +36,8 @@ beforeEach(async () => {
     machine: { claudeManaged: [], codex: [] }
   }
   for (const dir of [H.c(), H.d()]) await fs.mkdir(path.join(dir, '.git', 'info'), { recursive: true })
-  engine = new SyncEngine({ userData: path.join(home, 'userData'), getSettings: () => settings, getProjects: () => [H.c(), H.d()], getPaths: async () => paths })
+  probes = []
+  engine = new SyncEngine({ userData: path.join(home, 'userData'), getSettings: () => settings, getProjects: () => [H.c(), H.d()], getPaths: async () => paths, getProbes: () => probes })
   await engine.init()
 })
 
@@ -50,6 +54,153 @@ describe('Inventario per agente', () => {
     await fs.writeFile(path.join(folder, 'SKILL.md'), `---\nname: ${name}\ndescription: test\n---\n${body}`)
     return folder
   }
+
+  const json = async (file: string, value: unknown) => {
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await fs.writeFile(file, JSON.stringify(value))
+  }
+  const synced = async () => {
+    const root = path.join(paths.claude.home, 'plugins', 'synced', 'bucket')
+    const dir = path.join(root, 'uuid~g2')
+    await json(path.join(root, 'manifest.json'), { plugins: [{ name: 'uuid', pluginId: 'p' }] })
+    await json(dir + '.meta.json', { server_plugin_id: 'p' })
+    await json(path.join(dir, '.claude-plugin', 'plugin.json'), { name: 'team', skills: ['./skills/', './other', './../stale'] })
+    await create(root, 'stale')
+    await create(path.join(dir, 'skills'), 'doc', 'original instructions')
+    await create(dir, 'other')
+    await create(path.join(root, '.staging', 'skills'), 'unfinished')
+    await json(path.join(paths.claude.home, 'settings.json'), { enabledPlugins: { 'team@synced': false } })
+    await json(path.join(H.c(), '.claude', 'settings.json'), { enabledPlugins: { 'team@synced': true } })
+    return dir
+  }
+  const dest = (name: string) => path.join(H.c(), '.agents', 'skills', name)
+  const apply = (p: SyncPlan) => engine.apply(p.id, ids(p))
+
+  it('legge manifest, generazione, namespace e switch locali senza installed_plugins', async () => {
+    await synced()
+    const inv = await inventory()
+    expect(inv.instances.filter(i => i.synced).map(i => i.name)).toEqual(['doc', 'other'])
+    expect(await installedPlugins(paths)).toEqual([{ id: 'team@synced', claude: false }])
+    expect(skillMatrix(inv, 'claude', H.c()).rows.map(r => [r.name, r.expected])).toEqual([['team:doc', true], ['team:other', true]])
+    expect((await engine.planReferences(H.d())).actions).toHaveLength(0)
+    await json(path.join(H.c(), '.claude', 'settings.local.json'), { enabledPlugins: { 'team@synced': false } })
+    expect((await engine.planReferences(H.c())).actions).toHaveLength(0)
+  })
+
+  it('rispetta i plugin obbligatori, preseleziona quelli aziendali ed evita profili ambigui', async () => {
+    const dir = await synced()
+    const root = path.dirname(dir)
+    const manifest = { plugins: [{ name: 'uuid', pluginId: 'p', marketplaceKind: 'org_marketplace', installationPreference: 'required' }] }
+    await json(path.join(root, 'manifest.json'), manifest)
+    await json(path.join(H.c(), '.claude', 'settings.local.json'), { enabledPlugins: { 'team@synced': false } })
+    expect(await installedPlugins(paths)).toEqual([])
+    const p = await engine.planReferences(H.c())
+    expect(p.items?.map(i => i.checked)).toEqual([true, true])
+    await fs.cp(root, path.join(path.dirname(root), 'second'), { recursive: true })
+    expect((await inventory()).issues.some(i => i.message.includes('Più profili'))).toBe(true)
+    expect((await engine.planReferences(H.c())).actions).toHaveLength(0)
+  })
+
+  it('applica solo la scelta, una volta, senza copiare il testo. Ripristina il backup', async () => {
+    const dir = await synced()
+    const p = await engine.planReferences(H.c())
+    expect(p.actions).toHaveLength(2)
+    expect(p.items?.map(i => i.checked)).toEqual([false, false])
+    expect(await engine.autoApplyBlock(p.id)).toBeTruthy()
+    expect(await inspect(dest('doc'))).toEqual({ kind: 'missing' })
+    const result = await engine.apply(p.id, [p.actions.find(a => a.itemKey === 'skill:doc')!.id])
+    expect(result.failed).toEqual([])
+    expect(result.applied).toBe(1)
+    const text = await fs.readFile(path.join(dest('doc'), 'SKILL.md'), 'utf8')
+    expect(text).toContain(dir.replaceAll('\\', '/'))
+    expect(text).toContain('CLAUDE_PLUGIN_ROOT')
+    expect(text).not.toContain('original instructions')
+    expect(await fs.readFile(path.join(H.c(), '.git', 'info', 'exclude'), 'utf8')).toContain('/.agents/skills/doc')
+    expect((await engine.planReferences(H.c())).actions.map(a => a.itemKey)).toEqual(['skill:other'])
+    const inv = await inventory()
+    expect(inv.instances.find(i => i.source === 'poly-reference')?.referenceTo).toBeTruthy()
+    expect(inv.entities.find(e => e.key === 'skill:doc')?.status).toBe('linked')
+    expect((await engine.candidates()).some(i => i.key === 'skill:doc')).toBe(false)
+    expect((await apply(await engine.planRestore(result.backupId!))).failed).toEqual([])
+    expect(await inspect(dest('doc'))).toEqual({ kind: 'missing' })
+    expect(await fs.readFile(path.join(H.c(), '.git', 'info', 'exclude'), 'utf8')).not.toContain('/.agents/skills/doc')
+    expect(await fs.readFile(path.join(dir, 'skills', 'doc', 'SKILL.md'), 'utf8')).toContain('original instructions')
+  })
+
+  it('preserva Blueprints e salta le omonime nel catalogo Codex anche solo da sonda', async () => {
+    await synced()
+    const local = path.join(H.c(), '.claude', 'skills')
+    await create(local, 'doc', 'project')
+    await json(path.join(local, '.acme-blueprints.json'), { app: 'acme-blueprints', files: { 'doc/SKILL.md': 'test' } })
+    probes.push({ family: 'codex', cwd: H.c(), t: new Date().toISOString(), names: ['company:other'], error: 'partial' })
+    const p = await engine.planReferences(H.c())
+    expect(p.actions).toHaveLength(1)
+    expect(p.actions[0].detail).toContain('acme-blueprints')
+    expect((await apply(p)).applied).toBe(1)
+    expect((await engine.planReferences(H.c())).actions).toHaveLength(0)
+    await create(paths.codex.agentsSkills, 'doc')
+    expect((await inventory()).projects.find(p => p.path === H.c())?.staleReferences).toEqual(['doc'])
+    const cleanup = await engine.planReferences(H.c())
+    expect(cleanup.actions[0].detail).toMatch(/Rimuovi solo/)
+    expect((await apply(cleanup)).applied).toBe(1)
+    expect(await inspect(dest('doc'))).toEqual({ kind: 'missing' })
+    expect(await inspect(path.join(local, 'doc'))).toEqual({ kind: 'dir' })
+  })
+
+  it('rileva la rotazione della cache e rinnova solo il riferimento selezionato', async () => {
+    const dir = await synced()
+    const link = await engine.planReferences(H.c(), ['doc'])
+    expect((await apply(link)).applied).toBe(1)
+    const next = dir.replace('~g2', '~g3')
+    await fs.rename(dir, next)
+    await fs.rename(dir + '.meta.json', next + '.meta.json')
+    expect((await inventory()).projects.find(p => p.path === H.c())?.staleReferences).toEqual(['doc'])
+    const update = await engine.planReferences(H.c(), ['doc'])
+    expect(update.actions[0].detail).toContain('~g3')
+    expect((await apply(update)).applied).toBe(1)
+    expect(await fs.readFile(path.join(dest('doc'), 'SKILL.md'), 'utf8')).toContain('~g3')
+    expect((await engine.planReferences(H.c(), ['doc'])).actions).toHaveLength(0)
+    const off = await apply(await engine.planReferences(H.c(), undefined, true))
+    expect(off.applied).toBe(1)
+    await create(path.dirname(dest('doc')), 'doc', 'manual')
+    expect((await apply(await engine.planRestore(off.backupId!))).failed).toHaveLength(1)
+    expect(await fs.readFile(path.join(dest('doc'), 'SKILL.md'), 'utf8')).toContain('manual')
+  })
+
+  it('riconosce una skill dal plugin di workspace Codex e rispetta la disattivazione per nome', async () => {
+    await synced()
+    const plugin = path.join(paths.codex.home, 'plugins', 'cache', 'workspace-directory', 'example', '1')
+    await json(path.join(plugin, '.codex-plugin', 'plugin.json'), { skills: './team' })
+    await create(path.join(plugin, 'team'), 'doc')
+    await fs.writeFile(path.join(paths.codex.home, 'config.toml'), '[plugins."example@workspace-directory"]\nenabled = true\n[[skills.config]]\nname="other"\nenabled=false\n')
+    expect((await engine.planReferences(H.c())).actions).toHaveLength(0)
+  })
+
+  it('rifiuta sorgenti mutate, nuove collisioni e destinazioni reindirizzate', async () => {
+    const dir = await synced()
+    const p = await engine.planReferences(H.c())
+    await fs.writeFile(path.join(dir, 'skills', 'doc', 'asset'), 'new')
+    await expect(apply(p)).rejects.toThrow(/anteprima/)
+    const p2 = await engine.planReferences(H.c())
+    await create(paths.codex.agentsSkills, 'doc')
+    await expect(apply(p2)).rejects.toThrow(/anteprima/)
+    const p3 = await engine.planReferences(H.c())
+    await fs.symlink(H.d(), path.join(H.c(), '.agents'), process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(apply(p3)).rejects.toThrow()
+    await expect(engine.planReferences(home)).rejects.toThrow()
+    expect(await inspect(path.join(H.d(), 'skills'))).toEqual({ kind: 'missing' })
+  })
+
+  it('distingue skill cloud standalone, native e cartelle sostituite. Un nome da solo non genera una skill', async () => {
+    const dir = path.join(paths.claude.home, 'skills', 'synced', 'bucket')
+    for (const n of ['team-doc', 'pdf', '.replaced-123']) await create(dir, n)
+    await json(path.join(dir, 'manifest.json'), { skills: [{ name: 'team-doc', source: 'plugin' }, { name: 'pdf', source: 'anthropic' }] })
+    probes.push({ family: 'claude', cwd: H.c(), t: new Date().toISOString(), names: ['team-doc', 'invented'] })
+    expect((await inventory()).instances.some(i => i.name === '.replaced-123')).toBe(false)
+    expect((await engine.planReferences(H.c())).actions.map(a => a.itemKey)).toEqual(['skill:team-doc'])
+    probes[0].names = ['invented']
+    expect((await engine.planReferences(H.c())).actions).toHaveLength(0)
+  })
 
   it('separa le versioni native senza cambiare il budget e segnala una copia utente', async () => {
     const sys = path.join(paths.codex.home, 'skills', '.system')

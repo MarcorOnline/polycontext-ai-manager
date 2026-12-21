@@ -23,7 +23,7 @@ function withoutAccount(p: string, account: string): string {
 }
 
 /** Copia che non si modifica a mano: la riscrive chi la distribuisce (sync di claude.ai, skill incluse con Codex, cache dei plugin). */
-const managed = (i: Instance): boolean => i.kind === 'plugin' || i.source === 'claude.ai' || i.source === 'system' || !!i.source?.startsWith('plugin:')
+const managed = (i: Instance): boolean => i.kind === 'plugin' || i.source === 'poly-reference' || i.source === 'claude.ai' || i.source === 'system' || !!i.source?.startsWith('plugin:')
 
 export interface SkillToggle {
   name?: string
@@ -72,7 +72,7 @@ export class Collector {
     }
     for (const e of ents) {
       const sub = path.join(dir, e.name)
-      if (SKIP_IN_SKILLS.has(e.name)) continue
+      if (SKIP_IN_SKILLS.has(e.name) || e.name.startsWith('.replaced-') || (opts.source === 'claude.ai' && e.name.startsWith('.'))) continue
       if (e.isSymbolicLink() && !(await isDir(sub))) {
         // Tipico: symlink relativo visto attraverso una junction (es. la home Claude di Orca).
         // fs.access su Windows controlla il reparse point, non il bersaglio: serve stat.
@@ -126,6 +126,16 @@ export class Collector {
       source: opts.source
     }
     if (loc.level === 'project') {
+      const ref = /^<!-- PolyContext skill reference v1 ([a-f0-9]{64}) -->/.exec(fm.body)
+      if (linked && ref && path.basename(path.dirname(real)) === sha256(text)) {
+        inst.source = 'poly-reference'
+        const source = this.instances.find(i => i.kind === 'skill' && i.name === name && i.source !== 'poly-reference' &&
+          sha256(normalize(i.path)) === ref[1])
+        if (source) {
+          inst.referenceTo = source.id
+          inst.contentHash = source.contentHash
+        }
+      }
       // Skill locale: chi l'ha installata e se è versionata (per proporre di portarla fuori).
       const origin = originText(await skillOrigin(dir, text, loc.project))
       if (origin) inst.origin = origin
@@ -242,7 +252,7 @@ export class Collector {
     for (const i of this.instances) {
       // Le istruzioni sono legate al loro file: non si confrontano per nome fra progetti.
       const key = i.kind === 'instructions' ? `${i.kind}:${normalize(i.realPath)}` : `${i.kind}:${i.name.toLowerCase()}`
-      i.native = matches(key, i.path, i.source)
+      i.native = i.referenceTo ? this.instances.find(s => s.id === i.referenceTo)?.native : matches(key, i.path, i.source)
       const g = groups.get(key)
       if (g) g.push(i)
       else groups.set(key, [i])
@@ -258,7 +268,7 @@ export class Collector {
         if (!distinct.has(k)) distinct.set(k, i)
       }
       const copies = [...distinct.values()]
-      const reals = new Set(copies.map((i) => normalize(i.realPath)))
+      const reals = new Set(copies.map((i) => normalize((i.referenceTo && insts.find(s => s.id === i.referenceTo)?.realPath) || i.realPath)))
       const hashes = new Set(copies.map((i) => i.contentHash))
       let status: EntityStatus = 'ok'
       const native = insts.every(i => i.native)

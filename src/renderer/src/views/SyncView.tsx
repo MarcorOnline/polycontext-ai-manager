@@ -847,14 +847,15 @@ export function PlanModal({ plan, busy, onCancel, onApply, moveToLibrary }: { pl
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="modal wide" onClick={(e) => e.stopPropagation()}>
-        <h3>{moveToLibrary ? tr('Sposta nell’archivio di Poly', 'Move to Poly’s library') : PLAN_TITLE[plan.kind]}</h3>
+        <h3>{plan.referenceRepo ? 'Claude → Codex · ' + plan.referenceRepo.split(/[\\/]/).pop() : moveToLibrary ? tr('Sposta nell’archivio di Poly', 'Move to Poly’s library') : PLAN_TITLE[plan.kind]}</h3>
         {plan.actions.length === 0 ? (
           <p>{tr('Nessuna operazione da fare.', 'Nothing to do.')}</p>
         ) : (
           <>
             <p className="small muted">
               {tr('Niente è stato ancora modificato. Spunta le operazioni da eseguire.', 'Nothing has been changed yet. Check the operations to run.')}
-              {backups > 0 &&
+              {plan.referenceRepo && tr(' Puoi ripristinare i collegamenti da Sincronizzazione.', ' You can restore links from Sync.')}
+              {!plan.referenceRepo && backups > 0 &&
                 (backups === 1
                   ? tr(' 1 sposta qualcosa nel backup prima di scrivere.', ' 1 moves something to the backup before writing.')
                   : tr(` ${backups} spostano qualcosa nel backup prima di scrivere.`, ` ${backups} move something to the backup before writing.`))}

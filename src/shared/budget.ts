@@ -136,8 +136,9 @@ function sessionBudget(inv: Inventory, profiles: ProfileMap, app: AppId, project
       // /mcp chiama i server dei plugin "plugin:<plugin>:<server>".
       const pluginMcp = inst.kind === 'mcp' && inst.source?.startsWith('plugin:') ? `mcp|plugin:${inst.source.slice(7).split('@')[0]}:${inst.name}`.toLowerCase() : ''
       // skillOverrides non vale per le skill dei plugin (verificato il 10/12/2026).
-      const own = inst.kind === 'skill' && inst.source?.startsWith('plugin:') ? undefined : (ov.get(`${inst.kind}|${inst.name.toLowerCase()}`) ?? (pluginMcp ? ov.get(pluginMcp) : undefined))
-      if (plugin === 'off' && enabled) enabled = false
+      const syncedSkill = inst.source === 'claude.ai' ? ov.get('skill|anthropic-skills:' + inst.name.toLowerCase()) : undefined
+      const own = inst.kind === 'skill' && inst.source?.startsWith('plugin:') ? undefined : (ov.get(`${inst.kind}|${inst.name.toLowerCase()}`) ?? syncedSkill ?? (pluginMcp ? ov.get(pluginMcp) : undefined))
+      if (plugin === 'off' && enabled && !inst.requiredPlugin) enabled = false
       else if (plugin === 'on' && !enabled && isPluginOff(inst.disabledReason)) enabled = true
       if (own === 'off') enabled = false
       // "on" nel repo riaccende un MCP spento per l'utente, o una skill spenta con skillOverrides nei settings utente.

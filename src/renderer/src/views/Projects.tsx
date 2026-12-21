@@ -589,6 +589,7 @@ function UserDefaults({ ctx, inv, sugg, reload }: { ctx: Ctx; inv: Inventory; su
 type PluginRow = {
   id: string
   on: { claude?: boolean; codex?: boolean }
+  required?: boolean
   orca: { claude: boolean[]; codex: boolean[] }
   skills: Set<string>
   mcp: Set<string>
@@ -606,6 +607,7 @@ function pluginRows(inv: Inventory, profiles: ProfileMap): PluginRow[] {
     const app: AppId = loc.consumers[0]
     if (i.kind === 'plugin') {
       const r = get(i.name)
+      if (app === 'claude' && i.requiredPlugin) r.required = true
       if (app === 'claude' || app === 'codex') r.on[app] = i.enabled
       else r.orca[app === 'orca-claude' ? 'claude' : 'codex'].push(i.enabled)
       continue
@@ -627,6 +629,7 @@ function PluginDefaults({ ctx, inv, busy, preview }: { ctx: Ctx; inv: Inventory;
   const cell = (r: PluginRow, app: 'claude' | 'codex') => {
     const v = r.on[app]
     if (v === undefined) return <span className="muted">{tr('non installato', 'not installed')}</span>
+    if (app === 'claude' && r.required) return <span className="muted">{tr('obbligatorio per l’organizzazione', 'required by your organization')}</span>
     const orca = r.orca[app].filter((x) => x !== v)
     return (
       <>

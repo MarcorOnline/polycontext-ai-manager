@@ -108,6 +108,7 @@ export interface PolyApi {
   getAdoptCandidates(): Promise<AdoptCandidate[]>
   planAdopt(reqs: AdoptRequest[]): Promise<SyncPlan>
   planShare(app: string, instanceId: string, repo?: string): Promise<SyncPlan>
+  planReferences(repo: string, remove?: boolean): Promise<SyncPlan>
   planRealign(): Promise<SyncPlan>
   planUnmanage(keys: string[]): Promise<SyncPlan>
   /** Server MCP dell'archivio da togliere da tutte le app (voci utente, voci per progetto, eccezioni nei repo). */

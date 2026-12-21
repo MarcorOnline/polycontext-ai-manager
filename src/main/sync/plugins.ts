@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { tr } from '@shared/i18n'
+import { syncedPlugins } from '../scanner/synced'
 import type { ItemDefault, PluginScope, RepoScopeApp, RepoScopeItem, ScopeAppId, ScopeValue } from '@shared/types'
 import { exists, readText } from '../core/fsutil'
 import type { ResolvedPaths } from '../paths/resolver'
@@ -34,6 +35,11 @@ export async function installedPlugins(paths: ResolvedPaths): Promise<InstalledP
   const enabled = await readJsonPath(path.join(paths.claude.home, 'settings.json'), ['enabledPlugins']).catch(() => undefined)
   if (isObj(installed))
     for (const id of Object.keys(installed)) get(id).claude = !(isObj(enabled) && enabled[id] === false)
+  for (const p of await syncedPlugins(paths.claude.home)) {
+    if (p.required) continue
+    const declared = isObj(enabled) ? enabled[p.id] : undefined
+    get(p.id).claude = typeof declared === 'boolean' ? declared : p.defaultEnabled
+  }
   try {
     const raw = await readText(path.join(paths.codex.home, 'config.toml'))
     const t = raw ? (parseToml(raw) as Json) : {}

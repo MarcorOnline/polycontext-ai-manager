@@ -3,9 +3,10 @@ import path from 'node:path'
 import { USER_SKILL_OFF, type AppId, type ToolAppId, type DriftNote, type Instance, type Inventory, type Location, type McpServerDef, type ProjectInfo, type ProjectOverride, type ScanPhase } from '@shared/types'
 import { exists, isDir, listDirs, normalize, readJson, readJsonc, readText, realPath } from '../core/fsutil'
 import { resolvePaths, type ResolvedPaths } from '../paths/resolver'
-import { pluginOffReason } from '@shared/budget'
+import { appBudget, pluginOffReason } from '@shared/budget'
 import { tr } from '@shared/i18n'
 import { Collector } from './collector'
+import { classifySyncedSkill, pluginSkills, syncedPlugins } from './synced'
 import { parseClaudeMcpMap, parseCodexToml, parseMcpServersFile, parseOpenCodeMcp, type CodexConfig } from './parsers'
 
 export interface ScanOptions {
@@ -191,6 +192,23 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     issues: c.issues,
     drift
   }
+  // Solo i progetti già collegati. La scansione segnala il drift senza applicare piani.
+  const refs = c.instances.filter(i => i.source === 'poly-reference')
+  if (refs.length) for (const project of projects) {
+    const here = refs.filter(i => project.locationIds.includes(i.locationId))
+    if (!here.length) continue
+    const active = new Map(appBudget(inventory, new Map(), 'claude', project.path).items.map(({ inst }) => [inst.id, inst]))
+    const competitors = new Set(appBudget(inventory, new Map(), 'codex', project.path).items
+      .filter(({ inst }) => inst.kind === 'skill' && inst.source !== 'poly-reference').map(({ inst }) => inst.name.toLowerCase()))
+    const stale = here.filter(i => {
+      const source = i.referenceTo && active.get(i.referenceTo)
+      return !source || source.description !== i.description || competitors.has(i.name.toLowerCase())
+    })
+    if (stale.length) {
+      project.staleReferences = stale.map(i => i.name)
+      c.issue(project.path, tr('Verifica i riferimenti Claude → Codex · ', 'Review Claude → Codex references · ') + project.staleReferences.join(', '))
+    }
+  }
   return { inventory, mcpDefs: c.mcpDefs }
 }
 
@@ -316,11 +334,13 @@ async function scanClaudeHome(
   const instr = await c.instructions(path.join(home, 'CLAUDE.md'), base)
   res.instructionsHash = instr?.contentHash
   // skillOverrides "off" nei settings utente: la skill resta sul disco ma non entra nel contesto (un repo può riaccenderla con "on").
-  for (const s of await c.skillsDir(path.join(home, 'skills'), skillsLoc))
+  for (const s of await c.skillsDir(path.join(home, 'skills'), skillsLoc)) {
+    if (s.source === 'claude.ai') await classifySyncedSkill(s)
     if (skillOverrideFor(res.settings?.skillOverrides, s) === 'off') {
       s.enabled = false
       s.disabledReason = USER_SKILL_OFF
     }
+  }
 
   const state = await readJson<ClaudeStateJson>(stateJson)
   const userMcp = parseClaudeMcpMap({ mcpServers: state?.mcpServers ?? {} })
@@ -336,21 +356,30 @@ async function scanClaudeHome(
   // Plugin installati (installed_plugins.json v2: ogni voce è un array di installazioni)
   const installed = await readJson<{ plugins?: Record<string, PluginEntry | PluginEntry[]> }>(path.join(home, 'plugins', 'installed_plugins.json'))
   const pluginsLoc = c.location(`user:${app}:plugins:${home}`, `${label} · plugin`, 'user', path.join(home, 'plugins'), consumers, readonly, undefined, account)
-  for (const [id, raw] of Object.entries(installed?.plugins ?? {})) {
+  const synced = new Map((await syncedPlugins(home, (p, msg) => c.issue(p, msg))).map(p => [p.id, p]))
+  const all = new Map<string, PluginEntry | PluginEntry[]>(Object.entries(installed?.plugins ?? {}))
+  for (const [id, plugin] of synced) all.set(id, plugin)
+  for (const [id, raw] of all) {
     const entries = Array.isArray(raw) ? raw : [raw]
     const entry = entries.find((e) => e.scope === 'user') ?? entries[0]
     if (!entry?.installPath) continue
     const declared = res.settings?.enabledPlugins?.[id]
-    const enabled = declared ?? true
-    if (declared === undefined) c.issue(path.join(home, 'settings.json'), tr(`${label}: plugin ${id} installato ma non dichiarato in enabledPlugins (assunto attivo)`, `${label}: plugin ${id} installed but not declared in enabledPlugins (assumed on)`))
+    const cloud = synced.get(id)
+    const enabled = cloud?.required || (declared ?? cloud?.defaultEnabled ?? true)
+    if (!cloud && declared === undefined) c.issue(path.join(home, 'settings.json'), tr(`${label}: plugin ${id} installato ma non dichiarato in enabledPlugins (assunto attivo)`, `${label}: plugin ${id} installed but not declared in enabledPlugins (assumed on)`))
     res.pluginIds.set(id, enabled)
     const dir = entry.installPath
     const children: Instance[] = []
     if (await isDir(dir)) {
       const pluginLoc = c.location(`user:${app}:plugin:${id}:${home}`, `${label} · plugin ${id}`, 'user', dir, consumers, readonly, undefined, account)
-      const skills = await c.skillsDir(path.join(dir, 'skills'), pluginLoc, { source: `plugin:${id}` })
+      const skills = await pluginSkills(c, dir, pluginLoc, id)
+      if (cloud) for (const s of skills) {
+        s.synced = true
+        s.organization = cloud.organization
+      }
       const mcp = c.mcp(parseClaudeMcpMap(await readJson(path.join(dir, '.mcp.json')), { CLAUDE_PLUGIN_ROOT: dir }), pluginLoc, `plugin:${id}`)
       children.push(...skills, ...mcp)
+      if (cloud?.required) for (const ch of children) ch.requiredPlugin = true
       if (!enabled) for (const ch of children) {
         ch.enabled = false
         ch.disabledReason = pluginOffReason()
@@ -358,7 +387,8 @@ async function scanClaudeHome(
     } else {
       c.issue(dir, tr(`plugin ${id}: cartella di installazione mancante`, `plugin ${id}: install folder missing`))
     }
-    c.plugin(id, dir, pluginsLoc, enabled, children, await realPath(dir))
+    const plugin = c.plugin(id, dir, pluginsLoc, enabled, children, await realPath(dir))
+    if (cloud?.required) plugin.requiredPlugin = true
   }
   return res
 }
@@ -401,7 +431,7 @@ async function scanCodexHome(c: Collector, home: string, app: AppId, label: stri
     const children: Instance[] = []
     if (dir) {
       const pluginLoc = c.location(`user:${app}:plugin:${p.id}:${home}`, `${label} · plugin ${p.id}`, 'user', dir, consumers, readonly, undefined, account)
-      children.push(...(await c.skillsDir(path.join(dir, 'skills'), pluginLoc, { source: `plugin:${p.id}` })))
+      children.push(...(await pluginSkills(c, dir, pluginLoc, p.id, true)))
       children.push(...c.mcp(parseClaudeMcpMap(await readJson(path.join(dir, '.mcp.json'))), pluginLoc, `plugin:${p.id}`))
       if (!p.enabled) for (const ch of children) {
         ch.enabled = false
