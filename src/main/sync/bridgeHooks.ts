@@ -9,6 +9,7 @@ import type { Runtimes } from './bridge'
 import { applyDocOps } from './docEdit'
 import { checkRepoTarget } from './configFiles'
 import { inspect, samePath } from './fsops'
+import { guardLauncher, preMatcher } from './guardHooks'
 import { notice, sessionLauncher, sessionSources } from './sessionStart'
 import { setExcluded } from './repo'
 import type { BackupSession } from './store'
@@ -16,7 +17,7 @@ import type { BackupSession } from './store'
 interface Handler { type?: string; command?: string; commandWindows?: string; timeout?: number }
 interface Group { matcher?: string; hooks?: Handler[] }
 interface HookFile { hooks?: Record<string, Group[]> }
-interface HookAdapter { allowed?: string[]; script: string; timeout: number; launcher: string; key: string }
+interface HookAdapter { event: string; matcher?: string; allowed?: string[]; script: string; timeout: number; launcher: string; key: string }
 export interface HookChange {
   target: string
   previous?: string
@@ -150,9 +151,14 @@ export async function inspectHooks(repo: string, plugin: string, tools: Runtimes
           if (typeof cmd !== 'string') return manual
           const timeout = h.timeout ?? 30
           const session = event === 'SessionStart'
+          const pre = event === 'PreToolUse'
+          const prompt = event === 'UserPromptSubmit'
+          const filter = pre ? preMatcher(g.matcher, codex) : undefined
           const matcher = codex ? /^(?:\^apply_patch\$|apply_patch)$/ : /^(Edit\|Write|Write\|Edit)(\|MultiEdit)?$/
           const allowed = session ? sessionSources(g.matcher) : undefined
-          if ((session ? !allowed : event !== 'PostToolUse' || typeof g.matcher !== 'string' || !matcher.test(g.matcher)) ||
+          const supported = session ? !!allowed : pre ? !!filter : prompt ? g.matcher === undefined || g.matcher === ''
+            : event === 'PostToolUse' && typeof g.matcher === 'string' && matcher.test(g.matcher)
+          if (!supported ||
             Object.keys(g).some(k => !['matcher', 'hooks'].includes(k)) || h.type !== 'command' ||
             Object.keys(h).some(k => !(codex && k === 'commandWindows') && !['type', 'command', 'timeout', 'statusMessage'].includes(k)) ||
             !Number.isInteger(timeout) || timeout < 1 || timeout > 120 || !tools.python) { skipped = true; continue }
@@ -163,7 +169,7 @@ export async function inspectHooks(repo: string, plugin: string, tools: Runtimes
             if (!matches) { skipped = true; continue }
             const script = path.join(plugin, 'hooks', 'hooks.json')
             const digest = sha256(await fs.readFile(script, 'utf8'))
-            found.push({ script, timeout, allowed, key: JSON.stringify([id, sha256(cmd)]),
+            found.push({ event, script, timeout, allowed, key: JSON.stringify([id, sha256(cmd)]),
               launcher: sessionLauncher(repo, plugin, script, [], digest, from, timeout, allowed, [group, handler]) })
             continue
           }
@@ -175,41 +181,104 @@ export async function inspectHooks(repo: string, plugin: string, tools: Runtimes
           const raw = await fs.readFile(script)
           const body = raw.toString('utf8')
           const readsPaths = codex ? body.includes('command') && /\*\*\* (?:Update|Add) File:/.test(body) : body.includes('file_path')
-          const unsupported = session
-            ? /\b(?:transcript_path|permission_mode|CLAUDE_ENV_FILE|CLAUDE_PLUGIN_DATA|CODEX_PLUGIN_DATA|initialUserMessage|sessionTitle|watchPaths|reloadSkills|permissionDecision|agent_type|session_title)\b/.test(body)
+          const unsupported = pre || prompt
+            ? /\b(?:transcript_path|permission_mode|CLAUDE_ENV_FILE|CLAUDE_PLUGIN_DATA|CODEX_PLUGIN_DATA|turn_id|tool_use_id|agent_type|agent_id|attachments|session_title|updatedInput|updatedPermissions)\b/.test(body)
+            : session ? /\b(?:transcript_path|permission_mode|CLAUDE_ENV_FILE|CLAUDE_PLUGIN_DATA|CODEX_PLUGIN_DATA|initialUserMessage|sessionTitle|watchPaths|reloadSkills|permissionDecision|agent_type|session_title)\b/.test(body)
             : !readsPaths || /\b(?:old_string|new_string|edits|tool_response)\b/.test(body)
           if (!raw.equals(Buffer.from(body)) || unsupported) { skipped = true; continue }
           const args = m[1] === 'bash' ? [tools.bash!, '--noprofile', '--norc'] : [tools.python, '-I', '-B']
           args.push(script)
           if (m[4]) args.push('hook')
           const digest = sha256(body)
-          const key = JSON.stringify([event, id, m[3], digest, m[4]])
-          found.push({ script, timeout, key, allowed, launcher: allowed
-            ? sessionLauncher(repo, plugin, script, args, digest, from, timeout, allowed)
+          const key = JSON.stringify([event, id, m[3], digest, m[4], filter])
+          found.push({ event, matcher: filter, script, timeout, key, allowed, launcher: pre || prompt
+            ? guardLauncher(repo, plugin, script, args, digest, from, timeout, event, filter, tools.taskkill)
+            : allowed ? sessionLauncher(repo, plugin, script, args, digest, from, timeout, allowed)
             : launcher(repo, plugin, script, args, digest, from, timeout) })
         }
       }
     }
     adapters.push(...found)
     return [found.some(v => v.allowed) && tr('SessionStart opzionale', 'optional SessionStart'),
-      found.some(v => !v.allowed) && tr('validatore opzionale', 'optional validator'), skipped && manual,
+      found.some(v => v.event === 'PreToolUse') && tr('PreToolUse opzionale', 'optional PreToolUse'),
+      found.some(v => v.event === 'UserPromptSubmit') && tr('UserPromptSubmit opzionale', 'optional UserPromptSubmit'),
+      found.some(v => v.event === 'PostToolUse') && tr('validatore opzionale', 'optional validator'), skipped && manual,
       count && tr('avviso di migrazione Claude escluso', 'Claude migration notice skipped')].filter(Boolean).join(' · ') || undefined
   } catch { return manual }
 }
 
 // OpenCode 2 carica direttamente i moduli JS nella cartella plugins del progetto.
 interface Run { file: string; timeout: number; allowed?: string[] }
-function openCodePlugin(python: string, runs: Run[], starts: Run[]) {
+function openCodePlugin(python: string, runs: Run[], starts: Run[], pre: Run[], prompts: Run[]) {
   return [
     "import { execFile } from 'node:child_process'",
     'const python = ' + JSON.stringify(python),
     'const validators = ' + JSON.stringify(runs, null, 2),
+    ...(pre.length || prompts.length ? [
+      'const pre = ' + JSON.stringify(pre, null, 2),
+      'const prompts = ' + JSON.stringify(prompts, null, 2)
+    ] : []),
     ...(starts.length ? ['const starts = ' + JSON.stringify(starts, null, 2)] : []),
     String.raw`
 export default {
   id: 'poly-bridge',
   async setup(ctx) {
-${runs.length ? String.raw`    await ctx.tool.hook('execute.after', async event => {
+    function run(file, timeout, payload) {
+      return new Promise(resolve => {
+        const child = execFile(python, ['-I', '-B', file], { cwd: ctx.location.directory, windowsHide: true, timeout: timeout * 1000 },
+          (error, stdout) => resolve(error ? null : stdout))
+        child.stdin?.on('error', () => {})
+        child.stdin?.end(payload)
+      })
+    }
+${pre.length || prompts.length ? String.raw`    const pending = new Map()
+    async function check(handlers, event) {
+      const context = []
+      const cwd = ctx.location.directory
+      const payload = JSON.stringify({ cwd, ...event })
+      const failed = 'Poly Bridge: ' + event.hook_event_name + ' blocked. Review hooks.'
+      for (const { file, timeout } of handlers) {
+        const text = await run(file, timeout, payload)
+        if (text === null) throw new Error(failed)
+        if (!text) continue
+        const result = JSON.parse(text)
+        const detail = result.hookSpecificOutput
+        if (result.decision || detail?.permissionDecision) throw new Error(failed)
+        if (result.systemMessage) console.warn('Poly Bridge: systemMessage is not supported in OpenCode.')
+        if (detail?.additionalContext) context.push(detail.additionalContext)
+      }
+      return context
+    }
+    function remember(id, context) {
+      if (!context.length) return
+      if (pending.size >= 256) pending.delete(pending.keys().next().value)
+      pending.set(id, context)
+    }
+    if (prompts.length) await ctx.session.hook('prompt', async event => {
+      const context = await check(prompts, {
+        hook_event_name: 'UserPromptSubmit', session_id: event.sessionID, prompt: event.prompt.text
+      })
+      if (context.length) {
+        event.metadata = { ...event.metadata, polyBridge: event.messageID }
+        remember(event.sessionID + '/' + event.messageID, context)
+      }
+    })
+    if (pre.length) await ctx.tool.hook('execute.before', async event => {
+      if (event.tool !== 'shell') return
+      const context = await check(pre, {
+        hook_event_name: 'PreToolUse', session_id: event.sessionID,
+        tool_name: 'Bash', tool_input: { command: event.input.command }
+      })
+      if (context.length) remember(event.sessionID, [...(pending.get(event.sessionID) || []), ...context].slice(-32))
+    })
+    await ctx.session.hook('context', ({ sessionID, messages, system }) => {
+      const last = messages.findLast(m => m.role === 'user')
+      const prompt = pending.get(sessionID + '/' + last?.metadata?.polyBridge) || []
+      const tools = pending.get(sessionID) || []
+      pending.delete(sessionID)
+      for (const text of [...prompt, ...tools]) system.push({ type: 'text', text })
+    })
+` : ''}${runs.length ? String.raw`    await ctx.tool.hook('execute.after', async event => {
       if (event.status !== 'completed') return
       const { tool, input } = event
       if (!['patch', 'edit', 'write'].includes(tool)) return
@@ -222,12 +291,7 @@ ${runs.length ? String.raw`    await ctx.tool.hook('execute.after', async event 
       })
       let failed = false
       for (const { file, timeout } of validators) {
-        const error = await new Promise(resolve => {
-          const child = execFile(python, ['-I', '-B', file], { cwd, windowsHide: true, timeout: timeout * 1000 }, resolve)
-          child.stdin?.on('error', () => {})
-          child.stdin?.end(payload)
-        })
-        if (error) failed = true
+        if (await run(file, timeout, payload) === null) failed = true
       }
       if (failed) {
         const text = 'Poly Bridge: file validation failed or timed out. Check the edited files manually.'
@@ -257,12 +321,7 @@ ${runs.length ? String.raw`    await ctx.tool.hook('execute.after', async event 
       const context = []
       for (const { file, timeout, allowed } of starts) {
         if (!allowed.includes(source)) continue
-        const text = await new Promise(resolve => {
-          const child = execFile(python, ['-I', '-B', file], { cwd, windowsHide: true, timeout: timeout * 1000 },
-            (error, stdout) => resolve(error ? null : stdout))
-          child.stdin?.on('error', () => {})
-          child.stdin?.end(payload)
-        })
+        const text = await run(file, timeout, payload)
         if (text === null) { console.warn(failure); continue }
         if (!text) continue
         const result = JSON.parse(text)
@@ -312,6 +371,10 @@ export async function hookChange(data: string, repo: string, tools: Runtimes, fo
   const adapters: HookAdapter[] = []
   const seen = new Set<string>()
   for (const v of found) {
+    if (app === 'opencode' && v.event === 'PreToolUse' && v.matcher !== 'Bash') {
+      warnings.push(tr('OpenCode 2 · PreToolUse MCP da verificare a mano.', 'OpenCode 2 · Review MCP PreToolUse manually.'))
+      continue
+    }
     if (!v.allowed) {
       if (!seen.has(v.key)) adapters.push(v)
       seen.add(v.key)
@@ -322,6 +385,10 @@ export async function hookChange(data: string, repo: string, tools: Runtimes, fo
     for (const n of allowed) seen.add(v.key + n)
   }
   adapters.sort((a, b) => a.script.localeCompare(b.script))
+  if (adapters.some(v => v.event === 'UserPromptSubmit' || v.event === 'PreToolUse')) {
+    warnings.push(tr('Gli script possono leggere prompt, comandi o argomenti MCP e aggiungere contesto al modello. Richieste di autorizzazione, errori e output non supportati bloccano l’operazione se il launcher riesce a rispondere.',
+      'Scripts can read prompts, commands or MCP arguments and supply model context. Approval requests, errors and unsupported output block the operation if the launcher can respond.'))
+  }
   if (app === 'opencode' && found.some(v => v.allowed)) {
     warnings.push(tr('OpenCode 2 · SessionStart al primo contesto delle nuove sessioni e dei fork. Nessun avvio su resume, clear o compact.',
       'OpenCode 2 · SessionStart at first context for new sessions and forks. Skips resume, clear and compact.'))
@@ -338,17 +405,27 @@ export async function hookChange(data: string, repo: string, tools: Runtimes, fo
     warnings.push(tr('Verifica interprete, percorso e hook in config.toml. Nessuna modifica agli hook.', 'Check interpreter, path and inline config.toml hooks. No hook changes.'))
     return
   }
-  const runs = adapters.map(v => ({ file: path.join(dir, sha256(v.launcher) + '.py'), timeout: v.timeout, allowed: v.allowed }))
-  const post = runs.filter(r => !r.allowed)
-  const starts = runs.filter(r => r.allowed)
+  const runs = (event: string) => adapters.filter(v => v.event === event).map(v => ({
+    file: path.join(dir, sha256(v.launcher) + '.py'), timeout: v.timeout, allowed: v.allowed, matcher: v.matcher
+  }))
+  const post = runs('PostToolUse')
+  const starts = runs('SessionStart')
+  const pre = runs('PreToolUse')
+  const prompts = runs('UserPromptSubmit')
   const command = ({ file, timeout }: Run) => ({
     type: 'command', command: quote(tools.python!) + ' -I -B ' + quote(file), timeout
   })
+  const before = pre.map(r => ({
+    matcher: r.matcher === 'Bash' ? (app === 'claude' ? '^(Bash|PowerShell)$' : '^Bash$') : '^' + r.matcher + '$',
+    hooks: [command(r)]
+  }))
   const matcher = app === 'codex' ? '^apply_patch$' : '^(Edit|Write|MultiEdit)$'
-  const next = remove || !runs.length ? undefined : app === 'opencode' ? openCodePlugin(tools.python!, post, starts) : JSON.stringify({
+  const next = remove || !adapters.length ? undefined : app === 'opencode' ? openCodePlugin(tools.python!, post, starts, pre, prompts) : JSON.stringify({
     description: app === 'codex' ? 'Poly Bridge' : undefined,
     hooks: {
       SessionStart: starts.length ? starts.map(r => ({ matcher: '^(' + r.allowed!.join('|') + ')$', hooks: [command(r)] })) : undefined,
+      UserPromptSubmit: prompts.length ? [{ hooks: prompts.map(command) }] : undefined,
+      PreToolUse: before.length ? before : undefined,
       PostToolUse: post.length ? [{ matcher, hooks: post.map(command) }] : undefined
     }
   }, null, 2) + '\n'

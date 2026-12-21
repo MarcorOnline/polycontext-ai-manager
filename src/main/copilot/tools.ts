@@ -612,7 +612,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
     },
     {
       name: 'proponi_skill_codex',
-      description: 'Poly Bridge per una repo. Destinazione codex (default) da Claude, claude da Codex, opencode da entrambi. Solo skill attive e assenti nella destinazione. Prevale la variante locale. Senza nomi propone a parte anche gli hook SessionStart e PostToolUse compatibili. Con rimuovi scollega solo quelli di Poly. Sempre con anteprima e clic.',
+      description: 'Poly Bridge per una repo. Destinazione codex (default) da Claude, claude da Codex, opencode da entrambi. Solo skill attive e assenti nella destinazione. Prevale la variante locale. Senza nomi propone a parte anche gli hook SessionStart, UserPromptSubmit, PreToolUse e PostToolUse compatibili. Con rimuovi scollega solo quelli di Poly. Sempre con anteprima e clic.',
       input: {
         ...planFields,
         progetto: z.string(),

@@ -659,7 +659,7 @@ export function RiskConfirm({ items, onCancel, onConfirm }: { items: PlanItemInf
       <div className="modal" onClick={(e) => e.stopPropagation()} role="alertdialog" aria-modal="true">
         <h3 className="divergent">{tr('Sei proprio sicuro?', 'Are you really sure?')}</h3>
         <p>
-          {hooks ? tr('L’agente potrà eseguire gli script indicati all’avvio della sessione o dopo le modifiche. SessionStart può inviare testo al modello.', 'The agent can run the listed scripts at session start or after edits. SessionStart can send text to the model.') : items.length === 1
+          {hooks ? tr('Gli script selezionati verranno eseguiti nel progetto. A seconda dell’evento possono leggere i prompt, i comandi e gli argomenti MCP, bloccare azioni o inviare testo al modello.', 'The selected scripts will run in this project. Depending on the event, they can read prompts, commands and MCP arguments, block actions or send text to the model.') : items.length === 1
             ? tr('Stai installando una skill a rischio alto:', 'You are installing a high-risk skill:')
             : tr(`Stai installando ${items.length} skill a rischio alto:`, `You are installing ${items.length} high-risk skills:`)}
         </p>

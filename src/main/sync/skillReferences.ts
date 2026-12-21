@@ -236,7 +236,7 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
   }
   if (!only) {
     const hooks = await hookChange(data, repo, tools, adapters, warnings, remove, app)
-    if (hooks) changes.push({ repo, name: [...new Set(hooks.adapters.map(v => v.allowed ? 'SessionStart' : 'PostToolUse'))].join(' + '), target: hooks.target, previous: hooks.previous ?? '', hooks })
+    if (hooks) changes.push({ repo, name: [...new Set(hooks.adapters.map(v => v.event))].join(' + '), target: hooks.target, previous: hooks.previous ?? '', hooks })
   }
   if (covered.length) warnings.push(tr('Già presenti, riservate o disattivate · ', 'Already present, reserved or disabled · ') + covered.join(', '))
   warnings.splice(0, warnings.length, ...new Set(warnings))

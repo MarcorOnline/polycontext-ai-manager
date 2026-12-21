@@ -109,7 +109,11 @@ Un breve file di ingresso indirizza l’agente al testo originale e adatta perco
 Servono Python 3.9+ e, per gli script Bash su Windows, Git Bash. Poly riconosce comandi diretti Python e Bash nei plugin delle skill attive.
 
 - `SessionStart` può fornire contesto al modello. Controlla che l’output sia privo di segreti e verifica gli effetti dello script prima di abilitarlo. Claude e Codex conservano i filtri semplici per `startup`, `resume`, `clear`, `compact` e `fork`. OpenCode esegue lo script una volta al primo contesto di una nuova sessione principale o di un fork osservato dal plugin. Ripresa, pulizia e compattazione restano escluse.
+- `UserPromptSubmit` riceve il testo del prompt, anche quando contiene informazioni riservate. Può bloccarne l’invio o fornire contesto. Poly omette allegati e cronologia. In OpenCode si applica ai prompt ordinari, con contesto temporaneo in memoria.
+- `PreToolUse` controlla i comandi shell. Tra Claude e Codex può anche controllare gli argomenti MCP quando nome e filtro sono compatibili. Verifica i nomi effettivi nei due client. Per OpenCode 2 è supportato solo lo strumento `shell`. I filtri sulle modifiche ai file, le condizioni aggiuntive e le riscritture richiedono un adattamento manuale.
 - `PostToolUse` verifica i file risultanti dopo una modifica. Le modifiche via shell, gli hook di autorizzazione e gli script che richiedono il diff completo restano da verificare a mano.
+
+Gli hook `PreToolUse` e `UserPromptSubmit` rispettano i rifiuti. Una richiesta di conferma si traduce in un blocco. Poly non concede permessi. Se lo script fallisce o produce un risultato incompatibile, il launcher risponde con un blocco. Un agente che non avvia il launcher o lo interrompe può procedere comunque. Mantieni i controlli di sicurezza nativi.
 
 Un avviso di migrazione riconosciuto viene letto come testo solo se la cache di origine corrisponde. Poly conserva gli hook di terzi e i plugin originali. Se un plugin già installato nella destinazione fallisce all’avvio, controlla `/hooks` e aggiorna il plugin alla fonte.
 

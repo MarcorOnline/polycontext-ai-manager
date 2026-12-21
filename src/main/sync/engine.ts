@@ -1031,7 +1031,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         risk: hooks.next ? 'high' : undefined, checked: false,
         reason: tr('Tutto il progetto · ', 'Entire project · ') + hookRepo(hooks.target).file +
           (target === 'opencode' ? tr(' · caricamento automatico in OpenCode 2', ' · auto-loaded by OpenCode 2') : tr(' · controlla /hooks in ', ' · review /hooks in ') + agent),
-        riskReasons: hooks.adapters.map(v => (v.allowed ? 'SessionStart (' + v.allowed.join('|') + ')' : 'PostToolUse') + ' · ' + v.script + ' · ' + v.timeout + ' s')
+        riskReasons: hooks.adapters.map(v => v.event + (v.allowed ? ' (' + v.allowed.join('|') + ')' : v.matcher ? ' (' + v.matcher + ')' : '') + ' · ' + v.script + ' · ' + v.timeout + ' s')
       } : ({
         reason,
         key: 'skill:' + name, title: next ? name + ' · ' + next.label : tr('Scollega ', 'Unlink ') + name,

@@ -66,7 +66,9 @@ export async function bridgeTools() {
     ? [process.env.ProgramFiles, process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')]
         .filter((d): d is string => !!d && path.isAbsolute(d)).map(d => path.join(d, 'Git', 'bin', 'bash.exe'))
     : ['/bin/bash', '/usr/bin/bash'])
-  return { python, bash }
+  const system = process.env.SystemRoot
+  const taskkill = win && system && path.isAbsolute(system) ? path.join(system, 'System32', 'taskkill.exe') : undefined
+  return { python, bash, taskkill }
 }
 
 async function existing(cands: string[]): Promise<string[]> {

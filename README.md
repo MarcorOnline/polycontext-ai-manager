@@ -109,7 +109,11 @@ A short entry file guides the agent to the original instructions and adapts path
 Requires Python 3.9+ and Git Bash for Bash scripts on Windows. Poly recognizes direct Python and Bash commands in plugins for active skills.
 
 - `SessionStart` can supply context to the model. Check the output for secrets and review script side effects before enabling it. Claude and Codex preserve simple filters for `startup`, `resume`, `clear`, `compact` and `fork`. OpenCode runs the script once at first context for a new top-level session or fork observed by the plugin. Resume, clear and compaction are excluded.
+- `UserPromptSubmit` receives the prompt text, including any sensitive information it contains. It can block submission or add context. Poly omits attachments and history. OpenCode handles regular prompts and keeps extra context in memory.
+- `PreToolUse` checks shell commands. Between Claude and Codex it can also inspect MCP arguments for compatible names and filters. Check actual tool names in both clients. OpenCode 2 supports only the `shell` tool here. File edit filters, additional conditions and rewrites need manual adaptation.
 - `PostToolUse` checks resulting files after edits. Review shell edits, permission hooks and scripts that need the full diff manually.
+
+`PreToolUse` and `UserPromptSubmit` honor denials. Approval requests become blocks. Poly never grants permission. The launcher blocks on script failures or unsupported output. An agent that skips or interrupts the launcher may still proceed. Keep native security controls in place.
 
 Poly reads recognized migration notices as text only when the source cache matches. It preserves third-party hooks and original plugins. If a plugin already installed in the target agent fails at startup, check `/hooks` and update the upstream plugin.
 
