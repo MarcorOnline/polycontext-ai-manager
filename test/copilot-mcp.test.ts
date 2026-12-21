@@ -22,7 +22,7 @@ let engine: SyncEngine
 let tools: CopilotTool[]
 let mcp: CopilotMcp
 /** Le proposte arrivate alla chat: titolo, richiesta e piano. */
-const proposed: { title: string; req: CopilotPlanRequest; plan: SyncPlan }[] = []
+const proposed: { title: string; req: CopilotPlanRequest; requested: boolean; plan: SyncPlan }[] = []
 
 const SECRET = 'ghp_abcdefghijklmnopqrstuvwx'
 const repoA = () => path.join(home, 'repos', 'a')
@@ -46,6 +46,7 @@ beforeAll(async () => {
     orca: { claudeHomes: [], codexHomes: [] },
     machine: { claudeManaged: [], codex: [] }
   }
+  await write(path.join(home, '.codex', 'skills', '.system', 'skill-installer', 'SKILL.md'), skill('skill-installer'))
   await write(path.join(home, '.claude', 'skills', 'pdf', 'SKILL.md'), skill('pdf', `Usa il token ${SECRET} per scaricare.`))
   await write(path.join(home, '.claude', 'skills', 'lunga', 'SKILL.md'), skill('lunga', 'una riga di testo\n'.repeat(Math.ceil(FILE_LIMIT / 17) + 50)))
   await write(path.join(home, '.claude.json'), JSON.stringify({ mcpServers: { github: { type: 'http', url: 'https://api.example.com/mcp', headers: { Authorization: `Bearer ${SECRET}` } } } }))
@@ -104,7 +105,7 @@ beforeAll(async () => {
     syncStatus: () => engine.getStatus(),
     repoScope: (repo) => engine.repoScope(repo),
     adoptCandidates: () => engine.candidates(),
-    propose: async (title, req) => {
+    propose: async (title, req, requested) => {
       const plan =
         req.kind === 'scope' ? await engine.planScope(req.changes) : req.kind === 'adopt' ? await engine.planAdopt(req.requests) : req.kind === 'unmanage'
               ? await engine.planUnmanage(req.keys)
@@ -115,7 +116,7 @@ beforeAll(async () => {
                   : req.kind === 'edit'
                     ? await engine.planEdit(req.ops, access)
                     : await engine.planRealign()
-      proposed.push({ title, req, plan })
+      proposed.push({ title, req, requested, plan })
       return { plan }
     },
     configScope: async () => configScope(paths, inv.projects.map((p) => p.path), settings.ssotPath, access)
@@ -138,6 +139,15 @@ describe('strumenti di lettura del copilota', () => {
     expect([...r.progetti].sort()).toEqual([repoA(), repoB()].sort())
     expect(r.elementiPerTipo.skill).toBeGreaterThanOrEqual(3)
     expect(r.elementiPerTipo.mcp).toBe(1)
+  })
+
+  it('espone le native a Poly separatamente dalle azioni', async () => {
+    const native = { chiave: 'skill:skill-installer', nativo: true }
+    expect((await run('elenca_elementi', { cerca: 'skill-installer' })).elementi[0]).toMatchObject(native)
+    for (const tool of ['panoramica', 'suggerimenti', 'candidati_adozione']) {
+      expect((await run(tool)).nativi).toContainEqual(native)
+    }
+    expect((await run('candidati_adozione', { chiave: native.chiave })).totale).toBe(0)
   })
 
   it('elenca_elementi filtra per tipo, progetto e testo', async () => {
@@ -267,6 +277,9 @@ describe('strumenti di proposta del copilota', () => {
     await run('proponi_interruttori', { titolo: 'Spegni pdf in a', modifiche: [{ chiave: 'skill:pdf', progetto: repoA().replace(/\\/g, '/'), valore: 'off' }] })
     expect(proposed.at(-1)!.req).toEqual({ kind: 'scope', changes: [{ key: 'skill:pdf', repo: repoA(), value: 'off' }] })
     expect(proposed.at(-1)!.plan.kind).toBe('scope')
+    expect(proposed.at(-1)!.requested).toBe(false)
+    await run('proponi_interruttori', { titolo: 'Spegni pdf in a', richiestaEsplicita: true, modifiche: [{ chiave: 'skill:pdf', progetto: repoA(), valore: 'off' }] })
+    expect(proposed.at(-1)!.requested).toBe(true)
   })
 
   it('proponi_disinstallazione: solo plugin di Claude, la chiave plugin: si accetta, il piano dice cosa non trova', async () => {

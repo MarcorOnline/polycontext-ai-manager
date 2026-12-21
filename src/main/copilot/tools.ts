@@ -65,10 +65,10 @@ export interface CopilotSource {
   /** Un video (yt-dlp, ffmpeg, whisper): didascalia, sottotitoli o trascrizione, link e fotogrammi in base64. */
   video?(url: string): Promise<{ info: Record<string, unknown>; frames: { data: string; mimeType: string }[] }>
   /**
-   * Crea il piano e lo mostra nella chat. Lo applica solo se l'utente ha acceso l'applicazione automatica e il piano
+   * Crea il piano e lo mostra nella chat. Lo applica solo per modifiche richieste, se l'utente ha acceso l'applicazione automatica e il piano
    * è a basso rischio (applied); altrimenti notAuto dice perché no, con l'impostazione accesa.
    */
-  propose(title: string, req: CopilotPlanRequest): Promise<ProposeResult>
+  propose(title: string, req: CopilotPlanRequest, requested: boolean): Promise<ProposeResult>
   /** Le cartelle di configurazione che leggi_file e proponi_modifica possono toccare. */
   configScope(): Promise<ConfigScope>
 }
@@ -229,6 +229,7 @@ async function fileText(file: string): Promise<{ path: string; testo: string; tr
 function where(inv: Inventory, i: Instance) {
   const loc = inv.locations.find((l) => l.id === i.locationId)
   return {
+    nativo: !!i.native,
     percorso: i.path,
     ...(i.linked ? { percorsoReale: i.realPath } : {}),
     posizione: loc?.label,
@@ -253,6 +254,7 @@ function row(inv: Inventory, e: Entity, byId: Map<string, Instance>) {
     chiave: e.key,
     tipo: e.kind,
     nome: e.name,
+    nativo: !!e.native,
     stato: e.status,
     app: e.apps,
     attivo: insts.some((i) => i.enabled),
@@ -264,6 +266,10 @@ function row(inv: Inventory, e: Entity, byId: Map<string, Instance>) {
   }
 }
 
+
+function nativeItems(src: CopilotSource) {
+  return src.inventory()?.entities.filter(e => e.native).map(e => ({ chiave: e.key, nativo: true })) ?? []
+}
 
 function needScout(src: CopilotSource) {
   if (!src.scout) throw new ToolError(tr('Il valutatore di skill non è disponibile.', 'The skill evaluator is not available.'))
@@ -312,7 +318,12 @@ async function scoutRow(src: CopilotSource, s: ScoutSkill) {
 }
 
 export function copilotTools(src: CopilotSource): CopilotTool[] {
-  const title = planTitle()
+  const planFields = {
+    titolo: planTitle(),
+    richiestaEsplicita: z.boolean().optional().describe('Usa true solo se l’utente ha chiesto di eseguire questa modifica specifica. Per suggerimenti, analisi e anteprime ometti o usa false.')
+  }
+  const propose = (a: Record<string, unknown>, req: CopilotPlanRequest) =>
+    src.propose(String(a.titolo), req, a.richiestaEsplicita === true)
   return [
     {
       name: 'panoramica',
@@ -327,8 +338,9 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           .filter((e) => e.weight && e.instanceIds.some((id) => byId.get(id)?.enabled))
           .sort((a, b) => b.weight!.openai - a.weight!.openai)
           .slice(0, 15)
-          .map((e) => ({ chiave: e.key, app: e.apps, token: tokens(e.weight) }))
+          .map((e) => ({ chiave: e.key, nativo: !!e.native, app: e.apps, token: tokens(e.weight) }))
         return {
+          nativi: nativeItems(src),
           scansione: inv.scannedAt,
           elementiPerTipo: count((e) => e.kind),
           elementiPerStato: count((e) => e.status),
@@ -522,6 +534,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         const slim = (list: SuggestionsResult['user']) =>
           list.map(({ simulate: _s, ...x }) => x)
         return {
+          nativi: nativeItems(src),
           calcolati: r.computedAt,
           regole: r.rules,
           perProgetto: Object.fromEntries(Object.entries(byRepo).map(([k, v]) => [k, slim(v)])),
@@ -570,6 +583,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         )
         return {
           totale: list.length,
+          nativi: nativeItems(src).filter(e => (!a.chiave || e.chiave === a.chiave) && (!a.tipo || e.chiave.startsWith(a.tipo + ':'))),
           candidati: list.map((c) => ({
             chiave: c.key,
             identiche: c.identical,
@@ -597,7 +611,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
       description:
         "Prepara un piano per accendere o spegnere elementi: in un progetto (eccezione del repo) o come default per tutti. Vale per gli elementi gestiti dall'archivio (skill:, mcp:) e per plugin e skill fuori dall'archivio. Come il pulsante Applica della vista Progetti. Il piano compare nella chat in anteprima e lo applica l'utente.",
       input: {
-        titolo: title,
+        ...planFields,
         modifiche: z
           .array(
             z.object({
@@ -623,7 +637,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           ...(m.app ? { app: m.app } : {}),
           ...(m.personale ? { personal: true } : {})
         }))
-        return planReply(await src.propose(String(a.titolo), { kind: 'scope', changes }))
+        return planReply(await propose(a, { kind: 'scope', changes }))
       }
     },
     {
@@ -631,7 +645,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
       description:
         "Prepara un piano per portare nell'archivio di PolyContext skill, istruzioni o server MCP fra i candidati all'adozione (vedi candidati_adozione), come il pulsante della vista Sincronizzazione. Le copie installate diventano collegamenti all'archivio; ciò che si sovrascrive va nel backup. Senza 'sorgente' usa la copia più recente; senza 'destinazioni' quelle proposte; un candidato solo nei progetti resta spento di default e acceso solo lì.",
       input: {
-        titolo: title,
+        ...planFields,
         elementi: z
           .array(
             z.object({
@@ -657,25 +671,25 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           const only = el.accesoSoloIn?.map((p) => findProject(inv, p).path) ?? c.projects
           return { key: c.key, sourcePath: source.realPath, targets: el.destinazioni?.length ? el.destinazioni : c.defaultTargets, ...(only?.length ? { offExcept: only } : {}) }
         })
-        return planReply(await src.propose(String(a.titolo), { kind: 'adopt', requests }))
+        return planReply(await propose(a, { kind: 'adopt', requests }))
       }
     },
     {
       name: 'proponi_fine_gestione',
       description:
         "Prepara un piano per smettere di gestire elementi dell'archivio: ogni destinazione torna una copia normale, l'archivio non li sincronizza più. Non cancella l'elemento dalle app: per togliere un server MCP da tutte le app usa proponi_rimozione.",
-      input: { titolo: title, chiavi: z.array(z.string()).min(1).max(50).describe('chiavi di elementi gestiti, come in stato_sincronizzazione') },
+      input: { ...planFields, chiavi: z.array(z.string()).min(1).max(50).describe('chiavi di elementi gestiti, come in stato_sincronizzazione') },
       async run(a) {
-        return planReply(await src.propose(String(a.titolo), { kind: 'unmanage', keys: a.chiavi as string[] }))
+        return planReply(await propose(a, { kind: 'unmanage', keys: a.chiavi as string[] }))
       }
     },
     {
       name: 'proponi_rimozione',
       description:
         "Prepara un piano per togliere server MCP dell'archivio da tutte le app: il file dell'archivio e le eccezioni per repo, le voci utente in ~/.claude.json e ~/.codex/config.toml, le voci per progetto in ~/.claude.json e le eccezioni nei .codex/config.toml dei repo, tutto con il backup. Solo server MCP gestiti (chiavi mcp:<nome> di stato_sincronizzazione). Le copie nei profili di Orca e le definizioni locali diverse dall'archivio restano: il piano lo dice negli avvisi. Per smettere di sincronizzarlo lasciandolo nelle app usa proponi_fine_gestione; per non caricarlo in un repo basta spegnerlo (proponi_interruttori).",
-      input: { titolo: title, chiavi: z.array(z.string()).min(1).max(20).describe('chiavi mcp:<nome> di server gestiti, come in stato_sincronizzazione') },
+      input: { ...planFields, chiavi: z.array(z.string()).min(1).max(20).describe('chiavi mcp:<nome> di server gestiti, come in stato_sincronizzazione') },
       async run(a) {
-        return planReply(await src.propose(String(a.titolo), { kind: 'remove', keys: a.chiavi as string[] }))
+        return planReply(await propose(a, { kind: 'remove', keys: a.chiavi as string[] }))
       }
     },
     {
@@ -683,7 +697,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
       description:
         "Prepara un piano per disinstallare plugin di Claude Code (solo Claude: per Codex non è possibile). Una operazione per installazione: utente, progetto condiviso (.claude/settings.json) o progetto personale (.claude/settings.local.json). Applicarlo esegue `claude plugin uninstall <id> --scope <scope> --keep-data` dopo aver copiato nel backup i file che cambia; si ripristina dalla vista Sincronizzazione. Per non caricarlo solo in un progetto o per l'utente basta spegnerlo (proponi_interruttori): proponi la disinstallazione quando il plugin non serve più.",
       input: {
-        titolo: title,
+        ...planFields,
         plugin: z
           .array(
             z.object({
@@ -701,7 +715,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           ...(p.scope ? { scope: p.scope } : {}),
           ...(p.progetto ? { project: p.progetto } : {})
         }))
-        return planReply(await src.propose(String(a.titolo), { kind: 'uninstall', requests }))
+        return planReply(await propose(a, { kind: 'uninstall', requests }))
       }
     },
     {
@@ -713,7 +727,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         "Il piano scrive il file intero, dopo averne messo la versione attuale nel backup, e si ripristina dalla vista Sincronizzazione. Nell'anteprima c'è il testo del file e quanti suggerimenti darebbero le regole proposte: se una regola non ne dà nessuno, dillo all'utente."
       ].join(' '),
       input: {
-        titolo: title,
+        ...planFields,
         regole: z.array(RULE).max(30).optional().describe('regole nuove, o che sostituiscono quella con lo stesso name'),
         togli: z.array(z.string()).max(30).optional().describe('name delle regole da togliere'),
         ordine: z.array(z.string()).max(60).optional().describe("name nell'ordine voluto: vanno in cima così, le altre seguono come prima")
@@ -725,7 +739,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           ...(Array.isArray(a.ordine) && a.ordine.length ? { order: a.ordine as string[] } : {})
         }
         if (!change.set && !change.remove && !change.order) throw new ToolError(tr('Serve almeno una fra regole, togli e ordine.', 'At least one of regole, togli and ordine is required.'))
-        return planReply(await src.propose(String(a.titolo), { kind: 'rules', change }))
+        return planReply(await propose(a, { kind: 'rules', change }))
       }
     },
     {
@@ -851,7 +865,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         "Installare vuol dire portarla nell'archivio di PolyContext e collegarla: per tutti (assente 'progetti') o spenta di default e accesa solo nei progetti indicati. 'app' sceglie Claude (~/.claude/skills, anche Orca·Claude) e Codex (~/.agents/skills, anche Orca·Codex); assente: tutte e due."
       ].join(' '),
       input: {
-        titolo: title,
+        ...planFields,
         skill: z
           .array(
             z.object({
@@ -873,7 +887,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           const offExcept = x.progetti?.length ? x.progetti.map((p) => (inv ? findProject(inv, p).path : p)) : undefined
           return { candidate: x.id, verdict: VERDICTS[x.verdetto], reason: x.motivo, targets, ...(offExcept ? { offExcept } : {}) }
         })
-        return planReply(await src.propose(String(a.titolo), { kind: 'install', requests }))
+        return planReply(await propose(a, { kind: 'install', requests }))
       }
     },
     {
@@ -906,10 +920,10 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         "Stessi percorsi di leggi_file, tranne i profili di Orca, che si leggono soltanto. JSON, TOML, YAML e Markdown (chiavi nel frontmatter). Nei progetti autorizzati anche script, hook, sorgenti e altri testi UTF-8 con scrivi_file o elimina_file, sempre con conferma del piano. Leggi prima con leggi_file.",
         "Operazioni: imposta (chiave = valore, crea le chiavi che mancano), togli_chiave, aggiungi_a_lista (se non c'è già), togli_da_lista, scrivi_file (il testo intero: file nuovi o da riscrivere, mai ~/.claude.json né file con segreti), elimina_file. Chiave: 'permissions.allow', o una lista se un nome contiene un punto (['projects', 'C:/x', 'allowedTools']).",
         "Le operazioni su chiavi cambiano solo quei valori: il resto del file, commenti e formattazione restano com'erano. Applicandolo si mettono prima nel backup le chiavi toccate o il file intero; si ripristina dalla vista Sincronizzazione. L'anteprima mostra il diff.",
-        "I segreti li vedi come ***: non metterli mai nei valori. Un piano per richiesta; per un file, o operazioni su chiavi o una sola fra scrivi_file ed elimina_file."
+        "I segreti li vedi come ***: non metterli mai nei valori. Raggruppa modifiche compatibili. Per ogni file scegli o operazioni su chiavi o una sola fra scrivi_file ed elimina_file."
       ].join(' '),
       input: {
-        titolo: title,
+        ...planFields,
         operazioni: z
           .array(
             z.object({
@@ -925,16 +939,16 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
       },
       async run(a) {
         const ops = editOps(a.operazioni as Parameters<typeof editOps>[0])
-        return planReply(await src.propose(String(a.titolo), { kind: 'edit', ops }))
+        return planReply(await propose(a, { kind: 'edit', ops }))
       }
     },
     {
       name: 'proponi_riallineamento',
       description:
         "Prepara un piano per rimettere in ordine le destinazioni degli elementi gestiti (collegamenti mancanti o sbagliati, copie al posto dei collegamenti, conflitti), come \"Riallinea\" nella vista Sincronizzazione.",
-      input: { titolo: title },
+      input: { ...planFields },
       async run(a) {
-        return planReply(await src.propose(String(a.titolo), { kind: 'realign' }))
+        return planReply(await propose(a, { kind: 'realign' }))
       }
     }
   ]

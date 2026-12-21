@@ -1,3 +1,4 @@
+import { NativeAction } from './NativeAction'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { tr } from '@shared/i18n'
 import { APP_LABELS, type SyncStatus, type AppId, type Inventory, type ProjectInfo, type SyncPlan } from '@shared/types'
@@ -197,7 +198,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
     if (el) el.scrollBy({ left: direction * (el.clientWidth - 20) })
   }
   function tile(p: Package) {
-    const issue = p.differs || p.managed?.ssotMissing || p.managed?.targets.some(t => t.state !== 'ok')
+    const issue = p.shadow || p.differs || p.managed?.ssotMissing || p.managed?.targets.some(t => t.state !== 'ok')
     const file = p.kind === 'instructions' && !p.managed ? p.entries[0] : undefined
     const scope = file && (file.loc.level === 'project' ? tr('Progetto', 'Project') : file.loc.level === 'machine' ? tr('Macchina', 'Machine') : tr('Utente', 'User'))
     const description = file?.inst.path ?? p.entries[0]?.inst.description
@@ -286,6 +287,8 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
       </div>
       <div className="inv-agents" ref={agents}>
         {columns.map(({ app, packages, enabled, budget }) => {
+          const natives = packages.filter(p => p.native)
+          const total = natives.reduce((sum, p) => sum + (tokensFor(p.entries[0].weight, app)?.n ?? 0), 0)
           return <section key={app} className={'inv-agent ' + app} aria-label={APP_LABELS[app]}>
             <header><h3>{label(app)}</h3>
               {app !== 'claude' && app !== 'codex' && <i title={tr('Sola lettura', 'Read-only')}><SetIcon icon="lock" /></i>}
@@ -299,7 +302,11 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
               {tr('Da Poly', 'From Poly')} · {summary(enabled)} <SetIcon icon="prev" />
             </button>}
             <div className="inv-packages" key={query + kind + repo}>
-              {packages.map(tile)}
+              <details className="native-items">
+                <summary>{tr('Nativi', 'Native')} ({natives.length}) · {total.toLocaleString()} {tr('token', 'tokens')}</summary>
+                {natives.map(tile)}
+              </details>
+              {packages.filter(p => !p.native).map(tile)}
               {!packages.length && <div className="inv-empty">{tr('Nessun elemento', 'No items')}</div>}
             </div>
           </section>
@@ -311,6 +318,8 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
           {canAdopt(selected) && <button className="btn primary small" onClick={() => adopt(selected)}>{tr('Sposta in Poly…', 'Move to Poly…')}</button>}
           <button className="btn small" aria-label={tr('Chiudi', 'Close')} onClick={() => setActive(undefined)}><SetIcon icon="close" /></button>
         </div>
+        <NativeAction ctx={ctx} entity={inv.entities.find(e => e.instanceIds.includes(selected.entries[0]?.inst.id))} />
+        {selected.shadow && <p className="warn-text">{tr('Una copia personale può coprire la versione nativa.', 'A user copy can shadow the native version.')}</p>}
         {selected.reason && <p>{selected.reason}</p>}
         {selected.differs && <p className="warn-text">{tr('Stesso nome, contenuti diversi. Confronta le versioni in Inventario.', 'Same name, different content. Compare versions in Inventory.')}</p>}
         {selected.managed && <>

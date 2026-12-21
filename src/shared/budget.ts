@@ -108,6 +108,7 @@ function sessionBudget(inv: Inventory, profiles: ProfileMap, app: AppId, project
   const byKind = { skill: zero(), instructions: zero(), mcp: zero() }
   const seen = new Set<string>()
   const names = new Map<string, number>()
+  const personal = new Set<string>()
   const items: AppBudget['items'] = []
   let mcpUnprofiled = 0
   let overridesApplied = 0
@@ -153,7 +154,11 @@ function sessionBudget(inv: Inventory, profiles: ProfileMap, app: AppId, project
       if (byName.has(k)) continue
       byName.add(k)
     }
-    if (inst.kind === 'skill') names.set(inst.name.toLowerCase(), (names.get(inst.name.toLowerCase()) ?? 0) + 1)
+    if (inst.kind === 'skill') {
+      const key = inst.name.toLowerCase()
+      names.set(key, (names.get(key) ?? 0) + 1)
+      if (!inst.native) personal.add(key)
+    }
     let w = instanceWeight(inst, profiles)
     if (w && nameOnly) {
       // Solo il nome in contesto: stima in proporzione ai caratteri di "- nome: descrizione".
@@ -176,7 +181,7 @@ function sessionBudget(inv: Inventory, profiles: ProfileMap, app: AppId, project
     claude: byKind.skill.claude + byKind.instructions.claude + byKind.mcp.claude,
     claudeExact: byKind.skill.claudeExact && byKind.instructions.claudeExact && byKind.mcp.claudeExact
   }
-  return { app, total, byKind, mcpUnprofiled, overridesApplied, doubleLoaded: [...names].filter(([, n]) => n > 1).map(([k]) => k), items }
+  return { app, total, byKind, mcpUnprofiled, overridesApplied, doubleLoaded: [...names].filter(([k, n]) => n > 1 && personal.has(k)).map(([k]) => k), items }
 }
 
 /** Nome confrontabile con l'inventario: senza prefisso del plugin ("plugin:skill"), minuscolo. */

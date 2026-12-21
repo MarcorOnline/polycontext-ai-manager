@@ -92,8 +92,8 @@ export function analysisPrompt(s: CopilotSignal): string {
       ? tr(`PolyContext ha già trovato, senza agente:\n${s.reasons.map((r) => `- ${r}`).join('\n')}`, `PolyContext already found, without an agent:\n${s.reasons.map((r) => `- ${r}`).join('\n')}`)
       : tr('PolyContext non ha trovato suggerimenti nuovi: guarda tu pesi, uso e duplicati.', 'PolyContext found no new suggestions: look at weights, usage and duplicates yourself.'),
     tr(
-      'Mettile in ordine di utilità (token risparmiati, rischio, quanto spesso uso quei progetti) e per ognuna di\' cosa faresti e perché. Se vedi uno schema che torna in più progetti, proponi una regola per rules.yaml invece di tanti interruttori. Non preparare piani finché non ti dico quali vuoi.',
-      'Rank them by usefulness (tokens saved, risk, how often I use those projects) and for each one say what you would do and why. If you see a pattern that repeats across projects, propose a rule for rules.yaml instead of many switches. Don\'t prepare plans until I tell you which ones I want.'
+      'Mettile in ordine di utilità (token risparmiati, rischio, quanto spesso uso quei progetti) e per ognuna di\' cosa faresti e perché. Se vedi uno schema che torna in più progetti, proponi una regola per rules.yaml invece di tanti interruttori. Prepara subito in anteprima i piani che puoi raccomandare con sicurezza.',
+      'Rank them by usefulness (tokens saved, risk, how often I use those projects) and for each one say what you would do and why. If you see a pattern that repeats across projects, propose a rule for rules.yaml instead of many switches. Prepare previews now for the changes you can confidently recommend.'
     )
   ].join('\n\n')
 }

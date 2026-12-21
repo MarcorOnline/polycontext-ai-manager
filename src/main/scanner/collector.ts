@@ -1,3 +1,4 @@
+import { nativeMatcher } from '../core/native'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { CODEX_BUNDLED_OFF, CODEX_SKILL_OFF, isToolApp, type AppId, type Entity, type EntityStatus, type Instance, type ItemKind, type Level, type Location, type McpServerDef, type ScanIssue, type TokenWeight } from '@shared/types'
@@ -235,11 +236,13 @@ export class Collector {
   }
 
   /** Raggruppa le istanze in entità e calcola lo stato. */
-  entities(): Entity[] {
+  entities(rules?: string[]): Entity[] {
+    const matches = nativeMatcher(this.home, rules)
     const groups = new Map<string, Instance[]>()
     for (const i of this.instances) {
       // Le istruzioni sono legate al loro file: non si confrontano per nome fra progetti.
       const key = i.kind === 'instructions' ? `${i.kind}:${normalize(i.realPath)}` : `${i.kind}:${i.name.toLowerCase()}`
+      i.native = matches(key, i.path, i.source)
       const g = groups.get(key)
       if (g) g.push(i)
       else groups.set(key, [i])
@@ -258,7 +261,11 @@ export class Collector {
       const reals = new Set(copies.map((i) => normalize(i.realPath)))
       const hashes = new Set(copies.map((i) => i.contentHash))
       let status: EntityStatus = 'ok'
-      if (copies.length > 1) {
+      const native = insts.every(i => i.native)
+      const mixed = !native && insts.some(i => i.native)
+      const nativeVariants = native && hashes.size > 1 && insts.some(i => i.source === 'system') && insts.some(i => i.source === 'claude.ai')
+      if (mixed) status = hashes.size > 1 ? 'divergent' : 'duplicate'
+      else if (!native && copies.length > 1) {
         const twice = this.loadedTwice(insts)
         // Copie che aggiorna il fornitore (claude.ai, incluse con Codex, plugin): se sono tutte così, nomi uguali
         // in app diverse sono prodotti diversi e non c'è niente da allineare. Divergono solo se la stessa app le carica insieme.
@@ -271,7 +278,7 @@ export class Collector {
       for (const i of insts) if (i.enabled) for (const a of this.locations.get(i.locationId)?.consumers ?? []) apps.add(a)
       const active = insts.filter((i) => i.enabled && i.weight)
       const weight = active.reduce<TokenWeight | undefined>((m, i) => (!m || (i.weight?.openai ?? 0) > m.openai ? i.weight : m), undefined)
-      out.push({ key, kind: insts[0].kind, name: insts[0].name, status, apps: [...apps], instanceIds: insts.map((i) => i.id), weight })
+      out.push({ key, native, nativeVariants, kind: insts[0].kind, name: insts[0].name, status, apps: [...apps], instanceIds: insts.map((i) => i.id), weight })
     }
     return out.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name))
   }

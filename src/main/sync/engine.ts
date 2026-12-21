@@ -1,3 +1,4 @@
+import { nativeMatcher } from '../core/native'
 import { EventEmitter } from 'node:events'
 import fsSync, { promises as fs } from 'node:fs'
 import type { Diagnostics } from '../core/diagnostics'
@@ -41,7 +42,7 @@ import { exists, expandHome, isDir, normalize, readText } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
 import { originText, rewroteThroughLink, skillOrigin } from '../scanner/origin'
 import type { ResolvedPaths } from '../paths/resolver'
-import { findImports } from '../scanner/parsers'
+import { findImports, parseFrontmatter } from '../scanner/parsers'
 import {
   copyItem,
   dirHash,
@@ -631,6 +632,9 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
 
   private async computeCandidates(pick?: { skill: string; repo?: string }): Promise<AdoptCandidate[]> {
     const c = await this.ctx()
+    const rules = this.opts.getSettings().native
+    const native = nativeMatcher(c.paths.home, rules)
+    const hasSkillKeys = rules?.some(rule => /^!?skill:/.test(rule))
     const byName = new Map<string, AdoptCopy[]>()
     for (const t of SKILL_TARGETS) {
       const dir = path.dirname(targetPath(c.paths, t, 'x'))
@@ -673,6 +677,16 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       // Tutte sorgenti scritte nei repo e nessuna copia utente: non c'è un'installazione da portare fuori.
       if (!user.length && here.every((x) => x.authored)) continue
       const copies = [...user, ...here]
+      // Adoption can replace every copy. Protect the entire group if any source is native.
+      let protectedCopy = false
+      for (const x of copies) {
+        const declared = hasSkillKeys && parseFrontmatter(await readText(path.join(x.path, 'SKILL.md')) ?? '').name
+        if (native('skill:' + (declared || name), x.path)) {
+          protectedCopy = true
+          break
+        }
+      }
+      if (protectedCopy) continue
       const has = (t: SyncTargetId) => user.some((x) => x.target === t)
       const inRepo = (d: string) => here.some((x) => x.path.split(path.sep).includes(d))
       const defaults: SyncTargetId[] = []
@@ -752,7 +766,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         })
       }
     }
-    return out
+    return out.filter(item => item.kind === 'skill' || !item.copies.some(x => native(item.kind === 'instructions' ? 'instructions:' + x.realPath : item.key, x.path)))
   }
 
   /**

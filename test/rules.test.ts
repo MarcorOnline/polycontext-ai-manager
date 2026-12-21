@@ -313,6 +313,12 @@ rules:
     // Una skill di Claude con lo stesso nome di una inclusa con Codex (caso reale: skill-creator).
     inv.instances.push({ id: 'cu/sys-b', kind: 'skill', name: 'sys-b', locationId: 'cu', path: 'cu/sys-b', realPath: 'cu/sys-b', linked: false, contentHash: '', enabled: true, weight: W(12) })
     const run = (usage: SkillUsage) => suggest({ inv, usage, manifest: fakeManifest(), rules: { file: '', exists: false, rules: [{ ...DEFAULT_RULES[0], unused: 14 }], builtin: true }, evidence: (r, w) => facts.evidence(r, w), now })
+    const bundled = inv.instances.filter(i => i.source === 'system')
+    for (const i of bundled) i.native = true
+    const filtered = byKey((await run(fakeUsage())).user)
+    expect(filtered[CODEX_BUNDLED_KEY]).toBeUndefined()
+    expect(filtered['skill:sys-a']).toBeUndefined()
+    for (const i of bundled) i.native = false
     const u = byKey((await run(fakeUsage())).user)
     expect(u[CODEX_BUNDLED_KEY]).toMatchObject({
       id: `user|${CODEX_BUNDLED_KEY}|off`,

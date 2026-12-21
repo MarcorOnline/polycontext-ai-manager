@@ -488,11 +488,11 @@ describe('copilota: piani proposti', () => {
   })
 
   /** Due turni: il primo (se c'è) prepara la conversazione, il secondo propone il piano; restituisce l'esito di addPlan. */
-  async function autoPlan(extra: Partial<CopilotDeps>, first?: Reply) {
+  async function autoPlan(extra: Partial<CopilotDeps>, first?: Reply, requested = true) {
     let copilot!: ReturnType<typeof make>['copilot']
     let outcome: Promise<unknown> | undefined
     const reply: Reply = (t, call) => {
-      if (t.endsWith('modifica')) outcome = copilot.addPlan('Modello predefinito Fable', { kind: 'edit', ops: [{ op: 'set', file: '~/.claude/settings.json', key: ['model'], value: 'fable' }] }, editPlan('edit-1'))
+      if (t.endsWith('modifica')) outcome = copilot.addPlan('Modello predefinito Fable', { kind: 'edit', ops: [{ op: 'set', file: '~/.claude/settings.json', key: ['model'], value: 'fable' }] }, editPlan('edit-1'), requested)
       else if (first) return first(t, call)
       return [init(), text(`m-${t.length}`, 'Fatto.'), done()]
     }
@@ -508,6 +508,14 @@ describe('copilota: piani proposti', () => {
     await until(() => copilot.state().status === 'idle')
     return { ...made, outcome: await outcome }
   }
+
+  it('una raccomandazione resta in anteprima anche con applicazione automatica attiva', async () => {
+    options.autoApply = true
+    const { copilot, outcome } = await autoPlan({ autoApplyBlock: async () => undefined }, undefined, false)
+    expect(outcome).toMatchObject({ notAuto: expect.stringContaining('da approvare') })
+    expect(plans(copilot)[0]).toMatchObject({ status: 'ready' })
+    expect(applied).toEqual([])
+  })
 
   it('Applicazione automatica: un piano a basso rischio si applica subito, Annulla ripristina il backup e l’esito va a Claude', async () => {
     options.autoApply = true

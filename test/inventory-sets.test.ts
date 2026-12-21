@@ -43,13 +43,62 @@ afterEach(async () => {
 })
 
 describe('Inventario per agente', () => {
-  const inventory = async () => (await scan({ roots: [path.join(home, 'repos')], excludeDirs: [], maxDepth: 2 }, paths)).inventory
+  const inventory = async () => (await scan({ native: settings.native, roots: [path.join(home, 'repos')], excludeDirs: [], maxDepth: 2 }, paths)).inventory
   const create = async (dir: string, name: string, body = name) => {
     const folder = path.join(dir, name)
     await fs.mkdir(folder, { recursive: true })
     await fs.writeFile(path.join(folder, 'SKILL.md'), `---\nname: ${name}\ndescription: test\n---\n${body}`)
     return folder
   }
+
+  it('separa le versioni native senza cambiare il budget e segnala una copia utente', async () => {
+    const sys = path.join(paths.codex.home, 'skills', '.system')
+    await create(sys, 'skill-creator', 'Codex')
+    await create(sys, 'skill-installer')
+    await create(path.join(paths.claude.home, 'skills', 'synced', 'bucket'), 'skill-creator', 'Claude')
+    const status = await engine.getStatus()
+    const inv = await inventory()
+    const sets = inventorySets(inv, new Map(), status)
+    expect(inv.entities.find(e => e.name === 'skill-creator')).toMatchObject({ native: true, nativeVariants: true, status: 'ok' })
+    const tiles = sets.columns.flatMap(c => c.packages)
+    expect(tiles.length).toBeGreaterThanOrEqual(3)
+    expect(tiles.every(p => p.native && !p.differs && !p.shadow)).toBe(true)
+    settings.native = []
+    const plain = inventorySets(await inventory(), new Map(), status)
+    expect(sets.columns.map(c => c.budget.total)).toEqual(plain.columns.map(c => c.budget.total))
+    settings.native = DEFAULT_SETTINGS.native
+    await create(paths.codex.agentsSkills, 'skill-creator', 'Utente')
+    const mixed = await inventory()
+    expect(mixed.entities.find(e => e.name === 'skill-creator')).toMatchObject({ native: false, status: 'divergent' })
+    expect(inventorySets(mixed, new Map(), status).columns.some(c => c.packages.some(p => p.shadow))).toBe(true)
+  })
+
+  it('riconosce i marketplace ufficiali anche quando due skill native sono attive insieme', async () => {
+    const dir = path.join(paths.claude.home, 'plugins')
+    const plugin = path.join(dir, 'cache', 'demo')
+    await create(path.join(plugin, 'skills'), 'skill-creator', 'plugin')
+    await create(path.join(paths.claude.home, 'skills', 'synced', 'bucket'), 'skill-creator', 'cloud')
+    const install = async (market: string) => {
+      await fs.writeFile(path.join(dir, 'installed_plugins.json'), JSON.stringify({ plugins: {
+        ['demo@' + market]: [{ scope: 'user', installPath: plugin }]
+      } }))
+      return inventory()
+    }
+    const inv = await install('claude-plugins-official')
+    expect(inv.entities.find(e => e.name === 'skill-creator')).toMatchObject({ native: true, status: 'ok' })
+    const claude = inventorySets(inv, new Map(), await engine.getStatus()).columns[0]
+    expect(claude.packages.filter(p => p.native)).toHaveLength(2)
+    expect(claude.budget.doubleLoaded).toEqual([])
+    const other = await install('claude-plugins-official-copy')
+    expect(other.entities.find(e => e.name === 'skill-creator')).toMatchObject({ native: false, status: 'divergent' })
+  })
+
+  it('applica chiavi, glob e rimozione anche ai candidati', async () => {
+    for (const n of ['one', 'two', 'three']) await create(paths.codex.agentsSkills, n)
+    settings.native = ['skill:one', '~/.agents/skills/t*', '!skill:three']
+    expect((await inventory()).entities.filter(e => e.native).map(e => e.name)).toEqual(['one', 'two'])
+    expect((await engine.candidates()).map(c => c.key)).toEqual(['skill:three'])
+  })
 
   it('confronta il contesto effettivo, separa gli omonimi diversi e rispetta le eccezioni', async () => {
     await create(paths.codex.agentsSkills, 'sets-a')

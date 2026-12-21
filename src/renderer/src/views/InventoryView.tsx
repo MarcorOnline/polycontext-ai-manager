@@ -1,3 +1,4 @@
+import { NativeAction } from './NativeAction'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { tr } from '@shared/i18n'
 import { APP_LABELS, presentApps, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location } from '@shared/types'
@@ -33,6 +34,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   }, [open, inv, insts, setFocus])
 
   const levelsOf = (e: Entity) => new Set(e.instanceIds.map((id) => locs.get(insts.get(id)?.locationId ?? '')?.level))
+  const [showNative, setShowNative] = useState(false)
   const rows = inv.entities.filter((e) => {
     if (kind && e.kind !== kind) return false
     if (status && e.status !== status) return false
@@ -44,6 +46,9 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
     return true
   })
 
+  const natives = rows.filter(e => e.native)
+  const regular = rows.filter(e => !e.native)
+  const total = natives.reduce((sum, e) => sum + (e.kind === 'plugin' ? 0 : entityWeight(e, inv, ctx.profiles)?.openai ?? 0), 0)
   return (
     <div className="inventory">
       <InventoryOverview ctx={ctx} inv={inv} filterByStatus={value => {
@@ -118,7 +123,12 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
           </tr>
         </thead>
         <tbody>
-          {rows.slice(0, 500).map((e) => {
+          <tr><td colSpan={7 + apps.length}>
+            <button className="btn small ghost" aria-expanded={showNative} onClick={() => setShowNative(!showNative)}>
+              {showNative ? '▾' : '▸'} {tr('Nativi', 'Native')} ({natives.length}) · {fmtTokens(total)} {tr('token', 'tokens')}
+            </button>
+          </td></tr>
+          {[...(showNative ? natives : []), ...regular.slice(0, 500)].map((e) => {
             const w = entityWeight(e, inv, ctx.profiles)
             const isOpen = open === e.key
             return (
@@ -158,6 +168,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                 {isOpen && (
                   <tr className="detail">
                     <td colSpan={7 + apps.length}>
+                      <NativeAction ctx={ctx} entity={e} />
                       <table className="table inner">
                         <thead>
                           <tr>
@@ -180,6 +191,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                                 <td>
                                   {l.label}
                                   {l.readonly && <span className="tag ro">{tr('sola lettura', 'read-only')}</span>}
+                                  {i.native && <span className="tag">{tr('Nativo', 'Native')}</span>}
                                   {i.source && <div className="muted small">{i.source}</div>}
                                   {(i.origin || i.tracked) && (
                                     <div>
@@ -238,7 +250,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
       </table>
       {!rows.length && <div className="empty">{tr('Nessun elemento con questi filtri.', 'No items match these filters.')}</div>}
       </div>
-      {rows.length > 500 && <div className="muted small">{tr('Mostrati i primi 500: restringi i filtri.', 'Showing the first 500: narrow the filters.')}</div>}
+      {regular.length > 500 && <div className="muted small">{tr('Mostrati i primi 500: restringi i filtri.', 'Showing the first 500: narrow the filters.')}</div>}
       <p className="muted small">{tr('Colonna Token: o200k (Codex); per Claude vedi la Dashboard e Verifiche → Server MCP.', 'Tokens column: o200k (Codex); for Claude see the Dashboard and Checks → MCP servers.')}</p>
     </div>
   )
@@ -250,7 +262,7 @@ function InventoryOverview({ ctx, inv, filterByStatus }: { ctx: Ctx; inv: Invent
   const divergent = count((s) => s === 'divergent')
   const duplicate = count((s) => s === 'duplicate')
   const heaviest = inv.entities
-    .filter((e) => e.kind !== 'plugin' && e.kind !== 'instructions')
+    .filter((e) => !e.native && e.kind !== 'plugin' && e.kind !== 'instructions')
     .map((e) => ({ e, w: entityWeight(e, inv, ctx.profiles) }))
     .filter((x) => x.w)
     .sort((a, b) => b.w!.openai - a.w!.openai)
@@ -318,7 +330,7 @@ function InventoryOverview({ ctx, inv, filterByStatus }: { ctx: Ctx; inv: Invent
 }
 
 function isSpread(e: Entity, insts: Map<string, Instance>, locs: Map<string, Location>): boolean {
-  if (e.kind === 'instructions') return false
+  if (e.native || e.kind === 'instructions') return false
   const ls = e.instanceIds.map((id) => locs.get(insts.get(id)?.locationId ?? ''))
   const projects = new Set(ls.filter((l) => l?.level === 'project').map((l) => l?.project))
   return projects.size > 1 || (projects.size > 0 && ls.some((l) => l && l.level !== 'project'))
@@ -336,6 +348,7 @@ function presentIn(e: Entity, insts: Map<string, Instance>, locs: Map<string, Lo
  * Locale in più progetti, o generale con copie locali: è il caso da portare fuori (Sincronizzazione → Da adottare).
  */
 function ScopeTags({ e, insts, locs }: { e: Entity; insts: Map<string, Instance>; locs: Map<string, Location> }) {
+  if (e.native) return <span className="muted">{tr('Nativo', 'Native')}</span>
   const all = e.instanceIds.map((id) => insts.get(id)).filter((i): i is Instance => !!i)
   const local = all.filter((i) => locs.get(i.locationId)?.level === 'project')
   const general = all.filter((i) => locs.get(i.locationId)?.level !== 'project')

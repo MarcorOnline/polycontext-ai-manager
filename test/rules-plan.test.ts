@@ -206,10 +206,10 @@ describe('segnale locale del copilota', () => {
     expect(s.reasons).toContain('3 suggerimenti in 1 progetto (1 nuovi)')
   })
 
-  it('il messaggio di Analizza porta i motivi e chiede di non preparare piani da sé', () => {
+  it('il messaggio di Analizza porta i motivi e chiede anteprime motivate', () => {
     const p = analysisPrompt({ level: 'worth', items: 1, fresh: 1, reasons: ['1 skill doppia'], computedAt: '' })
     expect(p).toMatch(/- 1 skill doppia/)
     expect(p).toMatch(/rules\.yaml/)
-    expect(p).toMatch(/Non preparare piani/)
+    expect(p).toMatch(/Prepara subito in anteprima/)
   })
 })

@@ -56,7 +56,7 @@ function presentApps(inv: Inventory): AppId[] {
 function unusedSkills(inv: Inventory, usage: SkillUsage | undefined): Entity[] {
   if (!usage || usage.sessions.length < 5) return []
   const used = skillUseCounts(usage)
-  return inv.entities.filter((e) => e.kind === 'skill' && e.apps.length > 0 && !used.has(usageName(e.name)))
+  return inv.entities.filter((e) => !e.native && e.kind === 'skill' && e.apps.length > 0 && !used.has(usageName(e.name)))
 }
 
 /** Il progetto con più sessioni nella finestra delle cronologie. */
@@ -168,8 +168,8 @@ export function starters({ inv, profiles, usage }: PromptData): string[] {
 // ---------------- Pulsanti «Chiedi a Poly» ----------------
 
 const verifyCopies = () => tr(
-  'Spiegami come verificare quali copie vengono caricate nella stessa sessione. Aspetta che ti confermi il risultato prima di proporre rimozioni.',
-  'Explain how I can check which copies load in the same session. Wait for me to confirm the result before proposing removals.'
+  'Verifica tu quali copie vengono caricate nella stessa sessione. Proponi rimozioni solo con prove sufficienti. Se serve la sonda, dimmi cosa manca.',
+  'Check which copies load in the same session. Only propose removals with sufficient evidence. If a probe is needed, tell me what is missing.'
 )
 
 /** Skill con lo stesso nome in più cartelle di un'app. */
@@ -203,7 +203,7 @@ const STATUS_TEXT: Partial<Record<EntityStatus, { one: string; what: string; ask
     ask: [
       tr('Per ognuno confronta le versioni, dimmi in cosa differiscono e quale conviene tenere come riferimento.', 'For each one compare the versions, tell me how they differ and which one to keep as the reference.'),
       tr('Raggruppa quelli che si risolvono allo stesso modo e comincia dai più pesanti.', 'Group the ones that are fixed the same way and start with the heaviest.'),
-      tr('Aspetta che ti dica quali sistemare prima di preparare i piani.', 'Wait for me to tell you which ones to fix before preparing the plans.')
+      tr('Prepara subito le anteprime dove la scelta è chiara e non si perdono modifiche.', 'Prepare previews now wherever the choice is clear and no edits would be lost.')
     ]
   },
   duplicate: {

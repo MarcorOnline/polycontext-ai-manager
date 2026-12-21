@@ -1,10 +1,12 @@
 import { promises as fs } from 'node:fs'
+import { DEFAULT_NATIVE } from './native'
 import os from 'node:os'
 import path from 'node:path'
 import { LANG_SETTINGS } from '@shared/i18n'
 import { COPILOT_EFFORTS, COPILOT_ENGINES, DEFAULT_EXCLUDES, VIDEO_COOKIE_BROWSERS, type CopilotEffort, type CopilotEngine, type Settings } from '@shared/types'
 
 export const DEFAULT_SETTINGS: Settings = {
+  native: DEFAULT_NATIVE,
   onboarded: false,
   projectRoots: [],
   excludeDirs: DEFAULT_EXCLUDES,
@@ -34,6 +36,7 @@ function sanitize(raw: Settings): Settings {
   const uniq = (xs: string[]) => [...new Map(xs.filter(Boolean).map((x) => [process.platform === 'win32' ? x.toLowerCase() : x, x.trim()])).values()]
   return {
     ...s,
+    native: Array.isArray(s.native) ? s.native.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()) : DEFAULT_NATIVE,
     copilot: {
       engine: COPILOT_ENGINES.includes(s.copilot.engine as CopilotEngine) ? s.copilot.engine : 'claude',
       model: typeof s.copilot.model === 'string' && s.copilot.model ? s.copilot.model : null,

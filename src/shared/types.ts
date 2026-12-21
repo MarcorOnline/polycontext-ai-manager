@@ -67,6 +67,7 @@ export interface McpServerDef {
 }
 
 export interface Instance {
+  native?: boolean
   id: string
   kind: ItemKind
   name: string
@@ -101,6 +102,8 @@ export interface Instance {
 export type EntityStatus = 'ok' | 'linked' | 'duplicate' | 'divergent'
 
 export interface Entity {
+  native?: boolean
+  nativeVariants?: boolean
   key: string
   kind: ItemKind
   name: string
@@ -320,6 +323,7 @@ export interface McpProfileResult {
 }
 
 export interface Settings {
+  native?: string[]
   onboarded: boolean
   projectRoots: string[]
   excludeDirs: string[]

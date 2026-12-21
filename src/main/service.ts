@@ -126,6 +126,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     // L'ultimo inventario rende la UI subito utile; le definizioni MCP (con segreti) non vengono mai salvate.
     try {
       this.inventory = JSON.parse(await fs.readFile(this.inventoryFile, 'utf8'))
+      if (this.inventory?.instances.some(i => i.native === undefined)) this.inventory = null
       this.status.lastScanAt = this.inventory?.scannedAt
     } catch {
       this.inventory = null
@@ -166,7 +167,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     this.setStatus({ running: true, error: undefined })
     try {
       const { inventory, mcpDefs } = await scan({
-        roots: s.projectRoots, excludeDirs: s.excludeDirs, maxDepth: s.maxDepth,
+        native: s.native, roots: s.projectRoots, excludeDirs: s.excludeDirs, maxDepth: s.maxDepth,
         onPhase: (p) => {
           step = p.step
           this.emit('scanPhase', p)
@@ -215,7 +216,9 @@ export class AppService extends EventEmitter<ServiceEvents> {
     const langChanged = prev.language !== next.language
     if (langChanged) setLang(pickLang(next.language, this.opts.systemLanguages ?? []))
     const rootsChanged = JSON.stringify(prev.projectRoots) !== JSON.stringify(next.projectRoots)
-    const scanChanged = rootsChanged || prev.maxDepth !== next.maxDepth || JSON.stringify(prev.excludeDirs) !== JSON.stringify(next.excludeDirs)
+    const nativeChanged = JSON.stringify(prev.native) !== JSON.stringify(next.native)
+    if (nativeChanged && this.scanPromise) await this.scanPromise
+    const scanChanged = nativeChanged || rootsChanged || prev.maxDepth !== next.maxDepth || JSON.stringify(prev.excludeDirs) !== JSON.stringify(next.excludeDirs)
     if ((scanChanged || langChanged || (!prev.onboarded && next.onboarded)) && next.onboarded) void this.scanNow()
     else if (prev.scanIntervalMin !== next.scanIntervalMin) this.schedule()
     if (langChanged) void this.sync.refresh()
@@ -442,10 +445,10 @@ export class AppService extends EventEmitter<ServiceEvents> {
           frames
         }
       },
-      propose: async (title, req) => {
+      propose: async (title, req, requested) => {
         const plan = await this.copilotPlan(req)
         if (!plan.actions.length) return { plan }
-        return { plan, ...(await this.copilot.addPlan(title, req, plan)) }
+        return { plan, ...(await this.copilot.addPlan(title, req, plan, requested)) }
       },
       configScope: async () => {
         const access = this.copilot.repoAccess()

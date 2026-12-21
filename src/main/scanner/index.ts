@@ -9,6 +9,7 @@ import { Collector } from './collector'
 import { parseClaudeMcpMap, parseCodexToml, parseMcpServersFile, parseOpenCodeMcp, type CodexConfig } from './parsers'
 
 export interface ScanOptions {
+  native?: string[]
   roots: string[]
   excludeDirs: string[]
   maxDepth: number
@@ -185,7 +186,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     platform: P.platform,
     locations: [...c.locations.values()],
     instances: c.instances,
-    entities: c.entities(),
+    entities: c.entities(opts.native),
     projects,
     issues: c.issues,
     drift

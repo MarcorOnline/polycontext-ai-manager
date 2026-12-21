@@ -7,6 +7,7 @@ import type { Ctx } from '../App'
 export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus }) {
   const s = ctx.settings
   const [copilot, setCopilot] = useState<CopilotState>()
+  const [native, setNative] = useState((s.native ?? []).join('\n'))
   const [excludes, setExcludes] = useState(s.excludeDirs.join(', '))
   const [saved, setSaved] = useState<string>()
   const skill = useAgentSkill()
@@ -138,6 +139,17 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
           >
             {tr('Salva esclusioni', 'Save exclusions')}
           </button>
+        </div>
+      </section>
+
+      <section>
+        <h2>{tr('Elementi nativi', 'Native items')}</h2>
+        <p>{tr('Una regola per riga. Usa una chiave (skill:esempio) o un percorso (~/team/*). Il prefisso ! esclude. Vince l’ultima regola valida.', 'One rule per line. Use a key (skill:example) or path (~/team/*). Prefix with ! to exclude. The last matching rule wins.')}</p>
+        <div className="form">
+          <label className="wide">{tr('Regole', 'Rules')}
+            <textarea rows={7} value={native} onChange={e => setNative(e.target.value)} />
+          </label>
+          <button className="btn small" onClick={() => void save({ native: native.split('\n') })}>{tr('Salva nativi', 'Save native items')}</button>
         </div>
       </section>
 

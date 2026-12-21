@@ -122,8 +122,8 @@ describe('assistente AI: richieste «Chiedi a Poly»', () => {
     expect(t).toMatch(/preparami il piano per allinearle\.$/)
   })
 
-  it('tutti i divergenti o i duplicati, con le app, e l’attesa prima dei piani', () => {
-    expect(askStatus({ inv, profiles: new Map() }, 'divergent')).toMatch(/^PolyContext segnala un elemento divergente .*\n- pdf \(skill, 2 copie, acceso in Claude Desktop\)\n\n.*Aspetta che ti dica quali sistemare/s)
+  it('tutti i divergenti o i duplicati, con le app, e le anteprime immediate', () => {
+    expect(askStatus({ inv, profiles: new Map() }, 'divergent')).toMatch(/^PolyContext segnala un elemento divergente .*\n- pdf \(skill, 2 copie, acceso in Claude Desktop\)\n\n.*Prepara subito le anteprime/s)
     expect(askStatus({ inv, profiles: new Map() }, 'duplicate')).toContain('- review (skill, 2 copie, acceso in Codex Desktop e Orca · Codex)')
   })
 
@@ -132,7 +132,7 @@ describe('assistente AI: richieste «Chiedi a Poly»', () => {
     const list = askStatus({ inv, profiles: new Map() }, 'duplicate')
     for (const prompt of [item, list]) {
       expect(prompt).toContain('copie identiche')
-      expect(prompt).toContain('Aspetta che ti confermi il risultato prima di proporre rimozioni.')
+      expect(prompt).toContain('Proponi rimozioni solo con prove sufficienti.')
       expect(prompt).not.toMatch(/carica due volte|ne carica più di una/)
     }
   })
@@ -144,7 +144,7 @@ describe('assistente AI: richieste «Chiedi a Poly»', () => {
     expect(t).toContain('Per Claude Desktop l’inventario segnala 1 skill in più cartelle.')
     expect(t).toContain('- pdf (Utente · claude; Plugin · Claude · plugin:docs@market)')
     expect(t).toContain('cosa controllare nella sonda')
-    expect(t).toMatch(/Aspetta che ti confermi il risultato prima di proporre rimozioni\.$/)
+    expect(t).toMatch(/Verifica tu quali copie/)
   })
 
   it('differenza fra strumenti: dettaglio, file e la nota sulla sola lettura di Orca', () => {

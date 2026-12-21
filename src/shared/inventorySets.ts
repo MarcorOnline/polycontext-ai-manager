@@ -9,11 +9,14 @@ export interface Package {
   kind: 'skill' | 'mcp' | 'instructions'
   entries: (Entry & { app: AppId })[]
   managed?: ManagedItemStatus
+  native?: boolean
+  shadow?: boolean
   differs?: boolean
   reason?: string
 }
 
 export function adoptionBlock({ inst, loc }: Entry, app: AppId, repo?: string) {
+  if (inst.native) return tr('Elemento nativo', 'Native item')
   if (inst.kind === 'instructions') return loc.level === 'user' && !loc.readonly && (app === 'claude' || app === 'codex')
     ? tr('Puoi confrontare e centralizzare le istruzioni globali in Sincronizzazione.', 'Compare and centralize global instructions in Sync.')
     : tr('File di istruzioni in sola lettura.', 'Read-only instruction file.')
@@ -35,6 +38,8 @@ export function inventorySets(inv: Inventory, profiles: ProfileMap, status: Sync
   const projectServers = new Map<string, Package>()
   const scope = repo && status.repos.find(r => [r.repo, ...r.worktrees].some(dir => pathKey(dir) === pathKey(repo)))
   const names = new Set<string>()
+  const nativeKeys = new Set<string>()
+  const personalKeys = new Set<string>()
   const hashes = new Map<string, Set<string>>()
   const nameKey = (kind: string, name: string) => kind + ':' + name.toLowerCase()
   for (const managed of status.items) {
@@ -74,12 +79,15 @@ export function inventorySets(inv: Inventory, profiles: ProfileMap, status: Sync
         if (owner) {
           owner.entries.push({ ...entry, app })
           active.add(owner.key)
-        } else {
+        }
+        if (!owner || inst.native) {
           packages.push({ key: app + ':' + inst.id, kind, name, entries: [{ ...entry, app }], reason: adoptionBlock(entry, app, repo) })
         }
         continue
       }
       const id = nameKey(kind, name)
+      if (inst.native) nativeKeys.add(id)
+      else personalKeys.add(id)
       const variants = hashes.get(id) ?? new Set()
       variants.add(inst.contentHash)
       hashes.set(id, variants)
@@ -91,7 +99,8 @@ export function inventorySets(inv: Inventory, profiles: ProfileMap, status: Sync
       if (owner) {
         owner.entries.push({ ...entry, app })
         active.add(owner.key)
-      } else {
+      }
+      if (!owner || inst.native) {
         const reason = adoptionBlock(entry, app, repo) ?? (names.has(id)
           ? tr('Poly ha già un pacchetto con questo nome. Confronta le copie in Sincronizzazione.', 'A package in Poly has this name. Review the copies in Sync.') : undefined)
         packages.push({ key: app + ':' + inst.id, kind, name, entries: [{ ...entry, app }], reason })
@@ -99,6 +108,11 @@ export function inventorySets(inv: Inventory, profiles: ProfileMap, status: Sync
     }
     return { app, packages: packages.sort(byName), active, budget }
   })
-  for (const p of [...library, ...columns.flatMap(c => c.packages)]) p.differs = (hashes.get(nameKey(p.kind, p.name))?.size ?? 0) > 1
+  for (const p of [...library, ...columns.flatMap(c => c.packages)]) {
+    const key = nameKey(p.kind, p.name)
+    p.native = !!p.entries.length && p.entries.every(e => e.inst.native)
+    p.shadow = nativeKeys.has(key) && personalKeys.has(key)
+    p.differs = (!p.native || p.shadow) && (hashes.get(key)?.size ?? 0) > 1
+  }
   return { library: library.sort(byName), columns }
 }

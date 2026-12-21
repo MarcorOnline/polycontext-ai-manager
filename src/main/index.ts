@@ -88,7 +88,7 @@ async function confirmRepo(root: string, file: string): Promise<boolean> {
 async function start(): Promise<void> {
   app.setAppUserModelId('dev.polycontext.manager')
   // Solo sviluppo: POLYCONTEXT_FAKE_COPILOT=1 sostituisce Claude Code con un motore finto (snapshot della UI).
-  const fake = !app.isPackaged && process.env.POLYCONTEXT_FAKE_COPILOT === '1' ? (await import('./copilot/fake')).fakeCopilot((t, r, p) => service.copilot.addPlan(t, r, p), (t) => service.copilot.askSetup(t)) : undefined
+  const fake = !app.isPackaged && process.env.POLYCONTEXT_FAKE_COPILOT === '1' ? (await import('./copilot/fake')).fakeCopilot((t, r, p) => service.copilot.addPlan(t, r, p, true), (t) => service.copilot.askSetup(t)) : undefined
   service = new AppService(app.getPath('userData'), { diagnostics, version: app.getVersion(), copilot: { confirmScript, confirmRepo, ...fake }, systemLanguages: app.getPreferredSystemLanguages() })
   await service.init()
   updates = new UpdateChecker(app.getVersion(), (status) => {

@@ -46,6 +46,11 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   for (let i = 0; i < 40 && await win.webContents.executeJavaScript(`!!document.querySelector('.guide[aria-busy="true"]')`); i++) await wait(250)
   for (let i = 0; i < 40 && !await win.webContents.executeJavaScript("!!document.querySelector('.agent-total')"); i++) await wait(250)
   await shot('00b-dashboard')
+  if (await click('.native-items summary', '')) {
+    await wait(180)
+    await shot('00b-native')
+    await click('.native-items summary', '')
+  }
   if (await click('.poly-bell', '')) {
     await wait(220)
     await shot('00b-notifications')
@@ -104,6 +109,11 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     if (i === 1) {
       await wait(300)
       await shot('02a-default')
+      if (await click('.inventory tbody button[aria-expanded]', '')) {
+        await wait(180)
+        await shot('02a-native')
+        await click('.inventory tbody button[aria-expanded]', '')
+      }
       win.setSize(960, height)
       await wait(300)
       await shot('02a-small')
@@ -142,7 +152,7 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       await shot('02e-repo')
       await selectOption('.inv-tools > select', 'instructions')
       await wait(200)
-      if (await click('.inv-agent .inv-package', '')) {
+      if (await click('.inv-agent .inv-packages > .inv-package', '')) {
         await wait(250)
         await shot('02e-file')
         await click('.inv-info .btn[aria-label]', '')

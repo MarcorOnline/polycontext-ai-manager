@@ -66,7 +66,7 @@ function loadedSkills(inv: Inventory, repo: string | undefined, m: Manifest | nu
   const out = new Map<string, LoadedSkill>()
   for (const fam of FAMILIES) {
     for (const it of appBudget(inv, new Map(), fam, repo).items) {
-      if (it.inst.kind !== 'skill') continue
+      if (it.inst.kind !== 'skill' || it.inst.native) continue
       const pluginId = it.inst.source?.startsWith('plugin:') ? it.inst.source.slice(7) : undefined
       const k = `${pluginId ?? ''}|${usageName(it.inst.name)}`
       const s = out.get(k) ?? { name: it.inst.name, pluginId, own: it.loc.level === 'project' && !m?.skills[it.inst.name], system: false, fams: new Set<Family>() }
@@ -83,7 +83,7 @@ function loadedPluginMcp(inv: Inventory, repo: string | undefined): Map<string, 
   const out = new Map<string, { names: Set<string>; fams: Set<Family> }>()
   for (const fam of FAMILIES) {
     for (const it of appBudget(inv, new Map(), fam, repo).items) {
-      if (it.inst.kind !== 'mcp' || !it.inst.source?.startsWith('plugin:')) continue
+      if (it.inst.native || it.inst.kind !== 'mcp' || !it.inst.source?.startsWith('plugin:')) continue
       const id = it.inst.source.slice(7)
       const r = out.get(id) ?? { names: new Set<string>(), fams: new Set<Family>() }
       r.names.add(it.inst.name)
@@ -137,13 +137,14 @@ export async function suggest(input: SuggestInput): Promise<SuggestionsResult> {
   const byRepo: SuggestionsResult['byRepo'] = {}
   const stuck: SuggestionsResult['stuck'] = {}
   const plugins = pluginStates(inv)
+  const natives = new Set(inv.entities.filter(e => e.native).map(e => e.key))
   const listings = new Map(usage?.observations?.filter((x) => x.family === 'claude').map((x) => [normalize(x.cwd), x]))
 
   for (const p of inv.projects) {
     const repo = p.path
     const out = new Map<string, RepoSuggestion>()
     const add = (s: Omit<RepoSuggestion, 'id' | 'repo' | 'ignored'>) => {
-      if (out.has(s.key)) return // la prima regola vince
+      if (natives.has(s.key.toLowerCase()) || out.has(s.key)) return // la prima regola vince
       const id = `${repo}|${s.key}|${s.action}`
       out.set(s.key, { id, repo, ...s, ...(ignored?.has(id) ? { ignored: true } : {}) })
     }
@@ -155,7 +156,7 @@ export async function suggest(input: SuggestInput): Promise<SuggestionsResult> {
     }
 
     // Prima delle regole: sulla stessa chiave vince il primo suggerimento.
-    shadowRule(inv, p, plugins, add, listings.get(normalize(repo)))
+    shadowRule(inv, p, plugins, natives, add, listings.get(normalize(repo)))
     for (const rule of rules.rules) {
       if (rule.unused !== undefined) {
         if (usage) usageRule(rule, rule.unused, usage, now, p, skills(), m, inv, add, stuckHere)
@@ -176,7 +177,7 @@ export async function suggest(input: SuggestInput): Promise<SuggestionsResult> {
     }
     if (out.size) byRepo[repo] = [...out.values()]
   }
-  const user = usage ? userSuggestions(rules.rules, usage, now, inv, m, ignored) : []
+  const user = usage ? userSuggestions(rules.rules, usage, now, inv, m, ignored).filter(s => !natives.has(s.key.toLowerCase())) : []
   return { computedAt: new Date(now).toISOString(), rules, byRepo, user, stuck }
 }
 
@@ -207,7 +208,7 @@ function userSuggestions(rules: Rule[], usage: SkillUsage, now: number, inv: Inv
 
     // Skill incluse con Codex: se nessuna si usa, una proposta sola per tutte ([skills.bundled]); se no, una per una.
     const bundled = loaded.filter((s) => s.system && !s.pluginId)
-    const bundledIdle = bundled.length > 0 && bundled.every((s) => candidate(s.name)) && ses.codex >= min
+    const bundledIdle = !inv.instances.some(i => i.source === 'system' && i.native) && bundled.length > 0 && bundled.every((s) => candidate(s.name)) && ses.codex >= min
     if (bundledIdle) {
       const names = bundled.map((s) => s.name).sort()
       add({
@@ -454,7 +455,7 @@ const pluginOf = (i: Instance) => (i.source?.startsWith('plugin:') ? i.source.sl
  * L'ultima lista disponibile della stessa cartella qualifica l'avviso senza cambiare il piano.
  */
 function shadowRule(
-  inv: Inventory, p: ProjectInfo, plugins: PluginState[],
+  inv: Inventory, p: ProjectInfo, plugins: PluginState[], natives: Set<string>,
   add: (s: Omit<RepoSuggestion, 'id' | 'repo' | 'ignored'>) => void,
   listing?: SkillObservation
 ) {
@@ -463,6 +464,7 @@ function shadowRule(
   for (const app of APPS.claude) {
     for (const it of appBudget(inv, new Map(), app, p.path).items) {
       if (it.inst.kind !== 'skill') continue
+      if (natives.has('skill:' + it.inst.name.toLowerCase())) continue
       const id = pluginOf(it.inst)
       const n = usageName(it.inst.name)
       if (id) (byPlugin.get(id) ?? byPlugin.set(id, new Map()).get(id)!).set(n, it.inst.name)
