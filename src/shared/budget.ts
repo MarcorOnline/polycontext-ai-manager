@@ -17,7 +17,7 @@ export function tokensFor(w: TokenWeight | undefined, app: AppId): { n: number; 
 }
 
 /**
- * Strumenti in sola lettura (OpenCode, Cursor, Copilot, Antigravity): una skill o un server MCP con lo stesso nome si carica una volta sola.
+ * Gli strumenti in sola lettura scelgono una copia per nome. La chat di Cursor sceglie le skill separatamente per utente e progetto.
  * Di norma vince la famiglia di cartelle preferita dallo strumento. OpenCode usa .opencode, poi .agents, poi .claude.
  * A parità vince il progetto. Per Copilot CLI il progetto precede sempre la home, anche fra famiglie diverse.
  */
@@ -86,7 +86,7 @@ export interface AppBudget {
   mcpUnprofiled: number
   /** Elementi utente accesi, spenti o ridotti dalle eccezioni del repo. */
   overridesApplied: number
-  /** Possibili doppioni nella stessa app (stesso nome da location diverse). Sempre vuoto per gli strumenti in sola lettura, che tengono la prima. */
+  /** Possibili doppioni nella stessa app (stesso nome da location diverse). */
   doubleLoaded: string[]
   items: { inst: Instance; weight?: TokenWeight; loc: Location }[]
 }
@@ -154,14 +154,16 @@ function sessionBudget(inv: Inventory, profiles: ProfileMap, app: AppId, project
       if (enabled !== inst.enabled || nameOnly) overridesApplied++
     }
     if (!enabled) continue
-    const dedupe = `${inst.kind}|${inst.name.toLowerCase()}|${(inst.kind === 'mcp' ? inst.mcpConfigHash : inst.realPath)?.toLowerCase()}`
-    if (seen.has(dedupe)) continue
-    seen.add(dedupe)
     if (tool && inst.kind !== 'instructions') {
-      const k = `${inst.kind}|${inst.name.toLowerCase()}`
+      // Scegli prima per livello, così un collegamento non fa riemergere una copia con priorità inferiore.
+      const scope = tool === 'cursor' && inst.kind === 'skill' ? loc.level : ''
+      const k = `${inst.kind}|${scope}|${inst.name.toLowerCase()}`
       if (byName.has(k)) continue
       byName.add(k)
     }
+    const dedupe = `${inst.kind}|${inst.name.toLowerCase()}|${(inst.kind === 'mcp' ? inst.mcpConfigHash : inst.realPath)?.toLowerCase()}`
+    if (seen.has(dedupe)) continue
+    seen.add(dedupe)
     if (inst.kind === 'skill') {
       const key = inst.name.toLowerCase()
       names.set(key, (names.get(key) ?? 0) + 1)

@@ -501,7 +501,7 @@ async function scanProject(
   const claudeMdTools = [...tools('cursor', 'copilot'), ...(hasAgents ? [] : tools('opencode'))]
   const claudeInstr = loc('claude-instr', 'CLAUDE.md di progetto', dir, [...claudeApps, ...claudeMdTools])
   const claudeOnly = claudeMdTools.length ? loc('claude-instr-local', T.cursor ? '.claude/CLAUDE.md' : 'CLAUDE.local.md · .claude/CLAUDE.md', dir, claudeApps) : claudeInstr
-  const claudeLocal = T.cursor ? loc('claude-local', 'CLAUDE.local.md', dir, [...claudeApps, 'cursor']) : claudeOnly
+  const claudeLocal = T.cursor ? loc('claude-local-md', 'CLAUDE.local.md', dir, [...claudeApps, 'cursor']) : claudeOnly
   await c.instructions(path.join(dir, 'CLAUDE.md'), claudeInstr, 'CLAUDE.md')
   await c.instructions(path.join(dir, 'CLAUDE.local.md'), claudeLocal)
   await c.instructions(path.join(dir, '.claude', 'CLAUDE.md'), claudeOnly, '.claude/CLAUDE.md')

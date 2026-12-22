@@ -242,13 +242,30 @@ describe('altri strumenti di coding, in sola lettura', () => {
     const { inventory } = await scan({ roots: [repo], excludeDirs: [], maxDepth: 0 }, fakePaths(home, { cursor: path.join(home, '.cursor') }))
     const budget = appBudget(inventory, new Map(), 'cursor', repo)
     expect(budget.items.filter(x => x.loc.level === 'project').map(x => x.inst.description)).toEqual(dirs)
+    expect(budget.items.filter(x => x.loc.level === 'user').map(x => x.inst.description)).toEqual(dirs)
+    expect(budget.doubleLoaded.sort()).toEqual(['a', 'b', 'c', 'd'])
     expect(appBudget(inventory, new Map(), 'cursor').items.map(x => x.inst.description)).toEqual(dirs)
+  })
+
+  it('Cursor conta una sola volta la stessa skill collegata nei due livelli', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    const repo = path.join(home, 'repo')
+    const cursor = path.join(home, '.cursor')
+    await skill(path.join(cursor, 'skills', 'shared'), 'shared', 'originale')
+    await fs.mkdir(path.join(repo, '.cursor'), { recursive: true })
+    await fs.symlink(path.join(cursor, 'skills'), path.join(repo, '.cursor/skills'), 'junction')
+    await skill(path.join(home, '.agents/skills/shared'), 'shared', 'precedenza inferiore')
+    const { inventory } = await scan({ roots: [repo], excludeDirs: [], maxDepth: 0 }, fakePaths(home, { cursor }))
+    const budget = appBudget(inventory, new Map(), 'cursor', repo)
+    expect(budget.items.map(x => x.inst.description)).toEqual(['originale'])
+    expect(budget.doubleLoaded).toEqual([])
   })
 
   it('Cursor legge insieme le istruzioni nella radice del progetto', async () => {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
     const repo = path.join(home, 'repo')
     const files = ['.cursorrules', 'AGENTS.md', 'CLAUDE.local.md', 'CLAUDE.md']
+    await write(path.join(home, '.claude.json'), JSON.stringify({ projects: { [repo]: { mcpServers: { local: { command: 'node' } } } } }))
     for (const file of [...files, '.claude/CLAUDE.md', 'GEMINI.md']) await write(path.join(repo, file), file)
     const { inventory } = await scan({ roots: [repo], excludeDirs: [], maxDepth: 0 }, fakePaths(home, { cursor: path.join(home, '.cursor') }))
     expect(appBudget(inventory, new Map(), 'cursor', repo).items.map(x => x.inst.name).sort()).toEqual(files)

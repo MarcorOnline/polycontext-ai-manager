@@ -53,7 +53,7 @@ PolyContext brings these files together in one view and suggests fixes. See [Saf
 
 ### Supported apps
 
-OpenCode, Cursor, GitHub Copilot CLI and Antigravity appear when PolyContext detects their configuration folders. For these four tools, the context estimate counts each skill and MCP server once per name. Changes to shared files such as those in `.agents/skills` can also affect read-only integrations.
+OpenCode, Cursor, GitHub Copilot CLI and Antigravity appear when PolyContext detects their configuration folders. PolyContext counts one MCP server per name and one skill per name. For Cursor, it counts both the user and project skills if they share a name but point to different folders. Changes to shared files such as those in `.agents/skills` can also affect read-only integrations.
 
 #### Test coverage by app
 
@@ -63,11 +63,11 @@ OpenCode, Cursor, GitHub Copilot CLI and Antigravity appear when PolyContext det
 | **Codex CLI / Desktop** | Sync via `~/.codex/` and `~/.agents/skills/`. Poly and Bridge with the CLI. | [Project switches](test/scope.test.ts), skill catalog, [simulated app-server](test/copilot-codex.test.ts) | CLI chat and plan previews. Hooks from Claude Code. Desktop UI outside test scope. |
 | **Orca** | Compare Claude profiles and Codex accounts in read-only mode. | [Account isolation and session comparison](test/orca-accounts.test.ts), duplicates and token totals | Orca 1.4.314 on Windows. Checked MCP servers in Claude and Codex profiles and the skill list in a live Codex chat. |
 | **OpenCode** | Read-only user configuration. Project plans can edit root `opencode.json(c)` and add skills and hooks via [Bridge](#poly-bridge-for-claude-codex-and-opencode). | [MCP formats and skill precedence](test/tools.test.ts), [Bridge from both sources](test/inventory-sets.test.ts) | CLI skill lists and precedence, MCP configuration. Bridge hooks from Claude Code only. |
-| **Cursor** | Read-only access to skills, project instructions and MCP settings. | [Skill precedence, instructions and MCP switches](test/tools.test.ts) | Cursor CLI 2026.12.15. Signed-in chats showed 55 skill entries for 37 names and four instruction files. Verified MCP disable, re-enable and precedence of approved project servers. |
+| **Cursor** | Read-only access to skills, project instructions and MCP settings. | [Skill precedence, instructions and MCP switches](test/tools.test.ts) | Cursor CLI 2026.12.15. PolyContext matched all 55 skill entries (37 names) and four instruction files seen in signed-in chats. Verified MCP disable, re-enable and precedence of approved project servers. |
 | **GitHub Copilot CLI** | Read-only access to settings in `~/.copilot/`, `.github/` and shared files. | [Skills, instructions and MCP precedence](test/tools.test.ts) | CLI 1.0.129. Verified skill and MCP server lists and project precedence over user copies. |
 | **Antigravity** | Read-only access to user and project skills, instructions and MCP settings. | [Skill and server precedence, disabled servers](test/tools.test.ts) | `agy` 1.6.2. A signed-in session matched 16 test skills across five folders, six instruction files and three local MCP servers, including project settings in `.agents/mcp_config.json`. |
 
-In signed-in tests, both Cursor and Antigravity read a test skill and called a local project MCP tool. Cursor can show both a user skill and a project skill with the same name. PolyContext counts one, so it can underestimate context usage.
+In signed-in tests, both Cursor and Antigravity read a test skill and called a local project MCP tool.
 
 On 22 December 2026 we [checked the CLIs](docs/ARCHITECTURE.md#altri-strumenti-di-coding-sola-lettura-dal-12122026) on Windows with temporary configurations. The table identifies checks that used a signed-in session. The [Bridge tests](test/bridge-e2e.test.ts) used Claude Code 2.1.355, Codex 0.179.0 and OpenCode 2.5.1 with a simulated local model. They skip Codex’s hook trust prompt.
 
