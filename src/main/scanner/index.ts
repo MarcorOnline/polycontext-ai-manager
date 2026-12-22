@@ -6,6 +6,7 @@ import { resolvePaths, type ResolvedPaths } from '../paths/resolver'
 import { appBudget, pluginOffReason } from '@shared/budget'
 import { tr } from '@shared/i18n'
 import { Collector } from './collector'
+import { scanCursorPlugins, type PluginEntry } from './cursorPlugins'
 import { classifySyncedSkill, pluginSkills, syncedPlugins } from './synced'
 import { parseClaudeMcpMap, parseCodexToml, parseMcpServersFile, parseOpenCodeMcp, type CodexConfig } from './parsers'
 
@@ -43,8 +44,6 @@ interface ClaudeStateJson {
   mcpServers?: Record<string, unknown>
   projects?: Record<string, { mcpServers?: Record<string, unknown>; disabledMcpjsonServers?: string[]; enabledMcpjsonServers?: string[]; disabledMcpServers?: string[] }>
 }
-
-type PluginEntry = { scope?: string; installPath?: string; projectPath?: string }
 
 type OrcaState = { file: string; state: ClaudeStateJson }
 
@@ -173,6 +172,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     await walk(root, 0)
   }
   if (visited > maxDirs) c.issue(opts.roots.join(', '), tr(`scansione interrotta dopo ${maxDirs} cartelle: riduci la profondità o aggiungi esclusioni`, `scan stopped after ${maxDirs} folders: reduce the depth or add exclusions`))
+  if (T.cursor) await scanCursorPlugins(c, T.cursor, mainClaude.installed, mainClaude.settings?.enabledPlugins, projects)
 
   // Collega i location "MCP locali" ai progetti trovati
   for (const loc of c.locations.values()) {
@@ -320,6 +320,7 @@ const orcaAccount = (home: string) => path.basename(path.dirname(home))
 
 interface ClaudeHomeScan {
   home: string
+  installed?: Record<string, PluginEntry | PluginEntry[]>
   settings?: ClaudeSettings
   userMcp: string[]
   pluginIds: Map<string, boolean>
@@ -370,14 +371,15 @@ async function scanClaudeHome(
 
   // Plugin installati (installed_plugins.json v2: ogni voce è un array di installazioni)
   const installed = await readJson<{ plugins?: Record<string, PluginEntry | PluginEntry[]> }>(path.join(home, 'plugins', 'installed_plugins.json'))
+  res.installed = installed?.plugins
   const pluginsLoc = c.location(`user:${app}:plugins:${home}`, `${label} · plugin`, 'user', path.join(home, 'plugins'), consumers, readonly, undefined, account)
   const synced = new Map((await syncedPlugins(home, (p, msg) => c.issue(p, msg))).map(p => [p.id, p]))
   const all = new Map<string, PluginEntry | PluginEntry[]>(Object.entries(installed?.plugins ?? {}))
   for (const [id, plugin] of synced) all.set(id, plugin)
   for (const [id, raw] of all) {
     const entries = Array.isArray(raw) ? raw : [raw]
-    const entry = entries.find((e) => e.scope === 'user') ?? entries[0]
-    if (!entry?.installPath) continue
+    const entry = entries.find((e) => e?.scope === 'user') ?? entries[0]
+    if (typeof entry?.installPath !== 'string' || !entry.installPath) continue
     const declared = res.settings?.enabledPlugins?.[id]
     const cloud = synced.get(id)
     const enabled = cloud?.required || (declared ?? cloud?.defaultEnabled ?? true)

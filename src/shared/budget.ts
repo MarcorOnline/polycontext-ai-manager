@@ -17,7 +17,7 @@ export function tokensFor(w: TokenWeight | undefined, app: AppId): { n: number; 
 }
 
 /**
- * Gli strumenti in sola lettura scelgono una copia per nome. La chat di Cursor sceglie le skill separatamente per utente e progetto.
+ * Gli strumenti in sola lettura scelgono una copia per nome. Cursor distingue utente, progetto e singoli plugin.
  * Di norma vince la famiglia di cartelle preferita dallo strumento. OpenCode usa .opencode, poi .agents, poi .claude.
  * A parità vince il progetto. Per Copilot CLI il progetto precede sempre la home, anche fra famiglie diverse.
  */
@@ -139,7 +139,9 @@ function sessionBudget(inv: Inventory, profiles: ProfileMap, app: AppId, project
     let enabled = inst.enabled || (!!tool && APP_ONLY_OFF.has(inst.disabledReason ?? ''))
     let nameOnly = false
     if ((loc.level !== 'project' || inst.kind === 'skill') && ov.size) {
-      const plugin = inst.source?.startsWith('plugin:') ? ov.get(`plugin|${inst.source.slice(7).toLowerCase()}`) : undefined
+      // In Cursor l'eccezione esclude la versione utente quando il repo ne seleziona una propria.
+      const plugin = inst.source?.startsWith('plugin:') && !(tool === 'cursor' && loc.level === 'project')
+        ? ov.get(`plugin|${inst.source.slice(7).toLowerCase()}`) : undefined
       // /mcp chiama i server dei plugin "plugin:<plugin>:<server>".
       const pluginMcp = inst.kind === 'mcp' && inst.source?.startsWith('plugin:') ? `mcp|plugin:${inst.source.slice(7).split('@')[0]}:${inst.name}`.toLowerCase() : ''
       // skillOverrides non vale per le skill dei plugin (verificato il 10/12/2026).
@@ -156,7 +158,8 @@ function sessionBudget(inv: Inventory, profiles: ProfileMap, app: AppId, project
     if (!enabled) continue
     if (tool && inst.kind !== 'instructions') {
       // Scegli prima per livello, così un collegamento non fa riemergere una copia con priorità inferiore.
-      const scope = tool === 'cursor' && inst.kind === 'skill' ? loc.level : ''
+      const scope = tool === 'cursor' && inst.kind === 'skill'
+        ? (inst.source?.startsWith('plugin:') ? inst.source : loc.level) : ''
       const k = `${inst.kind}|${scope}|${inst.name.toLowerCase()}`
       if (byName.has(k)) continue
       byName.add(k)

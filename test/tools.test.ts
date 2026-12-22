@@ -247,6 +247,78 @@ describe('altri strumenti di coding, in sola lettura', () => {
     expect(appBudget(inventory, new Map(), 'cursor').items.map(x => x.inst.description)).toEqual(dirs)
   })
 
+  it('Cursor aggiunge la skill del plugin Claude attivo alle copie utente e progetto, senza importare MCP o altre skill', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    const repo = path.join(home, 'repo')
+    const claude = path.join(home, '.claude')
+    const plugin = path.join(claude, 'plugins/cache/example/kit/1')
+    await skill(path.join(home, '.codex/skills/tdd'), 'tdd', 'utente')
+    await skill(path.join(repo, '.cursor/skills/tdd'), 'tdd', 'progetto')
+    await skill(path.join(plugin, 'skills/engineering/tdd'), 'tdd', 'plugin')
+    await skill(path.join(plugin, 'skills/extra'), 'extra', 'solo Claude')
+    await write(path.join(plugin, '.claude-plugin/plugin.json'), JSON.stringify({ name: 'kit', skills: ['./skills/engineering/tdd'] }))
+    await write(path.join(plugin, '.mcp.json'), JSON.stringify({ mcpServers: { server: { command: 'node' } } }))
+    await write(path.join(claude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'kit@example': true, off: false } }))
+    await write(path.join(claude, 'plugins/installed_plugins.json'), JSON.stringify({ plugins: {
+      'kit@example': [{ scope: 'user', installPath: plugin }],
+      off: [{ scope: 'user', installPath: path.join(home, 'off') }],
+      missing: [{ scope: 'user', installPath: path.join(home, 'missing') }]
+    } }))
+    for (const id of ['off', 'missing']) await skill(path.join(home, id, 'skills', id), id, id)
+    const { inventory } = await scan({ roots: [repo], excludeDirs: [], maxDepth: 0 }, fakePaths(home, { cursor: path.join(home, '.cursor') }))
+    const budget = appBudget(inventory, new Map(), 'cursor', repo)
+    expect(budget.items.map(x => x.inst.description).sort()).toEqual(['plugin', 'progetto', 'utente'])
+    expect(budget.byKind.skill.count).toBe(3)
+    expect(budget.doubleLoaded).toEqual(['tdd'])
+    expect(budget.total.openai).toBe(budget.items.reduce((n, x) => n + x.inst.weight!.openai, 0))
+    expect(inventory.instances.filter(i => i.name === 'tdd')).toHaveLength(3)
+    expect(appBudget(inventory, new Map(), 'claude').items.map(x => x.inst.name).sort()).toEqual(['extra', 'missing', 'server', 'tdd'])
+    expect(appBudget(inventory, new Map(), 'codex').items.map(x => x.inst.description)).toEqual(['utente'])
+  })
+
+  it('Cursor rispetta la sostituzione del plugin per repo e la disattivazione locale', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    const repos = ['p', 'q', 'r'].map(r => path.join(home, r))
+    const claude = path.join(home, '.claude')
+    const base = path.join(claude, 'plugins/cache/kit/1')
+    const other = path.join(claude, 'plugins/cache/kit/2')
+    await skill(path.join(base, 'skills/one'), 'one', 'utente')
+    await skill(path.join(other, 'skills/two'), 'two', 'progetto')
+    await write(path.join(claude, 'plugins/installed_plugins.json'), JSON.stringify({ plugins: { kit: [
+      { scope: 'user', installPath: base }, { scope: 'local', projectPath: repos[0], installPath: other }
+    ] } }))
+    const settings = JSON.stringify({ enabledPlugins: { kit: true } })
+    await write(path.join(claude, 'settings.json'), settings)
+    for (const repo of repos) await write(path.join(repo, '.claude/settings.json'), settings)
+    await write(path.join(repos[1], '.claude/settings.local.json'), JSON.stringify({ enabledPlugins: { kit: false } }))
+    const { inventory } = await scan({ roots: repos, excludeDirs: [], maxDepth: 0 }, fakePaths(home, { cursor: path.join(home, '.cursor') }))
+    const names = (repo?: string) => appBudget(inventory, new Map(), 'cursor', repo).items.map(x => x.inst.name)
+    expect(names()).toEqual(['one'])
+    expect(repos.map(names)).toEqual([['two'], [], ['one']])
+  })
+
+  it('Cursor conta ciascun plugin locale in sola lettura, esclude cache e percorsi esterni e deduplica i link', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    const cursor = path.join(home, '.cursor')
+    const local = path.join(cursor, 'plugins/local')
+    const kit = path.join(local, 'kit')
+    await skill(path.join(kit, 'custom/a'), 'tdd', 'prima')
+    await skill(path.join(kit, 'skills/ignored'), 'ignored', 'ignora')
+    await skill(path.join(home, 'external'), 'external', 'fuori')
+    await fs.symlink(path.join(home, 'external'), path.join(kit, 'custom/b'), 'junction')
+    await fs.symlink(kit, path.join(local, 'alias'), 'junction')
+    await write(path.join(kit, '.cursor-plugin/plugin.json'), JSON.stringify({ name: 'kit', skills: ['./custom/a/SKILL.md', './custom/b', '../../../external'] }))
+    await write(path.join(local, 'other/plugin.json'), JSON.stringify({ name: 'other' }))
+    await skill(path.join(local, 'other/skills/tdd'), 'tdd', 'seconda')
+    await skill(path.join(cursor, 'plugins/cache/old/skills/old'), 'old', 'cache')
+    const { inventory } = await scan({ roots: [], excludeDirs: [], maxDepth: 0 }, fakePaths(home, { cursor }))
+    const budget = appBudget(inventory, new Map(), 'cursor')
+    expect(budget.items.map(x => x.inst.description).sort()).toEqual(['prima', 'seconda'])
+    expect(budget.items.every(x => x.loc.readonly && x.loc.consumers.join() === 'cursor')).toBe(true)
+    expect(appBudget(inventory, new Map(), 'claude').items).toHaveLength(0)
+    expect(inventory.instances.some(i => i.name === 'external')).toBe(false)
+  })
+
   it('Cursor conta una sola volta la stessa skill collegata nei due livelli', async () => {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
     const repo = path.join(home, 'repo')
