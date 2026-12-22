@@ -245,8 +245,8 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
         </div>
         <p className="muted small">
           {tr(
-            'Basso rischio: ogni operazione ha il backup, nessun file è versionato in git, il piano non installa né disinstalla nulla e non tocca comandi, permessi, hook o server. Un piano nato in una conversazione che ha letto contenuti di terzi (pagine web, skill scaricate, video, screenshot) aspetta sempre il tuo clic. Ogni piano applicato così si annulla con Annulla nella chat.',
-            'Low risk: every operation has a backup, no file is versioned in git, the plan installs or uninstalls nothing and doesn’t touch commands, permissions, hooks or servers. A plan born in a conversation that read third-party content (web pages, downloaded skills, videos, screenshots) always waits for your click. Every plan applied this way can be undone with Undo in the chat.'
+            'Vale solo per le modifiche che chiedi esplicitamente: le proposte di Poly aspettano il tuo clic. Basso rischio: ogni operazione ha il backup, nessun file è versionato in git, il piano non installa né disinstalla nulla e non tocca comandi, permessi, hook o server. Un piano nato in una conversazione che ha letto contenuti di terzi (pagine web, skill scaricate, video, screenshot) aspetta sempre il tuo clic. Ogni piano applicato così si annulla con Annulla nella chat.',
+            'Only for changes you explicitly ask for: Poly’s suggestions wait for your click. Low risk: every operation has a backup, no file is versioned in git, the plan installs or uninstalls nothing and doesn’t touch commands, permissions, hooks or servers. A plan born in a conversation that read third-party content (web pages, downloaded skills, videos, screenshots) always waits for your click. Every plan applied this way can be undone with Undo in the chat.'
           )}
         </p>
         <p className="muted small">{tr('Le conversazioni stanno nella cartella dati dell’app, in «copilot».', 'Conversations are stored in the app data folder, under “copilot”.')}</p>

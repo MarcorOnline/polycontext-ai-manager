@@ -1,3 +1,5 @@
+import { RUN_SCRIPT } from './guardHooks'
+
 const sources = ['startup', 'resume', 'clear', 'compact', 'fork']
 
 export function sessionSources(matcher?: string) {
@@ -15,13 +17,13 @@ export function notice(cmd: string, plugin: string) {
 }
 
 export function sessionLauncher(repo: string, plugin: string, script: string, args: string[], digest: string,
-  from: 'claude' | 'codex', timeout: number, allowed: string[], literal?: number[]) {
+  from: 'claude' | 'codex', timeout: number, allowed: string[], literal?: number[], taskkill?: string) {
   return [
     'import hashlib, json, os, subprocess, sys',
     'from pathlib import Path',
-    'repo, plugin, script, args, digest, source, timeout, allowed, literal = ' +
-      JSON.stringify([repo, plugin, script, args, digest, from, timeout, allowed, literal ?? []]),
-    String.raw`
+    'repo, plugin, script, args, digest, source, timeout, allowed, literal, taskkill = ' +
+      JSON.stringify([repo, plugin, script, args, digest, from, timeout, allowed, literal ?? [], taskkill ?? '']),
+    RUN_SCRIPT + String.raw`
 event = json.load(sys.stdin.buffer)
 start = event.get("source")
 if event.get("hook_event_name") != "SessionStart" or start not in allowed:
@@ -46,16 +48,15 @@ else:
     if source == "claude":
         os.environ.update(CLAUDE_PLUGIN_ROOT=plugin, CLAUDE_PROJECT_DIR=repo)
     else:
-        os.environ.update(PLUGIN_ROOT=plugin)
+        os.environ.update(PLUGIN_ROOT=plugin, CLAUDE_PLUGIN_ROOT=plugin)
     try:
-        result = subprocess.run(args, input=json.dumps(payload).encode(), cwd=base,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=max(0.5, timeout - 1))
+        code, stdout = run_script(args, payload, base, timeout - 1, taskkill)
     except subprocess.TimeoutExpired:
         sys.exit("Poly Bridge: SessionStart timed out.")
-    if result.returncode:
+    if code:
         sys.exit("Poly Bridge: SessionStart failed.")
     try:
-        text = result.stdout.decode("utf-8-sig").strip()
+        text = stdout.decode("utf-8-sig").strip()
     except UnicodeError:
         sys.exit("Poly Bridge: expected UTF-8 output.")
 if not text:
@@ -63,7 +64,7 @@ if not text:
 error = "Poly Bridge: unsupported SessionStart output. Review manually."
 if len(text) > 10000:
     sys.exit(error)
-if not literal and text.startswith(("{", "[")):
+if not literal and text.startswith("{" if source == "claude" else ("{", "[")):
     try:
         out = json.loads(text)
     except ValueError:

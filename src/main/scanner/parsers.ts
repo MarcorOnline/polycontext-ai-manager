@@ -34,7 +34,8 @@ export function parseFrontmatter(text: string): Frontmatter {
   return {
     name: typeof data.name === 'string' ? data.name : undefined,
     description: typeof data.description === 'string' ? data.description : undefined,
-    restricted: malformed || !!data['disable-model-invocation'] || data['user-invocable'] === false,
+    // Con `paths` Claude attiva la skill solo su certi file: un riferimento varrebbe ovunque.
+    restricted: malformed || !!data['disable-model-invocation'] || data.paths !== undefined || /^(?:false|off|no|0)$/i.test(String(data['user-invocable'])),
     raw: m[0],
     body: t.slice(m[0].length)
   }

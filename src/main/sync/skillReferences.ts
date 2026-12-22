@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { parse as parseToml } from 'smol-toml'
 import { parse as parseYaml } from 'yaml'
 import { promises as fs } from 'node:fs'
 import { tr } from '@shared/i18n'
@@ -9,7 +10,7 @@ import type { BridgeTarget, Instance, McpProfileResult, SkillProbeResult } from 
 import { listDirs, normalize, readJson, readText, sha256 } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
 import { adapter } from './bridge'
-import { hookChange, inspectHooks, nativeHookWarning, type HookChange } from './bridgeHooks'
+import { hookChange, inspectHooks, nativeHookWarning, type HookChange, type HookStates } from './bridgeHooks'
 import { bridgeTools, type ResolvedPaths } from '../paths/resolver'
 import { scan } from '../scanner'
 import { parseCodexToml, parseFrontmatter } from '../scanner/parsers'
@@ -110,11 +111,14 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
       for (const file of await fs.readdir(dir)) if (/^[^.].*\.md$/i.test(file)) reserved.add(key(file.slice(0, -3)))
     }
   }
+  const states: HookStates = {}
   const toggles: ReturnType<typeof parseCodexToml>['skillToggles'] = []
   if (!remove) for (const file of [path.join(paths.codex.home, 'config.toml'), path.join(repo, '.codex', 'config.toml')]) {
-    const cfg = parseCodexToml(await readText(file) ?? '')
+    const text = await readText(file) ?? ''
+    const cfg = parseCodexToml(text)
     if (cfg.parseError) throw new Error(tr('Correggi prima il config.toml di Codex.', 'Fix the Codex config.toml first.'))
     toggles.push(...cfg.skillToggles)
+    Object.assign(states, (parseToml(text) as { hooks?: { state?: HookStates } }).hooks?.state)
   }
   const disabled = (k: string, dir: string) => toggles.some(t => !t.enabled && (t.name?.toLowerCase() === k ||
     (t.path && (samePath(t.path, dir) || samePath(t.path, path.join(dir, 'SKILL.md'))))))
@@ -215,7 +219,7 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     if (plugin && !hookNotes.has(plugin)) {
       const id = s.source!.slice(7).split('@')[0]
       const note = native.has(id) ? tr('hook del plugin nativo', 'native plugin hooks')
-        : await inspectHooks(repo, plugin, tools, adapters, from, id)
+        : await inspectHooks(repo, plugin, tools, adapters, from, s.source!.slice(7), states)
       hookNotes.set(plugin, note)
       if (note && hooksOnly) warnings.push(id + ' · ' + note)
     }

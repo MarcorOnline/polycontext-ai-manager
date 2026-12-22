@@ -1,26 +1,58 @@
-// Solo il sottoinsieme comune ai motori regex dei due client e del launcher.
-export function preMatcher(matcher: unknown, codex: boolean) {
+/**
+ * Filtro PreToolUse come regex da cercare nel nome, uguale per i due client e per il launcher. Solo un sottoinsieme sicuro.
+ * Claude e Codex confrontano per intero i nomi semplici e cercano ovunque le regex: `mcp__.*__write` prende anche write_file.
+ * Per Claude il trattino è un carattere semplice, per Codex rende il filtro una regex.
+ * Codex scrive `_` al posto del trattino, e Claude antepone plugin_<plugin>_ ai server dei plugin.
+ */
+export function preMatcher(matcher: unknown, codex: boolean, plugin: string): { filter: string; rename?: string[] } | undefined {
   if (typeof matcher !== 'string' || matcher.length > 200) return
   const shell = matcher.replace(/^\^\(([^()]+)\)\$$/, '$1')
-  if (shell === 'Bash' || shell === '^Bash$' || (!codex && ['Bash|PowerShell', 'PowerShell|Bash'].includes(shell))) return 'Bash'
-  const mcp = matcher.replace(/^\^/, '').replace(/\$$/, '')
-  const parts = /^mcp__(.+)__(.+)$/.exec(mcp)
+  if (shell === 'Bash' || shell === '^Bash$' || (!codex && ['Bash|PowerShell', 'PowerShell|Bash'].includes(shell))) return { filter: 'Bash' }
+  const exact = (codex ? /^\w+$/ : /^[\w-]+$/).test(matcher)
+  const parts = /^(\^?)mcp__(.+)__(.+?)(\$?)$/.exec(matcher)
   if (!parts) return
-  const [, server, tool] = parts
-  if (!/^(?:[\w-]+|\([\w-]+(?:\|[\w-]+)+\))$/.test(tool)) return
-  if (server === '.*' || /^[\w-]+$/.test(server)) return mcp
+  const [, start, server, tool, end] = parts
+  if (!/^(?:\.\*|(?:[\w-]+|\([\w-]+(?:\|[\w-]+)+\))(?:\.\*)?)$/.test(tool)) return
   const alternatives = /^\.\*\(([^()]+)\)\.\*$/.exec(server)?.[1].split('|')
-  if (alternatives?.every(n => /^(?:\[[a-zA-Z]{2}\])?[\w-]+$/.test(n))) return mcp
+  const literal = /^[\w-]+$/.test(server)
+  if (server !== '.*' && !literal && !alternatives?.every(n => /^(?:\[[a-zA-Z]{2}\])?[\w-]+$/.test(n))) return
+  const loose = (text: string) => text.replace(codex ? /[-_]/g : /-/g, '[-_]')
+  const scope = 'plugin_' + plugin + '_'
+  const name = literal ? '(?:' + loose(scope) + ')?' + loose(server.startsWith(scope) ? server.slice(scope.length) : server) : loose(server)
+  const filter = (exact ? '^' : start) + 'mcp__' + name + '__' + loose(tool) + (exact ? '$' : end)
+  // Lo script riceve il nome che conosce: tutto per un nome esatto, il solo server se è scritto per intero.
+  const rename = exact ? [filter, matcher] : literal ? ['^mcp__' + name + '__', 'mcp__' + server + '__'] : undefined
+  return { filter, rename }
 }
 
+/** Python comune ai launcher. Su Windows subprocess.run() può superare la scadenza se un processo figlio tiene aperta la pipe. */
+export const RUN_SCRIPT = String.raw`
+def run_script(args, payload, cwd, seconds, taskkill, stderr=subprocess.DEVNULL):
+    child = subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=stderr, start_new_session=os.name != "nt")
+    try:
+        stdout, _ = child.communicate(json.dumps(payload).encode(), timeout=max(0.5, seconds))
+    except subprocess.TimeoutExpired:
+        try:
+            if taskkill and child.poll() is None:
+                subprocess.run([taskkill, "/T", "/F", "/PID", str(child.pid)], timeout=0.4,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            elif os.name != "nt":
+                os.killpg(child.pid, 9)
+        finally:
+            child.kill()
+        raise
+    return child.returncode, stdout
+`
+
 export function guardLauncher(repo: string, plugin: string, script: string, args: string[], digest: string,
-  from: 'claude' | 'codex', timeout: number, event: string, matcher?: string, taskkill?: string) {
+  from: 'claude' | 'codex', timeout: number, event: string, matcher?: string, taskkill?: string, rename?: string[]) {
   return [
     'import hashlib, json, os, re, subprocess, sys',
     'from pathlib import Path',
-    'repo, plugin, script, args, digest, source, timeout, kind, matcher, taskkill = ' +
-      JSON.stringify([repo, plugin, script, args, digest, from, timeout, event, matcher ?? '', taskkill ?? '']),
-    String.raw`
+    'repo, plugin, script, args, digest, source, timeout, kind, matcher, taskkill, rename = ' +
+      JSON.stringify([repo, plugin, script, args, digest, from, timeout, event, matcher ?? '', taskkill ?? '', rename ?? []]),
+    RUN_SCRIPT + String.raw`
 pre = kind == "PreToolUse"
 
 def block(reason):
@@ -46,8 +78,10 @@ def run(event):
             if not isinstance(data["command"], str):
                 raise ValueError()
             name, data = "Bash", {"command": data["command"]}
-        elif not re.fullmatch(matcher, name):
+        elif not re.search(matcher, name):
             return
+        elif rename:
+            name = re.sub(rename[0], rename[1], name)
         if not isinstance(data, dict):
             raise ValueError()
         payload.update(tool_name=name, tool_input=data)
@@ -61,35 +95,22 @@ def run(event):
     if source == "claude":
         os.environ.update(CLAUDE_PLUGIN_ROOT=plugin, CLAUDE_PROJECT_DIR=repo)
     else:
-        os.environ.update(PLUGIN_ROOT=plugin)
-    # On Windows, run() can wait past the deadline for pipes held by grandchildren.
-    result = subprocess.Popen(args, cwd=base, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL, start_new_session=os.name != "nt")
-    try:
-        stdout, _ = result.communicate(json.dumps(payload).encode(), timeout=max(0.5, timeout - 1))
-    except subprocess.TimeoutExpired:
-        try:
-            if taskkill and result.poll() is None:
-                subprocess.run([taskkill, "/T", "/F", "/PID", str(result.pid)], timeout=0.4,
-                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            elif os.name != "nt":
-                os.killpg(result.pid, 9)
-        finally:
-            result.kill()
-        raise
+        os.environ.update(PLUGIN_ROOT=plugin, CLAUDE_PLUGIN_ROOT=plugin)
+    code, stdout = run_script(args, payload, base, timeout - 1, taskkill)
     denied = "Poly Bridge: " + kind + " blocked by plugin."
-    if result.returncode == 2:
+    if code == 2:
         return block(denied)
-    if result.returncode:
+    if code:
         raise ValueError()
     text = stdout.decode("utf-8-sig").strip()
     if not text:
         return
     if len(text) > 10000:
         raise ValueError()
-    if not text.startswith(("{", "[")):
+    if not text.startswith("{" if source == "claude" else ("{", "[")):
+        # Both clients ignore plain text here.
         if pre:
-            raise ValueError()
+            return
         return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": text}}
     out = json.loads(text)
     if not isinstance(out, dict):

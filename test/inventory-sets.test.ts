@@ -13,6 +13,9 @@ import { SyncEngine } from '../src/main/sync/engine'
 import { inspect, pointsTo } from '../src/main/sync/fsops'
 import { scan } from '../src/main/scanner'
 import { inventorySets } from '../src/shared/inventorySets'
+import { hookCommand } from '../src/main/sync/bridgeHooks'
+import { preMatcher } from '../src/main/sync/guardHooks'
+import { parseFrontmatter } from '../src/main/scanner/parsers'
 
 let home: string
 let settings: Settings
@@ -646,13 +649,14 @@ describe('Inventario per agente', () => {
             sessionID, location: sessionID === 'other' ? {directory:'other'} : location, parentID: sessionID === 'child' ? 'parent' : undefined }}
         } } })
         await new Promise(resolve => setImmediate(resolve))
-        const run = async sessionID => { const system = []; await context({ sessionID, system }); return system.map(s => s.text).join() }
-        console.log(JSON.stringify(await Promise.all(['new','new','fork','child','other','resume'].map(run))))
+        const run = async (sessionID, roles = []) => { const system = []; await context({ sessionID, system, messages: roles.map(role => ({ role })) }); return system.map(s => s.text).join() }
+        console.log(JSON.stringify(await Promise.all([...['new','new','fork','child','other','resume'].map(id => run(id)), run('early', ['user']), run('old', ['user','assistant'])])))
         dispose()`
     })
     expect(test.status, test.stderr).toBe(0)
-    expect(JSON.parse(test.stdout)).toEqual(['ready','ready','ready','','',''])
-    expect((await fs.readFile(path.join(H.c(), 'calls.txt'), 'utf8')).trim().split(/\s+/)).toHaveLength(2)
+    // early: creata prima del caricamento del plugin. old: già avviata.
+    expect(JSON.parse(test.stdout)).toEqual(['ready','ready','ready','','','','ready',''])
+    expect((await fs.readFile(path.join(H.c(), 'calls.txt'), 'utf8')).trim().split(/\s+/)).toHaveLength(3)
   })
 
   it('Codex → Claude converte solo i percorsi, conserva le impostazioni e ripristina la sola chiave hooks', async () => {
@@ -690,6 +694,134 @@ describe('Inventario per agente', () => {
     expect(JSON.stringify(undo)).not.toContain('private-test-value')
     expect((await apply(undo)).failed).toEqual([])
     expect(JSON.parse(await fs.readFile(target, 'utf8'))).toEqual({ ...before, extra: true })
+  })
+
+  it('un riferimento con descrizione lunga o assente non resta da verificare', async () => {
+    const dir = await synced()
+    for (const front of ['name: doc\ndescription: ' + 'a'.repeat(1500), 'name: doc']) {
+      const file = path.join(dir, 'skills', 'doc', 'SKILL.md')
+      await fs.writeFile(file, `---\n${front}\n---\nbody`)
+      expect((await apply(await engine.planReferences(H.c(), ['doc']))).failed).toEqual([])
+      expect((await inventory()).projects.find(p => p.path === H.c())?.staleReferences ?? []).toEqual([])
+      expect((await engine.planReferences(H.c(), ['doc'])).actions).toHaveLength(0)
+      await fs.appendFile(file, ' changed')
+      expect((await inventory()).projects.find(p => p.path === H.c())?.staleReferences).toEqual(['doc'])
+    }
+  })
+
+  it('verso Claude il nome MCP di un server di plugin ha il prefisso del plugin', async () => {
+    await synced().then(dir => json(path.join(dir, '.claude-plugin', 'plugin.json'), { name: 'team', mcpServers: { 'my-wiki': { url: 'https://example.test' } } }))
+    const skill = await codexPlugin()
+    await fs.appendFile(path.join(skill, 'SKILL.md'), '\nmcp__my_wiki__readPage')
+    const server = (await inventory()).instances.find(i => i.kind === 'mcp' && i.name === 'my-wiki')!
+    const weight = { openai: 1, claude: 1, claudeExact: false }
+    profiles.push({ configHash: server.mcpConfigHash!, serverName: 'my-wiki', ok: true, profiledAt: '', durationMs: 1, promptsCount: 0, total: weight, tools: [{ name: 'readPage', weight }] })
+    expect((await apply(await engine.planReferences(H.c(), ['review'], false, 'claude'))).failed).toEqual([])
+    expect(await fs.readFile(path.join(linkPath('claude', 'review'), 'SKILL.md'), 'utf8')).toContain('→ mcp__plugin_team_my-wiki__readPage')
+  })
+
+  it('i filtri MCP prendono gli stessi strumenti di partenza, con i nomi dell’altro client', () => {
+    const hits = (matcher: string, codex: boolean, name: string) => new RegExp(preMatcher(matcher, codex, 'team')!.filter).test(name)
+    // Una regex non ancorata cerca ovunque: chi scrive __write protegge anche write_file.
+    for (const m of ['mcp__.*__write', 'mcp__.*__write.*', 'mcp__fs__(write|delete)']) expect(hits(m, false, 'mcp__fs__write_file')).toBe(true)
+    expect(hits('mcp__.*__write$', false, 'mcp__fs__write_file')).toBe(false)
+    // Un nome semplice vale per intero.
+    expect(hits('mcp__fs__write', false, 'mcp__fs__write_file')).toBe(false)
+    expect(hits('mcp__fs__write', false, 'mcp__fs__write')).toBe(true)
+    // Il trattino: carattere semplice per Claude, regex per Codex.
+    expect(hits('mcp__my-fs__write', false, 'mcp__my_fs__write')).toBe(true)
+    expect(hits('mcp__my-fs__write', false, 'mcp__my_fs__write_file')).toBe(false)
+    expect(hits('mcp__my-fs__write', true, 'mcp__my-fs__write_file')).toBe(true)
+    expect(hits('mcp__my_fs__write', true, 'mcp__my-fs__write')).toBe(true)
+    // I server dei plugin hanno il prefisso solo in Claude.
+    expect(hits('mcp__plugin_team_wiki__edit', false, 'mcp__wiki__edit')).toBe(true)
+    expect(hits('mcp__wiki__edit', true, 'mcp__plugin_team_wiki__edit')).toBe(true)
+    expect(hits('mcp__wiki__edit', true, 'mcp__other__edit')).toBe(false)
+    for (const m of ['mcp__.*', 'mcp__(a+)+__read', 'mcp__fs', 'mcp__a|b__c', 'Read']) expect(preMatcher(m, false, 'team')).toBeUndefined()
+  })
+
+  it('il comando degli hook parte in ogni shell di Windows', () => {
+    expect(hookCommand('codex', 'C:\\Python314\\python.exe', 'C:\\user data\\a.py', true, true)).toBe('C:/Python314/python.exe -I -B "C:\\user data\\a.py"')
+    expect(hookCommand('codex', 'C:\\Program Files\\python.exe', 'a.py', true, true)).toBe('cmd.exe /d /c call "C:\\Program Files\\python.exe" -I -B "a.py"')
+    expect(hookCommand('claude', 'C:\\Program Files\\python.exe', 'a.py', true, true)).toBe('"C:\\Program Files\\python.exe" -I -B "a.py"')
+    // Senza Git Bash Claude usa PowerShell, dove le virgolette iniziali sono un errore.
+    expect(hookCommand('claude', 'C:\\Program Files\\python.exe', 'a.py', false, true)).toBeUndefined()
+    expect(hookCommand('codex', '/usr/bin/python3', '/a b.py', true, false)).toBe('"/usr/bin/python3" -I -B "/a b.py"')
+  })
+
+  it.runIf(process.platform === 'win32')('l’hook generato per Codex parte da PowerShell e il tempo massimo vale per tutta la modifica', async () => {
+    const { file, script, group, handler, target } = await setupHook()
+    await fs.writeFile(script, 'import json, sys, time\njson.load(sys.stdin)["tool_input"]["file_path"]\ntime.sleep(1.2)\nprint("plain text")\n')
+    const preview = () => engine.planReferences(H.c())
+    const run = async (timeout: number, names: string[]) => {
+      await json(file, { hooks: { PostToolUse: [{ ...group, hooks: [{ ...handler, timeout }] }] } })
+      expect((await apply(await preview())).failed).toEqual([])
+      const { command } = JSON.parse(await fs.readFile(target, 'utf8')).hooks.PostToolUse[0].hooks[0]
+      for (const n of names) await fs.writeFile(path.join(H.c(), n), 'ok')
+      const patch = ['*** Begin Patch', ...names.flatMap(n => ['*** Add File: ' + n, '+ok']), '*** End Patch'].join('\n')
+      const t = Date.now()
+      // -Command con l'argomento già pronto, come fa Codex.
+      const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { cwd: H.c(), encoding: 'utf8', timeout: 20000,
+        input: JSON.stringify({ cwd: H.c(), hook_event_name: 'PostToolUse', tool_name: 'apply_patch', tool_input: { command: patch } }) })
+      return { ...result, ms: Date.now() - t }
+    }
+    // Il testo semplice su stdout non è un errore: i client lo ignorano.
+    expect(await run(20, ['a.txt'])).toMatchObject({ stderr: '' })
+    const slow = await run(3, ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt', 'f.txt'])
+    expect(slow.stderr).toContain('timed out')
+    expect(slow.ms).toBeLessThan(6000)
+  }, 30000)
+
+  it('mantiene i tempi predefiniti dei client, blocca se il launcher non parte e spiega un errore silenzioso', async () => {
+    const { file, script, group, handler, target } = await setupHook()
+    await fs.writeFile(script, 'import json, sys\ne = json.load(sys.stdin)\ne.get("tool_input", {}).get("file_path")\nsys.exit(1)\n')
+    const hooks = [{ ...handler, timeout: undefined }]
+    await json(file, { hooks: { UserPromptSubmit: [{ hooks: [{ ...hooks[0], onFailure: 'block' }] }], PreToolUse: [{ matcher: 'Bash', hooks }], PostToolUse: [{ ...group, hooks }] } })
+    expect((await apply(await engine.planReferences(H.c()))).failed).toEqual([])
+    const out = JSON.parse(await fs.readFile(target, 'utf8')).hooks
+    expect(out.UserPromptSubmit[0].hooks[0]).toMatchObject({ timeout: 30, onFailure: 'block' })
+    expect(out.PreToolUse[0].hooks[0]).toMatchObject({ timeout: 600, onFailure: 'block' })
+    expect(out.PostToolUse[0].hooks[0].timeout).toBe(600)
+    expect(out.PostToolUse[0].hooks[0]).not.toHaveProperty('onFailure')
+    await fs.writeFile(path.join(H.c(), 'a.txt'), 'ok')
+    const result = spawnSync(out.PostToolUse[0].hooks[0].command, { shell: true, cwd: H.c(), encoding: 'utf8', timeout: 10000,
+      input: JSON.stringify({ cwd: H.c(), hook_event_name: 'PostToolUse', tool_name: 'apply_patch', tool_input: { command: '*** Begin Patch\n*** Add File: a.txt\n+ok\n*** End Patch' } }) })
+    // Codex ignora l'uscita 2 se stderr è vuoto.
+    expect(result).toMatchObject({ status: 2, stderr: expect.stringContaining('validator reported a problem') })
+  }, 15000)
+
+  it('lascia da rivedere gli script che usano dati o risposte non trasmessi', async () => {
+    const { file, script, handler } = await setupHook()
+    const offered = async (event: string, body: string) => {
+      await json(file, { hooks: { [event]: [{ matcher: event === 'PreToolUse' ? 'Bash' : event === 'PostToolUse' ? 'Edit|Write' : undefined, hooks: [handler] }] } })
+      await fs.writeFile(script, body)
+      return (await engine.planReferences(H.c())).actions.some(a => a.itemKey === 'bridge:hooks')
+    }
+    expect(await offered('SessionStart', 'print("ok")')).toBe(true)
+    expect(await offered('SessionStart', 'print(\'{"continue": false}\')')).toBe(false)
+    expect(await offered('PreToolUse', 'e["tool_use_id"]')).toBe(false)
+    expect(await offered('UserPromptSubmit', 'os.environ["CLAUDE_PLUGIN_DATA"]')).toBe(false)
+    expect(await offered('PostToolUse', 'e["tool_input"]["file_path"]')).toBe(true)
+    expect(await offered('PostToolUse', 'e["tool_input"]["file_path"], e["tool_input"]["content"]')).toBe(false)
+  })
+
+  it('non converte un hook spento in Codex né un plugin nel formato nuovo', async () => {
+    const { file } = await codexHook(false)
+    const config = path.join(paths.codex.home, 'config.toml')
+    const offered = async () => (await engine.planReferences(H.c(), undefined, false, 'claude')).actions.some(a => a.itemKey === 'bridge:hooks')
+    expect(await offered()).toBe(true)
+    const before = await fs.readFile(config, 'utf8')
+    await fs.writeFile(config, before + '\n[hooks.state."example@workspace-directory:hooks.json:post_tool_use:0:0"]\nenabled = false\n')
+    expect(await offered()).toBe(false)
+    await fs.writeFile(config, before)
+    await json(path.join(path.dirname(file), 'plugin.json'), { extensions: {} })
+    expect(await offered()).toBe(false)
+  })
+
+  it('una skill limitata a certi file o non richiamabile non diventa un riferimento', () => {
+    const restricted = (line: string) => parseFrontmatter(`---\nname: a\ndescription: b\n${line}\n---\n`).restricted
+    for (const line of ['paths: src/**', 'user-invocable: false', 'user-invocable: "no"', 'user-invocable: 0']) expect(restricted(line), line).toBe(true)
+    expect(restricted('user-invocable: true')).toBeFalsy()
   })
 
   it('rifiuta hook locali estranei, filtri aggiuntivi e modifiche al validatore Codex', async () => {

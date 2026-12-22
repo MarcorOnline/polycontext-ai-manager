@@ -8,6 +8,13 @@ import type { bridgeTools } from '../paths/resolver'
 export type Runtimes = Awaited<ReturnType<typeof bridgeTools>>
 const quote = (s: string) => JSON.stringify(s.replaceAll('\\', '/'))
 const id = /^[\w.-]{1,128}$/
+const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '_')
+/** Come il client nomina lo strumento: Claude antepone il plugin e tiene i trattini, Codex no. */
+function mcpTool(app: 'claude' | 'codex', i: Instance, op: string) {
+  if (app === 'codex') return 'mcp__' + (i.name + '__' + op).replace(/[^\w]/g, '_')
+  const scope = i.source?.startsWith('plugin:') ? 'plugin_' + i.source.slice(7).split('@')[0] + '_' : ''
+  return 'mcp__' + (scope + i.name + '__' + op).replace(/[^\w-]/g, '_')
+}
 
 /** Nessun comando durante l'analisi. Un profilo MCP è un indizio, i permessi si verificano nella sessione. */
 export function adapter(app: BridgeTarget, from: 'claude' | 'codex', s: Instance, plugin: string | undefined, body: string, tools: Runtimes,
@@ -59,9 +66,9 @@ export function adapter(app: BridgeTarget, from: 'claude' | 'codex', s: Instance
     const [, server, op] = call.split('__')
     if (!op || !server || !id.test(server) || !id.test(op) || call.split('__').length !== 3) continue
     const service = server.replace(/^plugin_[^_]+_/, '')
-    const matches = servers.filter(i => i.name.toLowerCase() === service.toLowerCase() &&
+    const matches = servers.filter(i => plain(i.name) === plain(service) &&
       profiles.some(p => p.ok && p.configHash === i.mcpConfigHash && p.tools.some(t => t.name === op)))
-    const candidate = app !== 'opencode' && matches.length === 1 ? 'mcp__' + matches[0].name + '__' + op : undefined
+    const candidate = app !== 'opencode' && matches.length === 1 ? mcpTool(app, matches[0], op) : undefined
     hints.push(call + ' → ' + (candidate || 'look up ' + op + ' on the ' + service + ' connector') + '.')
     checks.push(service + '/' + op + (matches.length === 1 ? tr(' · profilato', ' · profiled') : ' ?'))
   }

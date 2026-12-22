@@ -202,7 +202,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     const stale = here.filter(i => {
       const source = i.referenceTo && active.get(i.referenceTo)
       const app = c.locations.get(i.locationId)!.consumers[0]
-      return !source || i.referenceStale || source.description !== i.description || c.instances.some(other => {
+      return !source || i.referenceStale || c.instances.some(other => {
         if (other === i || other.kind !== 'skill' || other.name.toLowerCase() !== i.name.toLowerCase()) return false
         const loc = c.locations.get(other.locationId)!
         return (!loc.project || loc.project === project.path) && loc.consumers.includes(app)

@@ -9,13 +9,15 @@ import type { Runtimes } from './bridge'
 import { applyDocOps } from './docEdit'
 import { checkRepoTarget } from './configFiles'
 import { inspect, samePath } from './fsops'
-import { guardLauncher, preMatcher } from './guardHooks'
+import { guardLauncher, preMatcher, RUN_SCRIPT } from './guardHooks'
 import { notice, sessionLauncher, sessionSources } from './sessionStart'
 import { setExcluded } from './repo'
 import type { BackupSession } from './store'
 
-interface Handler { type?: string; command?: string; commandWindows?: string; timeout?: number }
+interface Handler { type?: string; command?: string; commandWindows?: string; timeout?: number; onFailure?: string }
 interface Group { matcher?: string; hooks?: Handler[] }
+/** Stato degli hook in config.toml di Codex: chiave <plugin>:<file>:<evento>:<gruppo>:<indice>. */
+export type HookStates = Record<string, { enabled?: boolean } | undefined>
 interface HookFile { hooks?: Record<string, Group[]> }
 interface HookAdapter { event: string; matcher?: string; allowed?: string[]; script: string; timeout: number; launcher: string; key: string }
 export interface HookChange {
@@ -38,16 +40,29 @@ export function hookRepo(target: string) {
 }
 const cache = (data: string, target: string) => path.join(data, 'bridge', sha256(normalize(target)))
 const quote = (p: string) => '"' + p + '"'
+/**
+ * Su Windows Codex passa il comando alla shell della sessione, PowerShell o cmd, e Claude a Git Bash o PowerShell.
+ * Un percorso tra virgolette all'inizio in PowerShell è un errore di sintassi e l'hook non parte.
+ */
+export function hookCommand(app: BridgeTarget, python: string, file: string, bash = true, win = process.platform === 'win32') {
+  const args = ' -I -B ' + quote(file)
+  if (!win) return quote(python) + args
+  const plain = python.replaceAll('\\', '/')
+  if (/^[\w:/.-]+$/.test(plain)) return plain + args
+  if (app === 'codex') return 'cmd.exe /d /c call ' + quote(python) + args
+  return bash ? quote(python) + args : undefined
+}
 const safeArg = (p: string) => !/["$!%&|<>^\x60\r\n]/.test(p)
 const migration = (s: string) => s.startsWith('p="${CLAUDE_PLUGIN_ROOT}"; case ') && s.includes('/plugins/cache/') && s.endsWith('esac; exit 0')
 
 /** Trasmette solo i percorsi risultanti, mai il contenuto della modifica. */
-function launcher(repo: string, plugin: string, script: string, args: string[], digest: string, from: 'claude' | 'codex', timeout: number) {
+function launcher(repo: string, plugin: string, script: string, args: string[], digest: string, from: 'claude' | 'codex', timeout: number, taskkill?: string) {
   return [
-    'import hashlib, json, os, subprocess, sys',
+    'import hashlib, json, os, subprocess, sys, time',
     'from pathlib import Path',
-    'repo, plugin, script, args, digest, source, timeout = ' + JSON.stringify([repo, plugin, script, args, digest, from, timeout]),
-    String.raw`
+    'repo, plugin, script, args, digest, source, timeout, taskkill = ' + JSON.stringify([repo, plugin, script, args, digest, from, timeout, taskkill ?? '']),
+    RUN_SCRIPT + String.raw`
+deadline = time.monotonic() + max(0.5, timeout - 1)
 src = Path(script)
 if src.resolve() != src or hashlib.sha256(src.read_bytes()).hexdigest() != digest:
     sys.exit("Poly Bridge: script changed. Review hooks again.")
@@ -81,7 +96,7 @@ status = 0
 if source == "claude":
     os.environ.update(CLAUDE_PLUGIN_ROOT=plugin, CLAUDE_PROJECT_DIR=repo)
 else:
-    os.environ.update(PLUGIN_ROOT=plugin)
+    os.environ.update(PLUGIN_ROOT=plugin, CLAUDE_PLUGIN_ROOT=plugin)
 for name, tool in files.items():
     f = (base / name).resolve()
     if not f.is_relative_to(root) or not f.is_file():
@@ -95,14 +110,20 @@ for name, tool in files.items():
         tool = "apply_patch"
     payload = dict(cwd=str(base), hook_event_name="PostToolUse", tool_name=tool, tool_input=data)
     try:
-        result = subprocess.run(args, input=json.dumps(payload).encode(), cwd=base, stdout=subprocess.PIPE, timeout=max(0.5, timeout - 1))
+        # The client applies the timeout to the whole edit, not to each file.
+        if deadline <= time.monotonic():
+            raise subprocess.TimeoutExpired(args, timeout)
+        code, stdout = run_script(args, payload, base, deadline - time.monotonic(), taskkill, None)
     except subprocess.TimeoutExpired:
         print("Poly Bridge: validator timed out.", file=sys.stderr)
         sys.exit(2)
-    if result.stdout.strip():
+    # Both clients ignore plain text. JSON can carry decisions we do not translate.
+    if stdout.strip().startswith((b"{", b"[")):
         print("Poly Bridge: unsupported validator output, review manually.", file=sys.stderr)
         status = 2
-    if result.returncode:
+    if code:
+        # Codex ignores exit code 2 when stderr is empty.
+        print("Poly Bridge: validator reported a problem.", file=sys.stderr, flush=True)
         status = 2
 sys.exit(status)
 `
@@ -119,7 +140,8 @@ export async function nativeHookWarning(plugin: string) {
 }
 
 /** Mai estendere a tutti i file un filtro o un evento sconosciuto. */
-export async function inspectHooks(repo: string, plugin: string, tools: Runtimes, adapters: HookAdapter[], from: 'claude' | 'codex', id: string) {
+export async function inspectHooks(repo: string, plugin: string, tools: Runtimes, adapters: HookAdapter[], from: 'claude' | 'codex', source: string, states: HookStates = {}) {
+  const id = source.split('@')[0]
   const codex = from === 'codex'
   const manifest = path.join(plugin, '.' + from + '-plugin', 'plugin.json')
   const manual = tr('hook da adattare a mano', 'custom hooks need review')
@@ -128,6 +150,8 @@ export async function inspectHooks(repo: string, plugin: string, tools: Runtimes
     const metadata = await readJson<{ hooks?: HookFile | string }>(manifest)
     if (!metadata && (await inspect(manifest)).kind !== 'missing') return manual
     const custom = metadata?.hooks
+    // Il formato nuovo dichiara gli hook nel plugin.json della radice.
+    if (codex && (await readJson<{ extensions?: unknown }>(path.join(plugin, 'plugin.json')))?.extensions) return manual
     let obj: HookFile | undefined
     if (codex && custom && typeof custom === 'object' && !Array.isArray(custom)) obj = custom
     else {
@@ -149,19 +173,23 @@ export async function inspectHooks(repo: string, plugin: string, tools: Runtimes
         for (const [handler, h] of g.hooks.entries()) {
           const cmd = codex && process.platform === 'win32' && h?.commandWindows !== undefined ? h.commandWindows : h?.command
           if (typeof cmd !== 'string') return manual
-          const timeout = h.timeout ?? 30
+          // Default dei client: 600 s, tranne UserPromptSubmit in Claude.
+          const timeout = h.timeout ?? (!codex && event === 'UserPromptSubmit' ? 30 : 600)
           const session = event === 'SessionStart'
           const pre = event === 'PreToolUse'
           const prompt = event === 'UserPromptSubmit'
-          const filter = pre ? preMatcher(g.matcher, codex) : undefined
+          const mcp = pre ? preMatcher(g.matcher, codex, id) : undefined
+          const filter = mcp?.filter
+          const key = ':' + event.replace(/(?!^)[A-Z]/g, c => '_' + c).toLowerCase() + ':' + group + ':' + handler
+          if (codex && Object.entries(states).some(([k, s]) => k.startsWith(source + ':') && k.endsWith(key) && s?.enabled === false)) continue
           const matcher = codex ? /^(?:\^apply_patch\$|apply_patch)$/ : /^(Edit\|Write|Write\|Edit)(\|MultiEdit)?$/
           const allowed = session ? sessionSources(g.matcher) : undefined
           const supported = session ? !!allowed : pre ? !!filter : prompt ? g.matcher === undefined || g.matcher === ''
             : event === 'PostToolUse' && typeof g.matcher === 'string' && matcher.test(g.matcher)
           if (!supported ||
             Object.keys(g).some(k => !['matcher', 'hooks'].includes(k)) || h.type !== 'command' ||
-            Object.keys(h).some(k => !(codex && k === 'commandWindows') && !['type', 'command', 'timeout', 'statusMessage'].includes(k)) ||
-            !Number.isInteger(timeout) || timeout < 1 || timeout > 120 || !tools.python) { skipped = true; continue }
+            Object.keys(h).some(k => !(codex && k === 'commandWindows') && !((pre || prompt) && k === 'onFailure') && !['type', 'command', 'timeout', 'statusMessage'].includes(k)) ||
+            !Number.isInteger(timeout) || timeout < 1 || timeout > 600 || !tools.python) { skipped = true; continue }
 
           if (allowed && !codex && migration(cmd)) {
             const matches = notice(cmd, plugin)
@@ -174,27 +202,28 @@ export async function inspectHooks(repo: string, plugin: string, tools: Runtimes
             continue
           }
           const m = /^(python3?(?: -I)?|bash) "(\$\{CLAUDE_PLUGIN_ROOT\}|\$\{PLUGIN_ROOT\}|\$PLUGIN_ROOT|%PLUGIN_ROOT%)\/((?:scripts|hooks)\/[\w./-]+\.(?:py|sh))"( hook)?$/.exec(cmd)
-          if (!m || (codex ? m[2].includes('CLAUDE_') : !m[2].includes('CLAUDE_')) ||
+          if (!m || (!codex && !m[2].includes('CLAUDE_')) ||
             m[3].split('/').includes('..') || (m[1] === 'bash' && !tools.bash)) { skipped = true; continue }
           const script = path.join(plugin, m[3])
           await checkRepoTarget(plugin, script)
           const raw = await fs.readFile(script)
           const body = raw.toString('utf8')
           const readsPaths = codex ? body.includes('command') && /\*\*\* (?:Update|Add) File:/.test(body) : body.includes('file_path')
-          const unsupported = pre || prompt
-            ? /\b(?:transcript_path|permission_mode|CLAUDE_ENV_FILE|CLAUDE_PLUGIN_DATA|CODEX_PLUGIN_DATA|turn_id|tool_use_id|agent_type|agent_id|attachments|session_title|updatedInput|updatedPermissions)\b/.test(body)
-            : session ? /\b(?:transcript_path|permission_mode|CLAUDE_ENV_FILE|CLAUDE_PLUGIN_DATA|CODEX_PLUGIN_DATA|initialUserMessage|sessionTitle|watchPaths|reloadSkills|permissionDecision|agent_type|session_title)\b/.test(body)
-            : !readsPaths || /\b(?:old_string|new_string|edits|tool_response)\b/.test(body)
+          // Campi, variabili e risposte che il launcher non trasmette: meglio nessuna conversione che un controllo più debole.
+          const unsupported = /\b(?:transcript_path|permission_mode|(?:CLAUDE_|CODEX_)?PLUGIN_DATA|CLAUDE_ENV_FILE|turn_id|tool_use_id|agent_type|agent_id|session_title|mcp_server|review_only|tool_target_is_remote|workspace_roots|workspace_cwd)\b|["'.](?:model|effort)\b/.test(body) ||
+            (pre || prompt ? /\b(?:attachments|updatedInput|updatedPermissions)\b/.test(body)
+            : session ? /\b(?:initialUserMessage|sessionTitle|watchPaths|reloadSkills|permissionDecision|stopReason)\b|["']continue["']/.test(body)
+            : !readsPaths || /\b(?:old_string|new_string|edits|tool_response)\b/.test(body) ||
+              (codex ? /["']\+|Delete File|Move to/.test(body) : /["'.]content\b/.test(body)))
           if (!raw.equals(Buffer.from(body)) || unsupported) { skipped = true; continue }
-          const args = m[1] === 'bash' ? [tools.bash!, '--noprofile', '--norc'] : [tools.python, '-I', '-B']
+          const args = m[1] === 'bash' ? [tools.bash!, '--noprofile', '--norc'] : [tools.python, ...(m[1].endsWith('-I') ? ['-I'] : []), '-B']
           args.push(script)
           if (m[4]) args.push('hook')
           const digest = sha256(body)
-          const key = JSON.stringify([event, id, m[3], digest, m[4], filter])
-          found.push({ event, matcher: filter, script, timeout, key, allowed, launcher: pre || prompt
-            ? guardLauncher(repo, plugin, script, args, digest, from, timeout, event, filter, tools.taskkill)
-            : allowed ? sessionLauncher(repo, plugin, script, args, digest, from, timeout, allowed)
-            : launcher(repo, plugin, script, args, digest, from, timeout) })
+          found.push({ event, matcher: filter, script, timeout, key: JSON.stringify([event, id, m[3], digest, m[4], filter]), allowed, launcher: pre || prompt
+            ? guardLauncher(repo, plugin, script, args, digest, from, timeout, event, filter, tools.taskkill, mcp?.rename)
+            : allowed ? sessionLauncher(repo, plugin, script, args, digest, from, timeout, allowed, undefined, tools.taskkill)
+            : launcher(repo, plugin, script, args, digest, from, timeout, tools.taskkill) })
         }
       }
     }
@@ -330,8 +359,12 @@ ${pre.length || prompts.length ? String.raw`    const pending = new Map()
       }
       return context
     }
-    await ctx.session.hook('context', async ({ sessionID, system }) => {
-      if (!sessions.has(sessionID)) return
+    await ctx.session.hook('context', async ({ sessionID, messages, system }) => {
+      // The session can be created before this plugin loads. With no reply yet, it is a new session.
+      if (!sessions.has(sessionID)) {
+        if (!messages?.length || messages.some(m => m.role === 'assistant')) return
+        sessions.set(sessionID, null)
+      }
       if (!sessions.get(sessionID)) sessions.set(sessionID, start(sessionID).catch(() => { console.warn(failure); return [] }))
       for (const text of await sessions.get(sessionID)) system.push({ type: 'text', text })
     })
@@ -389,6 +422,10 @@ export async function hookChange(data: string, repo: string, tools: Runtimes, fo
     warnings.push(tr('Gli script possono leggere prompt, comandi o argomenti MCP e aggiungere contesto al modello. Richieste di autorizzazione, errori e output non supportati bloccano l’operazione se il launcher riesce a rispondere.',
       'Scripts can read prompts, commands or MCP arguments and supply model context. Approval requests, errors and unsupported output block the operation if the launcher can respond.'))
   }
+  if (adapters.some(v => v.event === 'PreToolUse' && v.matcher !== 'Bash')) {
+    warnings.push(tr('PreToolUse MCP · verifica che i server abbiano lo stesso nome nei due client. Con un filtro generico lo script può vedere _ al posto di - nei nomi.',
+      'MCP PreToolUse · check that servers have the same name in both clients. With a generic filter the script may see _ instead of - in names.'))
+  }
   if (app === 'opencode' && found.some(v => v.allowed)) {
     warnings.push(tr('OpenCode 2 · SessionStart al primo contesto delle nuove sessioni e dei fork. Nessun avvio su resume, clear o compact.',
       'OpenCode 2 · SessionStart at first context for new sessions and forks. Skips resume, clear and compact.'))
@@ -400,7 +437,7 @@ export async function hookChange(data: string, repo: string, tools: Runtimes, fo
     return
   }
   if (!adapters.length && !previous) return
-  if (!remove && adapters.length && (!tools.python || !safeArg(tools.python) || !safeArg(dir) ||
+  if (!remove && adapters.length && (!tools.python || !safeArg(tools.python) || !safeArg(dir) || !hookCommand(app, tools.python, dir, !!tools.bash) ||
     (app === 'codex' && parseToml(await readText(path.join(repo, '.codex', 'config.toml')) ?? '').hooks))) {
     warnings.push(tr('Verifica interprete, percorso e hook in config.toml. Nessuna modifica agli hook.', 'Check interpreter, path and inline config.toml hooks. No hook changes.'))
     return
@@ -412,21 +449,22 @@ export async function hookChange(data: string, repo: string, tools: Runtimes, fo
   const starts = runs('SessionStart')
   const pre = runs('PreToolUse')
   const prompts = runs('UserPromptSubmit')
-  const command = ({ file, timeout }: Run) => ({
-    type: 'command', command: quote(tools.python!) + ' -I -B ' + quote(file), timeout
+  // onFailure blocca anche se il launcher non parte o il client lo interrompe.
+  const command = ({ file, timeout }: Run, guard = false) => ({
+    type: 'command', onFailure: guard ? 'block' : undefined, command: hookCommand(app, tools.python!, file, !!tools.bash), timeout
   })
   const before = pre.map(r => ({
-    matcher: r.matcher === 'Bash' ? (app === 'claude' ? '^(Bash|PowerShell)$' : '^Bash$') : '^' + r.matcher + '$',
-    hooks: [command(r)]
+    matcher: r.matcher === 'Bash' ? (app === 'claude' ? '^(Bash|PowerShell)$' : '^Bash$') : r.matcher,
+    hooks: [command(r, true)]
   }))
   const matcher = app === 'codex' ? '^apply_patch$' : '^(Edit|Write|MultiEdit)$'
   const next = remove || !adapters.length ? undefined : app === 'opencode' ? openCodePlugin(tools.python!, post, starts, pre, prompts) : JSON.stringify({
     description: app === 'codex' ? 'Poly Bridge' : undefined,
     hooks: {
       SessionStart: starts.length ? starts.map(r => ({ matcher: '^(' + r.allowed!.join('|') + ')$', hooks: [command(r)] })) : undefined,
-      UserPromptSubmit: prompts.length ? [{ hooks: prompts.map(command) }] : undefined,
+      UserPromptSubmit: prompts.length ? [{ hooks: prompts.map(r => command(r, true)) }] : undefined,
       PreToolUse: before.length ? before : undefined,
-      PostToolUse: post.length ? [{ matcher, hooks: post.map(command) }] : undefined
+      PostToolUse: post.length ? [{ matcher, hooks: post.map(r => command(r)) }] : undefined
     }
   }, null, 2) + '\n'
   if (next === previous) {

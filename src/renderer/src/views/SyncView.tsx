@@ -682,7 +682,7 @@ export function RiskConfirm({ items, onCancel, onConfirm }: { items: PlanItemInf
             {tr('No, torna indietro', 'No, go back')}
           </button>
           <button className="btn danger" onClick={onConfirm}>
-            {tr('Sì, installa lo stesso', 'Yes, install anyway')}
+            {hooks ? tr('Sì, applica gli hook', 'Yes, apply the hooks') : tr('Sì, installa lo stesso', 'Yes, install anyway')}
           </button>
         </div>
       </div>

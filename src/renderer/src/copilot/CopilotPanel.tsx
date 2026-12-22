@@ -369,7 +369,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
                   {tr('Posso aiutarti a scegliere cosa tenere attivo. Uso', 'I can help you decide what to keep enabled. I use')} <b>{eng.app}</b> {tr('con il tuo account.', 'with your account.')}
                 </p>
                 <p className="small">{state.options.autoApply
-                  ? tr('I piani a basso rischio si applicano subito. Puoi annullarli dalla chat o disattivare l’automatismo in Impostazioni.', 'Low-risk plans apply immediately. Undo them in chat or turn off automatic changes in Settings.')
+                  ? tr('Le modifiche a basso rischio che mi chiedi si applicano subito, le mie proposte aspettano il tuo clic. Puoi annullarle dalla chat o disattivare l’automatismo in Impostazioni.', 'Low-risk changes you ask for apply immediately, my suggestions wait for your click. Undo them in chat or turn off automatic changes in Settings.')
                   : tr('Puoi controllare ogni piano prima di applicarlo.', 'You can review each plan before applying it.')}</p>
                 <details>
                   <summary>{tr('A quali dati accede Poly?', 'What can Poly access?')}</summary>

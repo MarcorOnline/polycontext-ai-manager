@@ -114,10 +114,10 @@ Requires Python 3.9+ and Git Bash for Bash scripts on Windows. Poly recognizes d
 
 - `SessionStart` can supply context to the model. Check the output for secrets and review script side effects before enabling it. Claude and Codex preserve simple filters for `startup`, `resume`, `clear`, `compact` and `fork`. OpenCode runs the script once at first context for a new top-level session or fork observed by the plugin. Resume, clear and compaction are excluded.
 - `UserPromptSubmit` receives the prompt text, including any sensitive information it contains. It can block submission or add context. Poly omits attachments and history. OpenCode handles regular prompts and keeps extra context in memory.
-- `PreToolUse` checks shell commands. Between Claude and Codex it can also inspect MCP arguments for compatible names and filters. Check actual tool names in both clients. OpenCode 2 supports only the `shell` tool here. File edit filters, additional conditions and rewrites need manual adaptation.
+- `PreToolUse` checks shell commands. Between Claude and Codex it can also inspect MCP arguments for compatible names and filters. Poly keeps the reach of the original filter and accounts for the different names (`-` or `_`, plugin prefix in Claude). Check that servers have the same name in both clients. OpenCode 2 supports only the `shell` tool here. File edit filters, additional conditions and rewrites need manual adaptation.
 - `PostToolUse` checks resulting files after edits. Review shell edits, permission hooks and scripts that need the full diff manually.
 
-`PreToolUse` and `UserPromptSubmit` honor denials. Approval requests become blocks. Poly never grants permission. The launcher blocks on script failures or unsupported output. An agent that skips or interrupts the launcher may still proceed. Keep native security controls in place.
+`PreToolUse` and `UserPromptSubmit` honor denials. Approval requests become blocks. Poly never grants permission. The launcher blocks on script failures or unsupported output. Between Claude and Codex, a launcher that fails to start or times out also blocks (Claude Code 2.1.295 or newer). An agent that skips the hook may still proceed. Keep native security controls in place.
 
 Poly reads recognized migration notices as text only when the source cache matches. It preserves third-party hooks and original plugins. If a plugin already installed in the target agent fails at startup, check `/hooks` and update the upstream plugin.
 
@@ -146,7 +146,7 @@ PolyContext touches files you use every day, so it follows strict rules:
 - **Chat text stays out of the cache.** PolyContext extracts the names of listed or used skills, names of MCP servers called, folders and timestamps from local histories. It flags partial lists and labels Codex skills from Curated or Orca when the source is identifiable.
 - **Scripts run only after you confirm.** Code blocks in the chat have a Copy button. PowerShell, Bash and cmd blocks also have Run, which shows the script in a confirmation dialog first. Run is not offered in conversations where Poly read outside content (web pages, downloaded skills, videos, pasted screenshots): there you copy the script and check it yourself.
 - **Skills from the web stay in quarantine.** They are downloaded without running anything. A high-risk skill is never ticked by default, and installing it anyway asks for a second confirmation.
-- **Orca's files are read-only**, and so are those of OpenCode, Cursor, GitHub Copilot and Antigravity, with two exceptions for approved OpenCode project plans, `opencode.json(c)` and links in `.opencode/skills`.
+- **Orca's files are read-only**, and so are those of OpenCode, Cursor, GitHub Copilot and Antigravity, except for approved OpenCode project plans: `opencode.json(c)`, links in `.opencode/skills` and Poly’s own hooks in `.opencode/plugins/poly-bridge.js`.
 
 ## Development
 
