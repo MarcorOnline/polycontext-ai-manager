@@ -4,10 +4,10 @@
 
 # PolyContext
 
-**One panel for the skills, plugins, instructions and MCP servers of Claude, Codex and Orca.**
+**See the skills, plugins, instructions and MCP servers across your AI coding tools.**
 
-See what each AI assistant loads, how much context it costs and where you have duplicate copies.
-Then line everything up in one click, with a preview and a backup.
+Sync Claude Code and Codex, compare Orca profiles and bring skills and hooks into OpenCode with Poly Bridge.
+Compare context estimates for these tools as well as Cursor, GitHub Copilot CLI and Antigravity.
 
 > “It's basically the CCleaner of AI.”
 >
@@ -21,7 +21,7 @@ Then line everything up in one click, with a preview and a backup.
 
 **English** · [Italiano](README.it.md)
 
-[Features](#features) · [Install](#install) · [How to use it](#how-to-use-it) · [Safety](#safety) · [Development](#development) · [License](#license)
+[Features](#features) · [Apps and test coverage](#supported-apps) · [Install](#install) · [How to use it](#how-to-use-it) · [Safety](#safety) · [Development](#development) · [License](#license)
 
 </div>
 
@@ -36,42 +36,52 @@ If you use more than one coding assistant, your setup gets scattered:
 - every session pays tokens for tool descriptions and schemas that the repo doesn't need;
 - it's unclear what each app actually sees, and which file it comes from.
 
-PolyContext reads all of this, shows it in one place and suggests fixes. **It never writes anything without your OK.**
+PolyContext brings these files together in one view and suggests fixes. See [Safety](#safety) for which changes can run automatically.
 
 ## Features
 
 | | |
 |---|---|
-| 🔍 **Inventory** | Skills, plugins, instructions and MCP servers at machine, user and project level. Each item is marked *linked*, *duplicate* or *diverged*, with the apps that may load it. |
+| 🔍 **Inventory** | See which apps may load each item at machine, user and project level. Compare linked copies, duplicates and versions that have drifted apart. |
 | 📊 **Context weight** | Estimated tokens per app and repo, split between initial context and on-demand content. |
 | 🧪 **Checks → MCP servers** | Starts an MCP server only when you ask, reads its tools and measures how much their schemas weigh. It uses a timeout and closes all the server's processes at the end. |
-| 🔎 **Checks → Skills** | For each project and engine, compare **installed** skills in the inventory, including disabled ones, skills **available** in the standard CLI catalog and names **injected** into the latest context list recorded in the same folder over the past 30 days. |
-| 🔗 **Sync** | A single library (`~/polycontext`, tracked with git) from which skills, instructions and MCP servers are linked or translated for each app. Secrets stay in environment variables. An MCP server you no longer need comes out of every app in one plan. |
-| 🎚️ **Per-project switches** | Turn each item on or off repo by repo. Suggestions come from rules (`rules.yaml`) and from real usage read from chat histories. |
-| 🤖 **Poly · AI Assistant** | An assistant inside the app that uses the Claude Code or Codex you already have, with your subscription and **no API keys**. It answers questions about your setup, reads your config files (secrets masked) and proposes plans, including any edit to those files, with a diff: you apply them. |
+| 🔎 **Checks → Skills** | For Claude Code and Codex, compare **installed** skills in the inventory, including disabled ones, skills **available** in the standard CLI catalog and names **injected** into the latest context list recorded in the same folder over the past 30 days. |
+| 🔗 **Sync** | Manage skills, instructions and MCP servers for Claude Code and Codex in one library (`~/polycontext`, with local commits if Git is available). Remove a managed server from its writable destinations in one plan. |
+| 🎚️ **Per-project switches** | Enable or disable skills, plugins and MCP servers where the client supports it. Suggestions use rules (`rules.yaml`) and usage from local chat histories. |
+| 🤖 **Poly · AI Assistant** | Ask about your setup using your Claude Code or Codex subscription, with **no API keys**. Poly reads supported configuration files with secrets masked and prepares plans with diffs for file edits. |
 | 🛡️ **Skill evaluator** | Found a skill online, in a repo or in a video? Poly downloads it into quarantine without running it, compares it with the skills you already have and checks its safety, also with NVIDIA's [SkillSpector](https://github.com/NVIDIA/SkillSpector). It listens to videos too, transcribing them on your computer, and reads the screenshots you paste. Then it proposes installing it, with the recommended ones already ticked. |
 
 ### Supported apps
 
-| App | What PolyContext reads |
-|---|---|
-| **Claude** (Desktop and Claude Code) | `~/.claude/`, `~/.claude.json`, `claude_desktop_config.json`, managed settings |
-| **Codex** (Desktop and CLI) | `~/.codex/`, `~/.agents/skills/` |
-| **Orca** | each user's Claude profiles and Codex accounts, read-only |
-| **OpenCode, Cursor, GitHub Copilot, Antigravity** | their own folders and the shared ones they also load, with per-agent totals when installed. Poly Bridge can link project skills to OpenCode |
-| **Your projects** | `.claude/`, `.agents/skills/`, `.codex/config.toml`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md` |
+OpenCode, Cursor, GitHub Copilot CLI and Antigravity appear when PolyContext detects their configuration folders. For these four tools, the context estimate counts each skill and MCP server once per name. Changes to shared files such as those in `.agents/skills` can also affect read-only integrations.
+
+#### Test coverage by app
+
+| App | What PolyContext can do | Automated tests with temporary data | Checks with real clients |
+|---|---|---|---|
+| **Claude Code / Desktop** | Skill, instruction and MCP sync for Claude Code, plus Poly and Bridge. Read-only access to `claude_desktop_config.json`. | [Sync and restore](test/sync.test.ts), switches, [skill catalog](test/skill-probe.test.ts) | Claude Code chat and plan previews. Hooks from Codex. Desktop UI outside test scope. |
+| **Codex CLI / Desktop** | Sync via `~/.codex/` and `~/.agents/skills/`. Poly and Bridge with the CLI. | [Project switches](test/scope.test.ts), skill catalog, [simulated app-server](test/copilot-codex.test.ts) | CLI chat and plan previews. Hooks from Claude Code. Desktop UI outside test scope. |
+| **Orca** | Compare Claude profiles and Codex accounts in read-only mode. | [Account isolation and session comparison](test/orca-accounts.test.ts), duplicates and token totals | Orca 1.4.314 on Windows. Checked MCP servers in Claude and Codex profiles and the skill list in a live Codex chat. |
+| **OpenCode** | Read-only user configuration. Project plans can edit root `opencode.json(c)` and add skills and hooks via [Bridge](#poly-bridge-for-claude-codex-and-opencode). | [MCP formats and skill precedence](test/tools.test.ts), [Bridge from both sources](test/inventory-sets.test.ts) | CLI skill lists and precedence, MCP configuration. Bridge hooks from Claude Code only. |
+| **Cursor** | Read-only access to `.cursor/`, shared skills and per-project MCP settings. | [Shared skills and disabled servers](test/tools.test.ts) | Cursor CLI 2026.12.15 listed tools on a local MCP server, then disabled and re-enabled it. Skill loading unverified. |
+| **GitHub Copilot CLI** | Read-only access to settings in `~/.copilot/`, `.github/` and shared files. | [Skills, instructions and MCP precedence](test/tools.test.ts) | CLI 1.0.129. Verified skill and MCP server lists and project precedence over user copies. |
+| **Antigravity** | Read-only access to skills, instructions and MCP files under `~/.gemini/` and in projects. | [GEMINI.md and disabled MCP servers](test/tools.test.ts) | `agy` 1.6.2. Verified local and remote user MCP entries. Skills and project `.agents/mcp_config.json` remain unconfirmed. |
+
+On 22 December 2026 we [checked the CLIs](docs/ARCHITECTURE.md#altri-strumenti-di-coding-sola-lettura-dal-12122026) on Windows with temporary configurations and no sign-in. The [Bridge tests](test/bridge-e2e.test.ts) used Claude Code 2.1.355, Codex 0.179.0 and OpenCode 2.5.1 with a simulated local model. They skip Codex’s hook trust prompt.
+
+For [Orca](docs/ARCHITECTURE.md#orca) we compared files with a live session. Chat can include extra skills or omit predicted ones. Compare both lists in **Checks → Skills**. A live Claude session and account switching in the UI remain unverified.
 
 ## Install
 
-Download the installer from the [**Releases**](https://github.com/MarcorOnline/polycontext-ai-manager/releases) page and run it.
+On Windows and macOS, download the installer from the [**Releases**](https://github.com/MarcorOnline/polycontext-ai-manager/releases) page and run it.
 
 After initial setup, PolyContext checks GitHub for a new stable release on startup, every hour even while running in the system tray, and when you return to the window. It uses GitHub's public API without sending your inventory or settings. When an update is available, a box appears above the version number at the bottom left. Select **Download**: PolyContext downloads the installer without opening the browser and checks it against the SHA-256 digest published by GitHub. Then select **Restart and update**: on Windows the app closes, updates in the same folder and starts again. On macOS the dmg opens and you drag the app to Applications yourself. On Linux you get a link to the release. Nothing is downloaded or installed without a click. In **Settings → Updates**, you can turn off automatic checks or select **Check now**.
 
-The app is developed and tested on **Windows**. macOS (`.dmg`) and Linux (`AppImage`, `.deb`) builds come from the same code but are less tested.
+[Release builds](.github/workflows/release.yml) include a Windows installer and a universal macOS disk image. Windows is the main test platform. On Linux, build an AppImage and a `.deb` from source with `npm run dist` after installing the development dependencies.
 
 On **macOS**, download `PolyContext-<version>-universal.dmg` (Intel and Apple Silicon) and drag the app to Applications. The app is not signed with an Apple Developer ID, so the first launch is blocked: right-click the app › **Open**, or in System Settings › Privacy & Security choose **Open Anyway**. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/PolyContext.app`.
 
-The AI assistant needs [Claude Code](https://docs.claude.com/en/docs/claude-code) or [Codex](https://github.com/openai/codex), installed and signed in to your account. The rest of the app works without them.
+To chat with Poly, sign in to [Claude Code](https://docs.claude.com/en/docs/claude-code) or [Codex](https://github.com/openai/codex). **Checks → Skills** uses the corresponding CLI to refresh its catalog. Inventory and context estimates work without either CLI.
 
 ## How to use it
 
@@ -84,13 +94,13 @@ The AI assistant needs [Claude Code](https://docs.claude.com/en/docs/claude-code
 
 3. **Inventory and Checks.** Inventory shows the status summary and heaviest items above the list. Select a status count to filter the list. The **Source** column distinguishes copies with the same name. In **Checks → Skills**, select a Desktop or Orca profile for the inventory and file-based estimate. Expand Claude or Codex to compare names, timestamps and differences. A dash means unknown. Partial lists give a lower bound. Seeing a name in context does not prove the agent read or used the skill. The session account may be unknown. **Check** refreshes the standard CLI catalog without sending a prompt and may update caches or contact remote services. Use **MCP servers** to measure tools.
 4. **Projects.** For each repo: what's on, what's worth turning off and how many tokens you save.
-5. **Sync.** Bring scattered skills and MCP servers into the library. Every change comes as a **plan**: you check the preview, pick the operations and apply.
+5. **Sync.** Bring scattered skills and MCP servers into the library. Review the plan, choose the operations and apply. Once an item is managed, **Realign automatically** keeps it in sync by default.
 6. **Poly.** You can edit starter questions before sending them. Ask, for example, *"which skills do I never use?"* or press **Analyze**. Poly explains what it recommends and why, then prepares previews you can approve or dismiss. Plans still to decide are listed at the bottom of the chat, where you can apply several, or all, at once. Poly can also edit a setting for you (*"keep Claude Code conversations for 90 days"*): it reads the file and shows the change as a diff. Low-risk changes you ask Poly to make are applied right away, each with an **Undo** button in the chat; you can turn this off in Settings.
 7. **Evaluate skills.** Open **Skill evaluator** in the menu: paste a link (a GitHub repo, skills.sh, a post or a video), choose whether it's for all your projects or just one and press **Prepare the request**. The text goes to Poly's chat next to it, where you check it and send it; if you already have a conversation open, you choose whether to start a new one or continue that one. A new chat also has examples to complete. Poly tells you whether each skill is worth it and prepares the install: you tick which ones. You can also paste a screenshot in the chat (Ctrl+V). Videos need [yt-dlp](https://github.com/yt-dlp/yt-dlp) (and ffmpeg for the frames); the first time, Poly offers to install Whisper to transcribe the audio on your computer and SkillSpector for the security pass. Videos are always downloaded without cookies first; the browser chosen in Settings is used only if the site asks for a login. On first launch PolyContext also offers the `skill-evaluator` skill for Claude Code and Codex: you see what it installs before applying.
 
 The interface is available in English and Italian: it follows your system language and can be changed in Settings.
 
-The app stays in the tray and rescans every 30 minutes. If a scan starts while you're working elsewhere, Poly, the mascot, pops up in a corner of the screen and tells you what it found.
+By default, the app stays in the tray and rescans every 30 minutes. If a scan starts while you're working elsewhere, Poly, the mascot, pops up in a corner of the screen and tells you what it found.
 
 ### Poly Bridge for Claude, Codex and OpenCode
 
@@ -125,7 +135,7 @@ Poly reads recognized migration notices as text only when the source cache match
 
 Dashboard and Inventory group bundled Codex skills, skills synced from claude.ai and official marketplace skills under Native. Click to expand. Their tokens still count towards context totals. Native versions can differ between agents. A personal copy with the same name still triggers a warning.
 
-In Settings → Native items, edit the native list in settings.json, one rule per line. Rules accept sources (source:system), marketplaces (marketplace:claude-plugins-official), keys (skill:example) and path globs (~/.agents/skills/team-*). The last match wins. Prefix a rule with ! to exclude. The item detail button applies to all copies of the key. These rules leave agent files unchanged.
+In Settings → Native items, edit the rules in the text box, one rule per line. Rules accept sources (source:system), marketplaces (marketplace:claude-plugins-official), keys (skill:example) and path globs (`~/.agents/skills/team-*`). The last match wins. Prefix a rule with ! to exclude. The item detail button applies to all copies of the key. These rules leave agent files unchanged.
 
 ## Local diagnostics
 
@@ -137,12 +147,12 @@ Logs stay on your device. They include timings, error categories, model and tool
 
 PolyContext touches files you use every day, so it follows strict rules:
 
-- **No writes without an approved plan.** Every change shows up in a preview first. Whatever would be overwritten goes into a backup you can restore from the UI.
+- **Sync and backups.** Review the plan before adding items to the library. By default, **Sync → Realign automatically** can recreate missing links and import changes made by an app if the library copy is unchanged. You resolve conflicts. You can restore backups from **Sync**.
 - **Scanning never starts processes.** The MCP profiler and active skill probe run only on request.
-- **The assistant proposes, PolyContext applies.** Poly runs isolated: it doesn't see your plugins, skills or MCP servers and doesn't write files. It can read the config folders PolyContext scans (`~/.claude`, `~/.claude.json`, `~/.codex`, `~/.agents`, Orca profiles, and in projects `.claude`, `.codex`, `.agents`, `.mcp.json`, `opencode.json`, `AGENTS.md`, `CLAUDE.md`), with secrets masked; never chats, logs or credentials. It can only propose a plan, which appears in the chat as a preview, with the diff for file edits that leave other keys and formatting as they are. When you press Apply, PolyContext carries it out, backing up whatever changes.
+- **Poly works in an isolated session.** It uses PolyContext tools to inspect your inventory and propose changes. It can read supported configuration files in `~/.claude`, `~/.claude.json`, `~/.codex`, `~/.agents`, Orca profiles and project paths (`.claude`, `.codex`, `.agents`, `.mcp.json`, `opencode.json(c)`, `AGENTS.md`, `CLAUDE.md`). PolyContext masks secrets, excludes chats, logs and credentials, and applies file edits through plans with diffs and backups.
 - **Project access.** Ask Poly to change `skills/` or `scripts/sync_skills.py`, for example. A dialog shows the scanned project and the requested path. **Allow for this chat** lets Poly read supported text files in that project and share them with the model until you switch chats or quit the app. You always review and apply these changes yourself, even with automatic changes enabled. Git metadata, credentials, histories and logs stay out of scope. Poly does not run project scripts or commit to the repo.
 - **Poly’s suggestions wait for your click. Automatic application is on by default for low-risk changes you explicitly request.** You can turn this off in Settings. Poly applies by itself only low-risk plans: every operation has a backup, no file is tracked in git, nothing is installed or uninstalled, and no commands, permissions, hooks or servers change. A plan born in a conversation where Poly read outside content (web pages, downloaded skills, videos, screenshots) always waits for your click. The chat says what was applied and offers **Undo**.
-- **Secrets are never stored.** `env` values, headers and tokens are masked in logs and in the UI. The library holds only environment variable names.
+- **Sensitive settings.** PolyContext masks `env` values, headers and tokens in logs and in the UI. The library stores references to environment variables for these secrets.
 - **Chat text stays out of the cache.** PolyContext extracts the names of listed or used skills, names of MCP servers called, folders and timestamps from local histories. It flags partial lists and labels Codex skills from Curated or Orca when the source is identifiable.
 - **Scripts run only after you confirm.** Code blocks in the chat have a Copy button. PowerShell, Bash and cmd blocks also have Run, which shows the script in a confirmation dialog first. Run is not offered in conversations where Poly read outside content (web pages, downloaded skills, videos, pasted screenshots): there you copy the script and check it yourself.
 - **Skills from the web stay in quarantine.** They are downloaded without running anything. A high-risk skill is never ticked by default, and installing it anyway asks for a second confirmation.
@@ -162,7 +172,8 @@ npm run dev
 | Command | What it does |
 |---|---|
 | `npm run dev` | Starts the app in development, with hot reload |
-| `npm test` | vitest tests, on a fake home |
+| `npm test` | Run the standard Vitest suite with temporary data. CI skips the real-client tests. |
+| `npx vitest run test/bridge-e2e.test.ts` | Set `POLYCONTEXT_E2E=1` first. Tests Bridge hooks with installed CLIs, temporary homes and a local mock model. Missing clients are skipped. |
 | `npm run typecheck` | Type checks main, preload and renderer |
 | `npm run scan` | Scan from the terminal, no UI |
 | `npm run sync:dry` | Sync preview on the real paths, without applying anything |
@@ -170,7 +181,7 @@ npm run dev
 
 Stack: Electron, React 19, TypeScript, Vite, vitest, Claude Agent SDK, MCP SDK.
 
-Work happens on `develop`; every push to `main` publishes a release for the version in `package.json`. UI text lives in the code in both languages, as `tr('italiano', 'English')`.
+Development happens on `develop`. A push to `main` publishes the version in `package.json` if its tag does not already exist. UI text lives in the code in both languages, as `tr('italiano', 'English')`.
 
 Architecture and design decisions are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), per-project switches in [`docs/INTERRUTTORI.md`](docs/INTERRUTTORI.md), and the rules for contributors, people and AI agents alike, in [`AGENTS.md`](AGENTS.md). These docs are in Italian for now.
 

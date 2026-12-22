@@ -4,6 +4,7 @@ import path from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import type { Inventory } from '../src/shared/types'
 import { appBudget } from '../src/shared/budget'
+import { skillMatrix } from '../src/shared/skillProbe'
 import type { ResolvedPaths } from '../src/main/paths/resolver'
 import { scan } from '../src/main/scanner'
 
@@ -85,5 +86,17 @@ describe('account e profili di Orca', () => {
     const labels = inv.locations.filter((l) => l.account).map((l) => l.label)
     expect(labels).toContain('Orca · Codex (account a1) · skills/')
     expect(labels).toContain('Orca · Claude (profilo p-a2) · skills/')
+  })
+
+  it('confronta il catalogo della chat con il solo account scelto e conserva le origini aggiunte da Orca', () => {
+    expect(inv.locations.filter(l => l.account).every(l => l.readonly)).toBe(true)
+    const matrix = skillMatrix(inv, 'orca-codex', home, undefined, {
+      family: 'codex', cwd: home, t: '2026-12-22T00:00:00Z',
+      names: ['imagegen', 'extra', 'visual'], origins: { extra: 'curated', visual: 'orca' }
+    }, 'a2')
+    expect(matrix.rows.some(r => r.name === 'foo')).toBe(false)
+    expect(matrix.rows.find(r => r.name === 'imagegen')).toMatchObject({ expected: true, injected: true })
+    expect(matrix.rows.find(r => r.name === 'extra')).toMatchObject({ expected: false, injected: true, origin: 'curated' })
+    expect(matrix.rows.find(r => r.name === 'visual')).toMatchObject({ expected: false, injected: true, origin: 'orca' })
   })
 })
