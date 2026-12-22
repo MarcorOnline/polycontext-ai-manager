@@ -108,6 +108,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb
 .tag.instructions { color: var(--orca); }
 .tag.plugin { color: var(--dup); }
 .tag.ro { margin-left: 6px; }
+.tag.verb { color: var(--text); font-weight: 600; }
 .tag.local { color: var(--orca); }
 .tag.sugg { color: var(--accent); margin-left: 8px; }
 .tag.dup { color: var(--warn); border-color: var(--warn); margin-left: 8px; }
@@ -233,7 +234,7 @@ tr.detail > td { background: var(--bg); padding: 12px 16px 16px 32px; }
 .cp-meter span { display: block; height: 100%; background: var(--accent); }
 .cp-context.high .cp-meter span { background: var(--warn); }
 .cp-context .btn { margin-left: auto; }
-.cp-list { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.cp-list { flex: 1; min-height: 80px; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .cp-empty { padding: 30px 10px; text-align: center; }
 .cp-intro summary { cursor: pointer; }
 .cp-intro p { margin: 0 0 10px; }
@@ -279,8 +280,10 @@ tr.detail > td { background: var(--bg); padding: 12px 16px 16px 32px; }
 .cp-archived { display: flex; flex-direction: column; gap: 2px; text-align: left; font: inherit; color: var(--text); border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 8px 10px; cursor: pointer; }
 .cp-archived:hover { border-color: var(--accent); }
 .cp-reading { justify-content: space-between; }
-.cp-input { border-top: 1px solid var(--line); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.cp-input { min-height: 0; border-top: 1px solid var(--line); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .cp-input textarea { resize: vertical; min-height: 60px; }
+/* La casella cresce con il testo fino a metà finestra, poi scorre; se lo spazio manca si stringe lei, non la chat. */
+.cp-input > textarea { field-sizing: content; resize: none; flex: 0 1 auto; min-height: 72px; max-height: 50vh; }
 .cp-options { display: flex; gap: 6px; flex-wrap: wrap; }
 .cp-options select { flex: 1; min-width: 0; }
 .cp-options select.cp-engine { flex-basis: 100%; }

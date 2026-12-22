@@ -4,7 +4,7 @@ import { locale, tr } from '@shared/i18n'
 import { ScoutForm } from './ScoutForm'
 import { PLACEHOLDER } from './prompts'
 import { checkGroup, defaultChecks, DiffView, PlanChecklist, RiskConfirm, riskyChecked, toggleCheck, type PlanChecks } from '../views/SyncView'
-import { canUndo } from '@shared/plans'
+import { applyLabel, canUndo, checkedItems, checkHint, planLabel } from '@shared/plans'
 import { Markdown } from './Markdown'
 import { hasExternalContent } from '@shared/script'
 
@@ -118,7 +118,7 @@ interface PanelProps {
   draft?: { text: string; n: number }
   /** Progetti dell'inventario, per il valutatore di skill (in generale o per un progetto). */
   projects: { path: string; name: string }[]
-  /** Esempi di richieste (scheda del valutatore): al posto delle domande iniziali, vanno nella casella con il segnaposto selezionato. */
+  /** Esempi di richieste (scheda del valutatore), solo prima del primo messaggio: al posto delle domande iniziali, vanno nella casella con il segnaposto selezionato. */
   examples?: string[]
 }
 
@@ -197,7 +197,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
   useLayoutEffect(() => {
     const el = list.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
-  }, [items, reading])
+  }, [items, reading, text]) // text: la casella cresce e accorcia la chat, che resta in fondo
 
   if (!state) return <aside className="copilot"><div className="cp-empty muted">{tr('Caricamento…', 'Loading…')}</div></aside>
 
@@ -455,7 +455,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
               }}
             />
           )}
-          {examples && !scouting && !text.trim() && !running && !history && state.status !== 'unavailable' && state.status !== 'checking' && (
+          {examples && fresh && !scouting && !text.trim() && !running && !history && state.status !== 'unavailable' && state.status !== 'checking' && (
             <div className="cp-examples">
               <div className="small muted">{tr('Esempi di richieste: scegline uno e completalo', 'Example requests: pick one and complete it')}</div>
               {examples.map((x) => (
@@ -479,7 +479,6 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
           )}
           <textarea
             ref={input}
-            rows={draft && text === draft.text ? 8 : 3}
             value={text}
             placeholder={
               state.status === 'unavailable'
@@ -665,13 +664,15 @@ function PlanQueue({ plans, checksFor, picked, setPicked, busy, onApply, onShow 
   }
   // Niente selezionato: il pulsante applica tutti, e lo dice.
   const target = chosen.length ? chosen : usable
-  const label = !chosen.length
-    ? target.length === 1
-      ? tr('Applica l’unico piano', 'Apply the only plan')
-      : tr(`Applica tutti (${target.length})`, `Apply all (${target.length})`)
-    : chosen.length === 1
-      ? tr('Applica 1 piano selezionato', 'Apply 1 selected plan')
-      : tr(`Applica ${chosen.length} piani selezionati`, `Apply ${chosen.length} selected plans`)
+  const label = !target.length
+    ? tr('Niente da applicare', 'Nothing to apply')
+    : !chosen.length
+      ? target.length === 1
+        ? tr('Applica l’unico piano', 'Apply the only plan')
+        : tr(`Applica tutti (${target.length})`, `Apply all (${target.length})`)
+      : chosen.length === 1
+        ? tr('Applica 1 piano selezionato', 'Apply 1 selected plan')
+        : tr(`Applica ${chosen.length} piani selezionati`, `Apply ${chosen.length} selected plans`)
   return (
     <div className="cp-queue">
       <div className="row">
@@ -699,13 +700,24 @@ function PlanQueue({ plans, checksFor, picked, setPicked, busy, onApply, onShow 
         {plans.map((p) => {
           const k = count(p)
           const m = p.plan.actions.length
+          const title = planLabel(p.title, p.plan)
+          const skills = p.plan.kind === 'install' ? p.plan.items?.length : undefined
+          const on = skills ? checkedItems(p.plan, checksFor(p.plan).checked).length : k
           return (
             <li key={p.id} className="row">
-              <input type="checkbox" checked={k > 0 && picked.has(p.id)} disabled={busy || !k} onChange={(e) => toggle(p.id, e.target.checked)} aria-label={p.title} />
+              <input type="checkbox" checked={k > 0 && picked.has(p.id)} disabled={busy || !k} onChange={(e) => toggle(p.id, e.target.checked)} aria-label={title} />
               <button className="cp-queue-title" onClick={() => onShow(p.id)} title={tr('Mostra il piano nella chat', 'Show the plan in the chat')}>
-                {p.title}
+                {title}
               </button>
-              <span className="muted">{k ? tr(`${k} di ${m}`, `${k} of ${m}`) : tr('nessuna operazione spuntata', 'no operations checked')}</span>
+              <span className="muted">
+                {skills
+                  ? on
+                    ? tr(`${on} di ${skills} skill`, `${on} of ${skills} skills`)
+                    : tr('nessuna skill spuntata', 'no skills checked')
+                  : k
+                    ? tr(`${k} di ${m}`, `${k} of ${m}`)
+                    : tr('nessuna operazione spuntata', 'no operations checked')}
+              </span>
             </li>
           )
         })}
@@ -882,7 +894,7 @@ function PlanCard({ item, call, checks, locked }: { item: PlanItem; call?: Call;
   return (
     <div className={`cp-plan ${item.status}`} id={`cp-plan-${item.id}`}>
       <div className="cp-plan-head">
-        <b>{item.title}</b>
+        <b>{planLabel(item.title, item.plan)}</b>
         {item.from && <span className="tag">{tr(`da ${item.from}`, `from ${item.from}`)}</span>}
         <span className={`tag${item.auto && !item.undo?.result ? ' auto' : ''}`}>
           {item.undo?.result ? tr('annullato', 'undone') : item.auto ? tr('applicato senza chiedere', 'applied without asking') : PLAN_STATUS[item.status]}
@@ -895,8 +907,8 @@ function PlanCard({ item, call, checks, locked }: { item: PlanItem; call?: Call;
         <>
           {ready && (
             <p className="small muted">
-              {tr('Niente è stato ancora modificato. Spunta le operazioni da eseguire.', 'Nothing has been changed yet. Check the operations to run.')}
-              {backups > 0 && tr(` ${backups} spostano qualcosa nel backup prima di scrivere.`, backups === 1 ? ' 1 moves something to the backup before writing.' : ` ${backups} move something to the backup before writing.`)}
+              {checkHint(item.plan)}
+              {backups > 0 && tr(backups === 1 ? ' 1 sposta qualcosa nel backup prima di scrivere.' : ` ${backups} spostano qualcosa nel backup prima di scrivere.`, backups === 1 ? ' 1 moves something to the backup before writing.' : ` ${backups} move something to the backup before writing.`)}
             </p>
           )}
           <PlanChecklist plan={item.plan} checks={checks} disabled={!ready || busy} />
@@ -992,7 +1004,7 @@ function PlanCard({ item, call, checks, locked }: { item: PlanItem; call?: Call;
                 onClick={() => (risky.length ? setConfirm(true) : void act(() => window.api.copilotApplyPlan(item.id, [...checks.checked])))}
               >
                 {risky.length ? '⚠ ' : ''}
-                {n === 1 ? tr('Applica 1 operazione', 'Apply 1 operation') : tr(`Applica ${n} operazioni`, `Apply ${n} operations`)}
+                {applyLabel(item.plan, checks.checked)}
                 {risky.length ? tr(' · rischio alto', ' · high risk') : ''}
               </button>
             </>

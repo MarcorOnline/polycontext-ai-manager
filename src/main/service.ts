@@ -511,6 +511,13 @@ export class AppService extends EventEmitter<ServiceEvents> {
       })
     }
     const plan = await this.sync.planInstall(items)
+    if (plan.actions.length)
+      plan.notes = [
+        tr(
+          'Le skill installate sono copie nell’archivio di Poly: restano anche se rimuovi il marketplace o il plugin da cui arrivano.',
+          'Installed skills are copies in Poly’s library: they stay even if you remove the marketplace or plugin they come from.'
+        )
+      ]
     for (const it of items) {
       const short = it.info.title.toLowerCase()
       const same = this.inventory?.entities.filter((e) => e.kind === 'skill' && e.name.replace(/^.*:/, '').toLowerCase() === short && e.name.includes(':'))

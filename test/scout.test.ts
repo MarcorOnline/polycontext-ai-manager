@@ -15,7 +15,7 @@ import { SyncEngine, type InstallItem } from '../src/main/sync/engine'
 import { inspect, pointsTo } from '../src/main/sync/fsops'
 import { loadManifest } from '../src/main/sync/store'
 import { copilotTools, type CopilotSource } from '../src/main/copilot/tools'
-import { defaultChecks, riskyChecked } from '../src/shared/plans'
+import { actionText, actionVerb, applyLabel, checkHint, defaultChecks, planLabel, riskyChecked } from '../src/shared/plans'
 
 // Archivi tar costruiti a mano, come quelli di GitHub: intestazione pax globale con il commit e cartella radice.
 function header(name: string, size: number, type: string, linkName = ''): Buffer {
@@ -302,6 +302,22 @@ describe('installazione', () => {
     expect(riskyChecked(p, new Set(p.actions.map((a) => a.id))).map((i) => i.title)).toEqual(['risky'])
   })
 
+  it('la scheda dice sempre che si installa: verbo per riga, titolo e pulsante', async () => {
+    const p = await plan([
+      { id: ids.pdf, verdict: 'recommended' },
+      { id: ids.risky, verdict: 'discouraged' }
+    ])
+    expect(p.items?.map((i) => i.verb)).toEqual(['Installa', 'Installa'])
+    expect(applyLabel(p, defaultChecks(p))).toBe('Installa 1 skill')
+    const edit = { id: 'e', op: 'edit' as const, itemKey: '', path: '', detail: 'Elimina ~/.claude/x.md: il file va nel backup', auto: false, backup: true }
+    expect([actionVerb(edit), actionText(edit)]).toEqual(['Elimina', '~/.claude/x.md: il file va nel backup'])
+    expect(applyLabel(p, new Set())).toBe('Nessuna skill spuntata')
+    expect(planLabel('Skill di acme/skills: valutazione', p)).toBe('Installa · Skill di acme/skills: valutazione')
+    expect(planLabel('Installa pdf-tools', p)).toBe('Installa pdf-tools')
+    expect(checkHint(p)).not.toContain('non ne consiglia nessuna')
+    expect(checkHint(await plan([{ id: ids.risky, verdict: 'discouraged' }]))).toContain('non ne consiglia nessuna')
+  })
+
   it('applicata: la skill entra nell’archivio, collegata a Claude e Codex', async () => {
     const p = await plan([{ id: ids.pdf, verdict: 'recommended' }])
     const r = await engine.apply(p.id, [...defaultChecks(p)])
@@ -386,6 +402,12 @@ describe('strumenti del copilota', () => {
     expect(read.fileDellaSkill).toEqual(['SKILL.md'])
     await tools.get('proponi_installazione')!.run({ titolo: 'Installa one', skill: [{ id, verdetto: 'consigliata', motivo: 'utile', app: ['codex'] }] })
     expect(proposed[0]).toEqual({ kind: 'install', requests: [{ candidate: id, verdict: 'recommended', reason: 'utile', targets: ['agents'] }] })
+    // Tutte sconsigliate: niente piano, salvo richiesta esplicita.
+    const no = { titolo: 'Installa one', skill: [{ id, verdetto: 'sconsigliata', motivo: 'non serve' }] }
+    expect(await tools.get('proponi_installazione')!.run(no)).toMatchObject({ piano: expect.stringContaining('non preparato') })
+    expect(proposed).toHaveLength(1)
+    await tools.get('proponi_installazione')!.run({ ...no, richiestaEsplicita: true })
+    expect(proposed).toHaveLength(2)
     await expect(tools.get('scarica_skill')!.run({ url: 'https://www.instagram.com/p/x/' })).rejects.toThrow(/instagram/)
   })
 })

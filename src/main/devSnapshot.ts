@@ -404,6 +404,12 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await win.webContents.executeJavaScript(`document.querySelector('.cp-queue input[type=checkbox]')?.click()`)
     await wait(300)
     await shot('20b2-assistente-piani-da-decidere')
+    // La casella cresce con il testo, poi scorre: qualche riga, e molte più di metà finestra.
+    for (const n of [8, 60, 0]) {
+      await win.webContents.executeJavaScript(`(() => { const t = document.querySelector('.cp-input > textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, Array.from({ length: ${n} }, (_, i) => 'Riga ' + (i + 1)).join('\\n')); t.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+      await wait(300)
+      if (n) await shot(`20b3-casella-${n}-righe`)
+    }
     await click('.cp-plan .btn', tr('Scarta', 'Discard'))
     await wait(400)
     await click('.cp-plan.ready .btn', tr('Scarta', 'Discard'))

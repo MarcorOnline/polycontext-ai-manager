@@ -41,7 +41,7 @@ export function ScoutView({ ctx }: { ctx: Ctx }) {
             'Saw a video, a post or a repo recommending some skills? Before you install them, Poly evaluates them for you: whether they help your projects, whether they overlap with the ones you already have, how much context they take and whether they are safe.'
           )}
         </p>
-        <p className="muted">{tr('Scrivi la richiesta nella chat di Poly qui a destra: ci sono degli esempi da completare.', 'Write the request in Poly’s chat on the right: there are some examples to complete.')}</p>
+        <p className="muted">{tr('Scrivi la richiesta nella chat di Poly qui a destra: in una conversazione nuova trovi degli esempi da completare.', 'Write the request in Poly’s chat on the right: a new conversation has some examples to complete.')}</p>
       </section>
 
       <section className="stack-sm">
@@ -69,8 +69,8 @@ export function ScoutView({ ctx }: { ctx: Ctx }) {
           </li>
           <li>
             {tr(
-              'Ti propone un piano di installazione, in generale o per un solo progetto: le consigliate sono già spuntate, quelle a rischio alto chiedono una seconda conferma. Niente si installa finché non premi Applica, e ogni installazione ha il suo backup.',
-              'It proposes an installation plan, in general or for a single project: the recommended ones are already checked, high-risk ones ask for a second confirmation. Nothing is installed until you press Apply, and every installation has its backup.'
+              'Ti propone un piano di installazione, in generale o per un solo progetto: le consigliate sono già spuntate, quelle a rischio alto chiedono una seconda conferma. Niente si installa finché non premi Installa, e ogni installazione ha il suo backup.',
+              'It proposes an installation plan, in general or for a single project: the recommended ones are already checked, high-risk ones ask for a second confirmation. Nothing is installed until you press Install, and every installation has its backup.'
             )}
           </li>
         </ol>

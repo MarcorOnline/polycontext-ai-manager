@@ -1039,6 +1039,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         riskReasons: hooks.adapters.map(v => v.event + (v.allowed ? ' (' + v.allowed.join('|') + ')' : v.matcher ? ' (' + v.matcher + ')' : '') + ' · ' + v.script + ' · ' + v.timeout + ' s')
       } : ({
         reason,
+        ...(next ? { verb: tr('Collega', 'Link') } : {}),
         key: 'skill:' + name, title: next ? name + ' · ' + next.label : tr('Scollega ', 'Unlink ') + name,
         checked: next?.recommended ?? true
       })).sort((a, b) => Number(b.key === 'bridge:hooks') - Number(a.key === 'bridge:hooks') || Number(b.checked) - Number(a.checked) || a.title.localeCompare(b.title))
@@ -1163,7 +1164,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         await this.planAdoptFile(c, rec, it.req, cand, offs, it.from)
         if (rec.plan.actions.length > before) {
           if (it.replaces && it.replaces !== name) await this.planRenamed(c, rec, it.req.key, it.replaces)
-          infos.push(it.info)
+          infos.push({ ...it.info, verb: c.manifest.skills[name] ? tr('Sostituisci', 'Replace') : tr('Installa', 'Install') })
         }
       }
       if (offs.length) await this.planAdoptRepos(c, rec, offs)

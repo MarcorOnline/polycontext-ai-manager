@@ -127,8 +127,8 @@ const planTitle = () =>
     .max(120)
     .describe(
       tr(
-        'titolo breve del piano, in italiano, che dica cosa fa (es. "Spegni pdf in sito-cliente")',
-        'titolo breve del piano, in inglese (English), che dica cosa fa (es. "Turn off pdf in client-site")'
+        'titolo breve del piano, in italiano: comincia con il verbo di ciò che succede applicandolo (Installa, Rimuovi, Spegni, Modifica…), mai «valutazione» o «analisi» (es. "Spegni pdf in sito-cliente")',
+        'titolo breve del piano, in inglese (English): comincia con il verbo di ciò che succede applicandolo (Install, Remove, Turn off, Change…), mai «evaluation» o «analysis» (es. "Turn off pdf in client-site")'
       )
     )
 
@@ -880,7 +880,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'proponi_installazione',
       description: [
-        "Prepara il piano per installare skill scaricate con scarica_skill, dopo il resoconto della valutazione. Metti tutte le skill valutate, anche le sconsigliate: la scheda nella chat ha una riga per skill con il tuo verdetto e il rischio calcolato dall'app, e parte con la spunta solo sulle consigliate senza rischio alto. L'utente sceglie e applica.",
+        "Prepara il piano per installare skill scaricate con scarica_skill, dopo il resoconto della valutazione. Usalo solo se almeno una skill è consigliata o dubbia, o se l'utente chiede di installarne una sconsigliata (richiestaEsplicita true): se sono tutte sconsigliate basta il resoconto. Altrimenti metti tutte le skill valutate, anche le sconsigliate: la scheda nella chat ha una riga per skill con il tuo verdetto e il rischio calcolato dall'app, e parte con la spunta solo sulle consigliate senza rischio alto. L'utente sceglie e applica.",
         "Installare vuol dire portarla nell'archivio di PolyContext e collegarla: per tutti (assente 'progetti') o spenta di default e accesa solo nei progetti indicati. 'app' sceglie Claude (~/.claude/skills, anche Orca·Claude) e Codex (~/.agents/skills, anche Orca·Codex); assente: tutte e due."
       ].join(' '),
       input: {
@@ -899,6 +899,12 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           .max(30)
       },
       async run(a) {
+        // Un piano che installa solo skill sconsigliate contraddice il resoconto: si prepara solo se l'utente lo chiede.
+        if (a.richiestaEsplicita !== true && (a.skill as { verdetto: string }[]).every((x) => x.verdetto === 'sconsigliata'))
+          return {
+            piano: 'non preparato: sono tutte sconsigliate, quindi non c’è niente da installare.',
+            nota: 'Di’ all’utente che non consigli di installarne nessuna e perché. Se te ne chiede una lo stesso, ripeti con richiestaEsplicita true.'
+          }
         const inv = src.inventory()
         const requests = (a.skill as { id: string; verdetto: string; motivo: string; progetti?: string[]; app?: ('claude' | 'codex')[] }[]).map((x) => {
           const apps = x.app?.length ? x.app : ['claude', 'codex']

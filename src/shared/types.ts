@@ -524,6 +524,8 @@ export interface SyncPlan {
 export interface PlanItemInfo {
   key: string
   title: string
+  /** Cosa succede a questo elemento se lo si spunta (es. «Installa»); assente se il titolo lo dice già. */
+  verb?: string
   /** Consiglio del copilota: decide solo la spunta di partenza. */
   verdict?: ScoutVerdict
   reason?: string

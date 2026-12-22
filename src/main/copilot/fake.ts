@@ -113,10 +113,11 @@ const fakeInstallPlan = (): SyncPlan => ({
   ],
   warnings: [],
   items: [
-    { key: 'skill:commit-coach', title: 'commit-coach', verdict: 'recommended', reason: 'Messaggi di commit dal diff: non hai niente di simile, pesa poco.', risk: 'low', riskReasons: [], checked: true },
+    { key: 'skill:commit-coach', title: 'commit-coach', verb: 'Installa', verdict: 'recommended', reason: 'Messaggi di commit dal diff: non hai niente di simile, pesa poco.', risk: 'low', riskReasons: [], checked: true },
     {
       key: 'skill:turbo-setup',
       title: 'turbo-setup',
+      verb: 'Installa',
       verdict: 'discouraged',
       reason: 'Esegue uno script scaricato e legge le chiavi SSH; si sovrappone a env-check.',
       risk: 'high',

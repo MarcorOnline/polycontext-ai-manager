@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { checkGroup, defaultChecks, riskyChecked } from '@shared/plans'
+import { actionText, actionVerb, applyLabel, checkGroup, checkHint, defaultChecks, riskyChecked } from '@shared/plans'
 import {
   BRIDGE_ROUTES,
   SYNC_TARGET_LABELS,
@@ -730,8 +730,8 @@ export function PlanChecklist({ plan, checks, disabled }: { plan: SyncPlan; chec
                 onChange={(e) => toggle(a, e.target.checked)}
               />
               <span>
-                <span className="tag">{OP_LABEL[a.op]}</span>
-                {a.detail}
+                <span className="tag verb">{actionVerb(a)}</span>
+                {actionText(a)}
                 {a.auto && <span className="muted small"> · {tr('automatica', 'automatic')}</span>}
               </span>
             </label>
@@ -788,8 +788,8 @@ function PlanItemsChecklist({ plan, checks, disabled }: { plan: SyncPlan; checks
       <label className="row">
         <input type="checkbox" checked={checked.has(a.id)} disabled={disabled} onChange={(e) => toggle(a, e.target.checked)} />
         <span>
-          <span className="tag">{OP_LABEL[a.op]}</span>
-          {a.detail}
+          <span className="tag verb">{actionVerb(a)}</span>
+          {actionText(a)}
         </span>
       </label>
       {a.diff && <DiffView diff={a.diff} />}
@@ -818,8 +818,9 @@ function PlanItemsChecklist({ plan, checks, disabled }: { plan: SyncPlan; checks
                 onChange={(e) => acts.forEach((a) => toggle(a, e.target.checked))}
               />
               <span>
+                {it.verb && <span className="tag verb">{it.verb}</span>}
                 <b>{it.title}</b>
-                {it.verdict && <span className={`tag verdict-${it.verdict}`}>{VERDICT_LABEL[it.verdict]}</span>}
+                {it.verdict && <span className={`tag verdict-${it.verdict}`} title={tr('Il consiglio di Poly sull’installarla', 'Poly’s advice on installing it')}>{VERDICT_LABEL[it.verdict]}</span>}
                 {it.risk && <span className={`tag risk-${it.risk}`}>{RISK_LABEL[it.risk]}</span>}
               </span>
             </label>
@@ -867,7 +868,7 @@ export function PlanModal({ plan, busy, onCancel, onApply, moveToLibrary }: { pl
         ) : (
           <>
             <p className="small muted">
-              {tr('Niente è stato ancora modificato. Spunta le operazioni da eseguire.', 'Nothing has been changed yet. Check the operations to run.')}
+              {checkHint(plan)}
               {plan.referenceRepo && tr(' Puoi ripristinare i collegamenti da Sincronizzazione.', ' You can restore links from Sync.')}
               {!plan.referenceRepo && backups > 0 &&
                 (backups === 1
@@ -890,9 +891,7 @@ export function PlanModal({ plan, busy, onCancel, onApply, moveToLibrary }: { pl
           </button>
           {plan.actions.length > 0 && (
             <button className="btn primary" disabled={busy || !checked.size || (moveToLibrary && !plan.actions.some(a => a.op === 'adopt' && checked.has(a.id)))} onClick={() => risky.length ? setConfirm(true) : onApply([...checked])}>
-              {checked.size === 1
-                ? tr(`Applica ${checked.size} operazione`, `Apply ${checked.size} operation`)
-                : tr(`Applica ${checked.size} operazioni`, `Apply ${checked.size} operations`)}
+              {applyLabel(plan, checked)}
             </button>
           )}
         </div>

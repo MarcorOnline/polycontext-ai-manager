@@ -321,7 +321,7 @@ Richiesta di Marco del 13/12/2026: in rete si trovano skill consigliate (post, v
 
 **Decisioni del 13/12/2026:**
 
-- **Tutto dentro Poly.** Si parte dalla chat: «ne discuto con Poly». La voce «Valutatore di skill» del menu (`ScoutView.tsx`) spiega a cosa serve, mostra quali programmi ci sono (`scoutTools`, solo ricerca di file) e lo stato di `skill-evaluator`, e apre la chat di Poly con degli esempi di richieste (`scoutExamples`: dal progetto e dalla skill più usati). Un esempio va nella casella con il segnaposto `[…]` selezionato, per incollarci sopra il link; non parte mai da sé. Il pulsante «Valuta skill…» del pannello apre un piccolo modulo (materiale e ambito: tutti i progetti o un progetto), che scrive la richiesta nella casella e non la manda (`ScoutForm.tsx`, `scoutPrompt`).
+- **Tutto dentro Poly.** Si parte dalla chat: «ne discuto con Poly». La voce «Valutatore di skill» del menu (`ScoutView.tsx`) spiega a cosa serve, mostra quali programmi ci sono (`scoutTools`, solo ricerca di file) e lo stato di `skill-evaluator`, e apre la chat di Poly con degli esempi di richieste (`scoutExamples`: dal progetto e dalla skill più usati). Un esempio va nella casella con il segnaposto `[…]` selezionato, per incollarci sopra il link; non parte mai da sé. Gli esempi ci sono solo in una conversazione nuova: spariscono con il primo messaggio. Il pulsante «Valuta skill…» del pannello apre un piccolo modulo (materiale e ambito: tutti i progetti o un progetto), che scrive la richiesta nella casella e non la manda (`ScoutForm.tsx`, `scoutPrompt`).
 - **SkillSpector** (NVIDIA, Apache 2.0) come passata di sicurezza. Si chiede di installarlo al primo uso e poi resta. Usa l'analisi semantica quando c'è Claude Code sul computer.
 - **Rischio alto.** Si può installare, ma il pulsante è rosso con l'avviso, e il clic chiede «Sei proprio sicuro?».
 - **Skill `skill-evaluator` negli agenti**, accesa di default: fa da pre-valutatore al posto di skill-installer. Fino alla 0.8.2 si chiamava `valuta-skill`; il nome inglese (14/12/2026) si affianca a `skill-creator` e `skill-installer` nel menu degli agenti e vale per chiunque usi l'app.
@@ -356,6 +356,8 @@ Richiesta di Marco del 13/12/2026: in rete si trovano skill consigliate (post, v
    - Il piano ha `items`, una riga per skill con verdetto, rischio e motivi.
    - La riga è spuntata solo se la skill è consigliata e il rischio non è alto (`skillRisk` nel service: il peggiore fra i controlli statici e SkillSpector; DO_NOT_INSTALL o punteggio > 50 = alto).
    - Si avvisa se esiste già una skill con quel nome nel manifest o in un plugin.
+   - Se sono tutte sconsigliate lo strumento non prepara il piano, salvo richiesta esplicita dell'utente: un piano che installa ciò che il resoconto sconsiglia è un controsenso. Le richieste della inbox arrivano comunque, e la scheda dice che Poly non ne consiglia nessuna.
+   - Il verbo è sempre visibile (`src/shared/plans.ts`): `verb` su ogni riga («Installa», «Sostituisci»), `actionVerb` su ogni operazione di qualsiasi piano, `planLabel` davanti a un titolo che non dice che si installa, `applyLabel` sul pulsante («Installa 2 skill»).
 
 **Skill `skill-evaluator` negli agenti** (`agentSkill.ts`):
 
