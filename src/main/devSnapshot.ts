@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { BrowserWindow } from 'electron'
 import type { Mascot } from './mascot/mascot'
 import { lang, tr } from '@shared/i18n'
+import type { UpdateStatus } from '@shared/types'
 
 /**
  * Solo sviluppo: POLYCONTEXT_SNAPSHOT_DIR=<dir> fa scansionare l'app, salvare uno screenshot
@@ -231,6 +232,15 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   )
   await wait(300)
   await shot('06b-impostazioni-valutatore')
+  // L'avviso di aggiornamento sopra la versione: stati finti, nessuna richiesta a GitHub.
+  const release = { tag: 'v9.9.9', url: 'https://github.com/MarcorOnline/polycontext-ai-manager/releases', installer: true as const }
+  const updateShots: [string, UpdateStatus['download']][] = [['disponibile', undefined], ['scaricamento', { state: 'running', percent: 42 }], ['pronto', { state: 'ready' }], ['errore', { state: 'error' }]]
+  for (const [name, download] of updateShots) {
+    win.webContents.send('ev:updates', { state: 'available', release, download } satisfies UpdateStatus)
+    await wait(200)
+    await shot('06c-aggiornamento-' + name)
+  }
+  win.webContents.send('ev:updates', { state: 'idle' } satisfies UpdateStatus)
   // Dettaglio: prima riga espansa in Inventario e Progetti.
   await click('.nav', tr('Inventario', 'Inventory'))
   await wait(250)

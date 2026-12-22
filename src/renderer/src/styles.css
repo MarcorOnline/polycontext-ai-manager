@@ -369,6 +369,10 @@ tr.detail > td { background: var(--bg); padding: 12px 16px 16px 32px; }
 .guide-advice .btn { margin-top: 20px; background: #3759d2; }
 .nav-scout { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .side-foot > :not(.nav) { margin: 6px 10px 0; display: block; }
+.side-foot > .update-card { display: grid; gap: 8px; margin: 10px 0 8px; padding: 10px; border: 1px solid var(--accent); border-radius: 8px; background: var(--panel-2); overflow-wrap: anywhere; }
+.update-card p { margin: 0; }
+.update-card .btn { white-space: normal; background: #3759d2; }
+.update-card progress { width: 100%; accent-color: var(--accent); }
 .page > h1 { margin-bottom: 16px; }
 .guide-return { align-self: flex-end; float: right; margin: 2px 0 6px 8px; }
 .page > h1 + div { clear: both; }

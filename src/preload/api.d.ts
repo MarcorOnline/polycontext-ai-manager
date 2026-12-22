@@ -39,6 +39,10 @@ export interface PolyApi {
   getAppInfo(): Promise<AppInfo>
   getUpdateStatus(): Promise<UpdateStatus>
   checkForUpdates(): Promise<void>
+  /** Scarica l'installer della release nuova, senza avviarlo. */
+  downloadUpdate(): Promise<void>
+  /** Avvia l'installer scaricato e chiude l'app. */
+  installUpdate(): Promise<void>
   onUpdateStatus(cb: (s: UpdateStatus) => void): () => void
   getSettings(): Promise<Settings>
   updateSettings(patch: Partial<Settings>): Promise<Settings>

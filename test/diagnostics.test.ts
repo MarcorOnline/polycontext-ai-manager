@@ -71,7 +71,7 @@ describe('Diagnostica locale', () => {
     vi.stubGlobal('fetch', vi.fn()
       .mockResolvedValueOnce(new Response('riservato', { status: 429 }))
       .mockRejectedValueOnce(new Error('timeout riservato')))
-    const checker = new UpdateChecker('0.8.9', vi.fn(), log)
+    const checker = new UpdateChecker('0.8.9', vi.fn(), path.join(dir, 'updates'), log)
     await checker.check(true)
     await checker.check()
     const raw = readFileSync(file(), 'utf8')

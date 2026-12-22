@@ -14,6 +14,7 @@ import { Projects } from './views/Projects'
 import { ScoutView } from './views/ScoutView'
 import { SettingsView } from './views/SettingsView'
 import { SyncView } from './views/SyncView'
+import { UpdateCard } from './views/UpdateCard'
 
 const LABELS = {
   dashboard: 'Dashboard',
@@ -216,11 +217,7 @@ export function App() {
         <div className="nav-scout">{nav('scout')}</div>
         <div className="side-foot">
           {nav('settings')}
-          {updates.release && (
-            <a className="update-link" href={updates.release.url} target="_blank" rel="noreferrer noopener">
-              {tr(`${updates.release.tag} disponibile ↗`, `${updates.release.tag} available ↗`)}
-            </a>
-          )}
+          <UpdateCard updates={updates} mac={info?.platform === 'darwin'} />
           <div className="muted small">v{info?.version}</div>
         </div>
       </nav>

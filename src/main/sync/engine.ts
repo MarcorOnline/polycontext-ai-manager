@@ -295,6 +295,11 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     return this.opts.getSettings().ssotPath
   }
 
+  /** Si risolve quando le operazioni già in coda sono finite: l'app non si chiude a metà di un piano. */
+  idle(): Promise<void> {
+    return this.exclusive(async () => undefined)
+  }
+
   private exclusive<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.chain.then(fn, fn)
     this.chain = run.catch(() => undefined)

@@ -67,20 +67,14 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
           </button>
         </div>
         <div aria-live="polite">
-          {updates.release && (
-            <p>
-              <a className="update-link" href={updates.release.url} target="_blank" rel="noreferrer noopener">
-                {tr(`Scarica PolyContext ${updates.release.tag} da GitHub ↗`, `Get PolyContext ${updates.release.tag} on GitHub ↗`)}
-              </a>
-            </p>
-          )}
+          {updates.release && <p>{tr(`PolyContext ${updates.release.tag} è disponibile: lo scarichi dal riquadro in basso a sinistra, sopra la versione.`, `PolyContext ${updates.release.tag} is available: download it from the box at the bottom left, above the version.`)}</p>}
           {updates.state === 'current' && <p>{tr('PolyContext è aggiornato.', 'PolyContext is up to date.')}</p>}
           {updates.state === 'error' && <p>{tr('Verifica su GitHub non riuscita. Riprova più tardi.', 'Couldn’t check GitHub for updates. Try again later.')}</p>}
         </div>
         <div className="form">
           <label className="check">
             <input type="checkbox" checked={s.autoCheckUpdates} onChange={(e) => void save({ autoCheckUpdates: e.target.checked })} />
-            {tr('Cerca aggiornamenti su GitHub all’avvio e ogni 24 ore', 'Check GitHub for updates on startup and every 24 hours')}
+            {tr('Cerca aggiornamenti su GitHub all’avvio, ogni ora e quando torni su PolyContext', 'Check GitHub for updates on startup, every hour and when you return to PolyContext')}
           </label>
         </div>
         <p className="muted small">

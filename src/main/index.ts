@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron'
@@ -85,6 +86,47 @@ async function confirmRepo(root: string, file: string): Promise<boolean> {
   return result.response === 1
 }
 
+/**
+ * Avvia l'installer scaricato e chiude l'app, solo su clic. Windows: installazione silenziosa nella stessa cartella
+ * e riavvio dell'app (parametri di electron-builder). macOS: apre il dmg, l'app si trascina a mano in Applicazioni.
+ */
+async function installUpdate(): Promise<void> {
+  if (!app.isPackaged) return
+  if (service.copilot.state(true).status === 'running') {
+    const opts = {
+      type: 'question' as const,
+      title: 'PolyContext',
+      message: tr('Poly sta ancora rispondendo. Aggiornare adesso?', 'Poly is still replying. Update now?'),
+      detail: tr('L’aggiornamento chiude PolyContext e interrompe la risposta in corso.', 'Updating closes PolyContext and stops the current reply.'),
+      buttons: [tr('Aspetta', 'Wait'), tr('Aggiorna adesso', 'Update now')],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true
+    }
+    const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
+    if (r.response !== 1) return
+  }
+  const started = await updates.install(async (file) => {
+    await service.sync.idle()
+    if (process.platform === 'darwin') {
+      const error = await shell.openPath(file)
+      if (error) throw new Error(error)
+      return
+    }
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(file, ['--updated', '/S', '--force-run'], { detached: true, stdio: 'ignore' })
+      child.once('error', reject)
+      child.once('spawn', () => {
+        child.unref()
+        resolve()
+      })
+    })
+  })
+  if (!started) return
+  quitting = true
+  app.quit()
+}
+
 async function start(): Promise<void> {
   app.setAppUserModelId('dev.polycontext.manager')
   // Solo sviluppo: POLYCONTEXT_FAKE_COPILOT=1 sostituisce Claude Code con un motore finto (snapshot della UI).
@@ -94,7 +136,7 @@ async function start(): Promise<void> {
   updates = new UpdateChecker(app.getVersion(), (status) => {
     send('ev:updates', status)
     if (!quitting) refreshTray()
-  }, diagnostics)
+  }, path.join(app.getPath('userData'), 'updates'), diagnostics)
   registerIpc()
   forwardEvents()
   createTray()
@@ -161,6 +203,7 @@ function createWindow(): BrowserWindow {
     }
   })
   w.on('ready-to-show', () => w.show())
+  w.on('focus', () => updates.returned())
   w.on('close', (e) => {
     if (!quitting) {
       e.preventDefault()
@@ -209,8 +252,8 @@ function refreshTray(): void {
     Menu.buildFromTemplate([
       { label: tr('Apri PolyContext', 'Open PolyContext'), click: () => showWindow() },
       ...(release ? [{
-        label: tr(`PolyContext ${release.tag} disponibile su GitHub`, `PolyContext ${release.tag} available on GitHub`),
-        click: () => void shell.openExternal(release.url)
+        label: tr(`PolyContext ${release.tag} disponibile`, `PolyContext ${release.tag} available`),
+        click: () => (release.installer ? showWindow() : void shell.openExternal(release.url))
       }] : []),
       { label: st.running ? tr('Scansione in corso…', 'Scanning…') : tr('Scansiona ora', 'Scan now'), enabled: !st.running, click: () => void service.scanNow() },
       { type: 'separator' },
@@ -279,6 +322,8 @@ function registerIpc(): void {
   }))
   ipcMain.handle('updates:status', () => updates.get())
   ipcMain.handle('updates:check', () => updates.check())
+  ipcMain.handle('updates:download', () => updates.download())
+  ipcMain.handle('updates:install', () => installUpdate())
   ipcMain.handle('settings:get', () => service.settings.get())
   ipcMain.handle('settings:update', async (_e, patch: Partial<Settings>) => {
     const prev = service.settings.get()

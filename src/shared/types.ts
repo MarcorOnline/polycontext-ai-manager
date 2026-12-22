@@ -803,7 +803,14 @@ export interface ProfileProgress {
 export interface UpdateStatus {
   state: 'idle' | 'checking' | 'current' | 'available' | 'error'
   /** Conserva l'ultima release più recente anche se la verifica successiva fallisce. */
-  release?: { tag: string; url: string }
+  release?: {
+    tag: string
+    url: string
+    /** C'è un installer per questo sistema, con l'impronta pubblicata da GitHub: si scarica dall'app. */
+    installer?: true
+  }
+  /** Scaricamento dell'installer di `release`: parte solo su clic. */
+  download?: { state: 'running' | 'ready' | 'installing' | 'error'; percent?: number }
 }
 
 export interface AppInfo {

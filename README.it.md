@@ -65,7 +65,7 @@ PolyContext legge tutto questo, te lo mostra in un unico posto e ti propone le c
 
 Scarica l'installer dalla pagina delle [**Release**](https://github.com/MarcorOnline/polycontext-ai-manager/releases) e avvialo.
 
-Dopo la configurazione iniziale, PolyContext controlla su GitHub se è disponibile una nuova versione stabile all'avvio e ogni 24 ore, anche quando resta nella tray. Il controllo usa l'API pubblica di GitHub senza inviare l'inventario o le impostazioni. Se trova un aggiornamento, nella barra laterale e nel menu della tray compare un link alla release. Download e installazione sono manuali. In **Impostazioni → Aggiornamenti** puoi disattivare il controllo automatico o premere **Verifica ora**.
+Dopo la configurazione iniziale, PolyContext controlla su GitHub se è disponibile una nuova versione stabile all'avvio, ogni ora anche quando resta nella tray, e quando torni sulla finestra. Il controllo usa l'API pubblica di GitHub senza inviare l'inventario o le impostazioni. Se trova un aggiornamento, sopra il numero di versione in basso a sinistra compare un riquadro. Premi **Scarica**: PolyContext scarica l'installer senza aprire il browser e ne controlla l'impronta SHA-256 pubblicata da GitHub. Poi premi **Riavvia e aggiorna**: su Windows l'app si chiude, si aggiorna nella stessa cartella e riparte. Su macOS si apre il dmg e trascini tu l'app in Applicazioni. Su Linux resta il link alla release. Niente si scarica o si installa senza un clic. In **Impostazioni → Aggiornamenti** puoi disattivare il controllo automatico o premere **Verifica ora**.
 
 L'app è sviluppata e provata su **Windows**. Le build per macOS (`.dmg`) e Linux (`AppImage`, `.deb`) si generano dallo stesso codice, ma sono provate meno.
 
