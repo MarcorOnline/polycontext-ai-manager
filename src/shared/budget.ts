@@ -23,7 +23,7 @@ export function tokensFor(w: TokenWeight | undefined, app: AppId): { n: number; 
  */
 const TOOL_FAMILIES: Record<ToolAppId, string[][]> = {
   opencode: [['opencode', '.opencode'], ['.agents'], ['.claude']],
-  cursor: [['.cursor'], ['.agents'], ['.claude'], ['.codex']],
+  cursor: [['.cursor'], ['.claude'], ['.codex'], ['.agents']],
   copilot: [['.github', '.copilot'], ['.agents'], ['.claude']],
   antigravity: [['.gemini'], ['.agent'], ['.agents']]
 }

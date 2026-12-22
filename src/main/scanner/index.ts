@@ -229,6 +229,7 @@ const TOOL_MARKERS: [ToolAppId, string][] = [
   ['opencode', 'opencode.json'],
   ['opencode', 'opencode.jsonc'],
   ['cursor', '.cursor'],
+  ['cursor', '.cursorrules'],
   ['antigravity', '.agent'],
   ['antigravity', 'GEMINI.md']
 ]
@@ -495,13 +496,16 @@ async function scanProject(
   const codexApps: AppId[] = ['codex', 'orca-codex']
   const tools = (...ids: ToolAppId[]): AppId[] => ids.filter((t) => T[t])
 
-  // Istruzioni. Copilot legge anche il CLAUDE.md alla radice; OpenCode solo se manca AGENTS.md (documentazione, non verificato).
+  // Cursor e Copilot leggono anche CLAUDE.md alla radice. OpenCode solo se manca AGENTS.md.
   const hasAgents = await exists(path.join(dir, 'AGENTS.md'))
-  const claudeMdTools = [...tools('copilot'), ...(hasAgents ? [] : tools('opencode'))]
+  const claudeMdTools = [...tools('cursor', 'copilot'), ...(hasAgents ? [] : tools('opencode'))]
   const claudeInstr = loc('claude-instr', 'CLAUDE.md di progetto', dir, [...claudeApps, ...claudeMdTools])
-  const claudeOnly = claudeMdTools.length ? loc('claude-instr-local', 'CLAUDE.local.md · .claude/CLAUDE.md', dir, claudeApps) : claudeInstr
+  const claudeOnly = claudeMdTools.length ? loc('claude-instr-local', T.cursor ? '.claude/CLAUDE.md' : 'CLAUDE.local.md · .claude/CLAUDE.md', dir, claudeApps) : claudeInstr
+  const claudeLocal = T.cursor ? loc('claude-local', 'CLAUDE.local.md', dir, [...claudeApps, 'cursor']) : claudeOnly
   await c.instructions(path.join(dir, 'CLAUDE.md'), claudeInstr, 'CLAUDE.md')
-  for (const f of ['CLAUDE.local.md', path.join('.claude', 'CLAUDE.md')]) await c.instructions(path.join(dir, f), claudeOnly, f.replace(/\\/g, '/'))
+  await c.instructions(path.join(dir, 'CLAUDE.local.md'), claudeLocal)
+  await c.instructions(path.join(dir, '.claude', 'CLAUDE.md'), claudeOnly, '.claude/CLAUDE.md')
+  if (T.cursor) await c.instructions(path.join(dir, '.cursorrules'), loc('cursor-instr', '.cursorrules', dir, ['cursor']))
   await c.instructions(path.join(dir, 'AGENTS.md'), loc('codex-instr', 'AGENTS.md di progetto', dir, [...codexApps, ...tools('opencode', 'cursor', 'copilot', 'antigravity')]), 'AGENTS.md')
   if (T.copilot) await c.instructions(path.join(dir, '.github', 'copilot-instructions.md'), loc('copilot-instr', '.github/copilot-instructions.md', dir, ['copilot']), '.github/copilot-instructions.md')
   if (T.antigravity) await c.instructions(path.join(dir, 'GEMINI.md'), loc('gemini-instr', 'GEMINI.md di progetto', dir, ['antigravity']), 'GEMINI.md')

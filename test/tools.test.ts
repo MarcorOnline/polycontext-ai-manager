@@ -156,7 +156,7 @@ describe('altri strumenti di coding, in sola lettura', () => {
     expect(names('antigravity', 'instructions')).toEqual(['GEMINI.md'])
 
     // Nel progetto: la shared di .opencode vince su .agents, il CLAUDE.md alla radice vale per Copilot e OpenCode (manca AGENTS.md),
-    // CLAUDE.local.md solo per Claude; .mcp.json vale anche per Copilot.
+    // CLAUDE.local.md anche per Cursor, .mcp.json anche per Copilot.
     const ocp = appBudget(inv, new Map(), 'opencode', repo)
     expect(ocp.items.find((x) => x.inst.name === 'shared')?.inst.path).toContain('.opencode')
     expect(names('opencode', 'mcp', repo)).toEqual(['oc-proj'])
@@ -228,6 +228,30 @@ describe('altri strumenti di coding, in sola lettura', () => {
     const { inventory } = await scan({ roots: [], excludeDirs: [], maxDepth: 0 }, fakePaths(home, { antigravity }))
     expect(inventory.instances.find(i => i.name === 'remote')?.enabled).toBe(false)
     expect(appBudget(inventory, new Map(), 'antigravity').items.map(i => i.inst.name)).toEqual(['local'])
+  })
+
+  it('Cursor sceglie la prima cartella per nome in ciascun livello', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    const repo = path.join(home, 'repo')
+    const dirs = ['.cursor', '.claude', '.codex', '.agents']
+    for (const root of [home, repo]) {
+      for (const [i, name] of ['a', 'b', 'c', 'd'].entries()) {
+        for (const dir of dirs.slice(i)) await skill(path.join(root, dir, 'skills', name), name, dir)
+      }
+    }
+    const { inventory } = await scan({ roots: [repo], excludeDirs: [], maxDepth: 0 }, fakePaths(home, { cursor: path.join(home, '.cursor') }))
+    const budget = appBudget(inventory, new Map(), 'cursor', repo)
+    expect(budget.items.filter(x => x.loc.level === 'project').map(x => x.inst.description)).toEqual(dirs)
+    expect(appBudget(inventory, new Map(), 'cursor').items.map(x => x.inst.description)).toEqual(dirs)
+  })
+
+  it('Cursor legge insieme le istruzioni nella radice del progetto', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    const repo = path.join(home, 'repo')
+    const files = ['.cursorrules', 'AGENTS.md', 'CLAUDE.local.md', 'CLAUDE.md']
+    for (const file of [...files, '.claude/CLAUDE.md', 'GEMINI.md']) await write(path.join(repo, file), file)
+    const { inventory } = await scan({ roots: [repo], excludeDirs: [], maxDepth: 0 }, fakePaths(home, { cursor: path.join(home, '.cursor') }))
+    expect(appBudget(inventory, new Map(), 'cursor', repo).items.map(x => x.inst.name).sort()).toEqual(files)
   })
 
   it('Cursor: spegnimenti per progetto trovati anche col percorso reale (progetto raggiunto da un link)', async () => {
