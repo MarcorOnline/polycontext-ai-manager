@@ -116,7 +116,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
   // Codex (~/.codex) e le home Codex di Orca (una per account)
   phase({ step: 'codex' })
   const mainCodex = await scanCodexHome(c, P.codex.home, 'codex', 'Codex', false, undefined, tools('cursor'))
-  const agentsLoc = c.location('user:agents:skills', '~/.agents/skills', 'user', P.codex.agentsSkills, ['codex', 'orca-codex', ...tools('opencode', 'cursor', 'copilot')])
+  const agentsLoc = c.location('user:agents:skills', '~/.agents/skills', 'user', P.codex.agentsSkills, ['codex', 'orca-codex', ...tools('opencode', 'cursor', 'copilot', 'antigravity')])
   await c.skillsDir(P.codex.agentsSkills, agentsLoc, { toggles: mainCodex.cfg?.skillToggles })
   for (const h of P.orca.codexHomes) {
     const id = orcaAccount(h)
@@ -229,6 +229,7 @@ const TOOL_MARKERS: [ToolAppId, string][] = [
   ['opencode', 'opencode.json'],
   ['opencode', 'opencode.jsonc'],
   ['cursor', '.cursor'],
+  ['antigravity', '.agent'],
   ['antigravity', 'GEMINI.md']
 ]
 
@@ -277,7 +278,10 @@ async function scanTools(c: Collector, T: ToolDirs): Promise<void> {
     const d = T.antigravity
     const base = own('antigravity', 'base', `Antigravity · ${shortHome(d)}`, d)
     for (const f of ['GEMINI.md', 'AGENTS.md', path.join('config', 'GEMINI.md'), path.join('config', 'AGENTS.md')]) await c.instructions(path.join(d, f), base, f.replace(/\\/g, '/'))
-    await c.skillsDir(path.join(d, 'config', 'skills'), own('antigravity', 'skills', 'Antigravity · skills/', path.join(d, 'config', 'skills')))
+    for (const rel of ['skills', 'config/skills']) {
+      const dir = path.join(d, rel)
+      await c.skillsDir(dir, own('antigravity', 'skills', `Antigravity · ${rel}/`, dir))
+    }
     await mcpFile('antigravity', path.join(d, 'config', 'mcp_config.json'), 'Antigravity · mcp_config.json', parseMcpServersFile)
   }
 }
@@ -514,6 +518,7 @@ async function scanProject(
   await skills('.opencode/skill', 'opencode-skill', tools('opencode'))
   await skills('.cursor/skills', 'cursor-skills', tools('cursor'))
   await skills('.github/skills', 'github-skills', tools('copilot'))
+  await skills('.agent/skills', 'agent-skills', tools('antigravity'))
 
   // MCP di progetto (Claude): .mcp.json, con approvazioni registrate in ~/.claude.json
   const mcpJson = path.join(dir, '.mcp.json')

@@ -120,7 +120,7 @@ describe('altri strumenti di coding, in sola lettura', () => {
     expect(inv.projects.map((p) => p.name).sort()).toEqual(['p', 'solo-cursor'])
 
     const cons = (id: string) => inv.locations.find((l) => l.id === id)?.consumers
-    expect(cons('user:agents:skills')).toEqual(['codex', 'orca-codex', 'opencode', 'cursor', 'copilot'])
+    expect(cons('user:agents:skills')).toEqual(['codex', 'orca-codex', 'opencode', 'cursor', 'copilot', 'antigravity'])
     expect(cons(`user:claude:skills:${path.join(home, '.claude')}`)).toEqual(['claude', 'opencode', 'cursor'])
     expect(cons(`user:codex:skills:${path.join(home, '.codex')}`)).toEqual(['codex', 'cursor'])
     // Senza AGENTS.md globale di OpenCode, ~/.claude/CLAUDE.md vale anche per OpenCode.
@@ -152,7 +152,7 @@ describe('altri strumenti di coding, in sola lettura', () => {
     expect(cursorProjectSlug('/Users/x/proj')).toBe('Users-x-proj')
     expect(names('copilot', 'mcp')).toEqual(['cop-mcp'])
     expect(names('copilot', 'instructions')).toEqual(['copilot-instructions.md'])
-    expect(names('antigravity', 'skill')).toEqual([])
+    expect(names('antigravity', 'skill')).toEqual(['shared'])
     expect(names('antigravity', 'instructions')).toEqual(['GEMINI.md'])
 
     // Nel progetto: la shared di .opencode vince su .agents, il CLAUDE.md alla radice vale per Copilot e OpenCode (manca AGENTS.md),
@@ -188,6 +188,34 @@ describe('altri strumenti di coding, in sola lettura', () => {
     const selected = await items()
     expect(selected.map(i => i.inst.name).sort()).toEqual(['common', 'shared'])
     expect(selected.every(i => i.loc.level === 'project')).toBe(true)
+  })
+
+  it('Antigravity sceglie una copia per nome nelle cinque cartelle e preferisce il server utente', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    const antigravity = path.join(home, '.gemini')
+    const repo = path.join(home, 'repo')
+    const dirs = [
+      path.join(antigravity, 'skills'),
+      path.join(repo, '.agent/skills'),
+      path.join(repo, '.agents/skills'),
+      path.join(antigravity, 'config/skills'),
+      path.join(home, '.agents/skills')
+    ]
+    for (const [i, dir] of dirs.entries()) {
+      await skill(path.join(dir, 's' + i), 's' + i, 'original')
+      if (i) await skill(path.join(dir, 's' + (i - 1)), 's' + (i - 1), 'duplicate')
+    }
+    await write(path.join(antigravity, 'config/mcp_config.json'), JSON.stringify({ mcpServers: { common: { command: 'user' } } }))
+    await write(path.join(repo, '.agents/mcp_config.json'), JSON.stringify({ mcpServers: { common: { command: 'repo' }, local: { command: 'repo' } } }))
+    const legacy = path.join(home, 'legacy')
+    await skill(path.join(legacy, '.agent/skills/only'), 'only', 'legacy')
+    const { inventory } = await scan({ roots: [repo, legacy], excludeDirs: [], maxDepth: 0 }, fakePaths(home, { antigravity }))
+    expect(inventory.projects.map(p => p.path)).toContain(legacy)
+    const { items } = appBudget(inventory, new Map(), 'antigravity', repo)
+    expect(dirs.map((_, i) => items.find(x => x.inst.name === 's' + i)?.loc.path)).toEqual(dirs)
+    expect(items).toHaveLength(7)
+    expect(items.find(i => i.inst.name === 'common')?.loc.level).toBe('user')
+    expect(items.find(i => i.inst.name === 'local')?.loc.level).toBe('project')
   })
 
   it('Antigravity conta solo i server attivi nel formato scritto da agy', async () => {

@@ -25,7 +25,7 @@ const TOOL_FAMILIES: Record<ToolAppId, string[][]> = {
   opencode: [['opencode', '.opencode'], ['.agents'], ['.claude']],
   cursor: [['.cursor'], ['.agents'], ['.claude'], ['.codex']],
   copilot: [['.github', '.copilot'], ['.agents'], ['.claude']],
-  antigravity: [['.gemini'], ['.agents']]
+  antigravity: [['.gemini'], ['.agent'], ['.agents']]
 }
 
 function toolRank(app: ToolAppId, loc: Location | undefined): number {
@@ -33,6 +33,12 @@ function toolRank(app: ToolAppId, loc: Location | undefined): number {
   const segs = loc.path.split(/[\\/]+/).map((x) => x.toLowerCase()).reverse()
   const fams = TOOL_FAMILIES[app]
   const seg = segs.find((x) => fams.some((f) => f.includes(x)))
+  // agy 1.6.2: le skill in config vengono dopo il progetto ma prima di ~/.agents.
+  if (app === 'antigravity') {
+    if (seg === '.gemini') return segs[0] === 'skills' && segs[1] === 'config' ? 3 : 0
+    if (seg === '.agent') return 1
+    return loc.level === 'project' ? 2 : 4
+  }
   const fam = seg ? fams.findIndex((f) => f.includes(seg)) : fams.length
   if (app === 'copilot') return loc.level === 'project' ? fam : fams.length + 1 + fam
   return fam * 2 + (loc.level === 'project' ? 0 : 1)
