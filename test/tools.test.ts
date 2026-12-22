@@ -236,13 +236,14 @@ describe('altri strumenti di coding, in sola lettura', () => {
     await write(path.join(cursor, 'mcp.json'), JSON.stringify({ mcpServers: { a: { command: 'node' }, b: { command: 'node' } } }))
     const real = path.join(home, 'real', 'p')
     await fs.mkdir(path.join(real, '.git'), { recursive: true })
+    await write(path.join(real, '.cursor/mcp.json'), JSON.stringify({ mcpServers: { a: { command: 'project' } } }))
     await fs.symlink(path.join(home, 'real'), path.join(home, 'link'), 'junction')
     // Su macOS Cursor usa il percorso reale come cartella di lavoro.
     await write(path.join(cursor, 'projects', cursorProjectSlug(real), 'mcp-disabled.json'), JSON.stringify(['b']))
     const { inventory: inv } = await scan({ roots: [path.join(home, 'link')], excludeDirs: [], maxDepth: 2 }, fakePaths(home, { cursor }))
     const proj = inv.projects.find((p) => p.name === 'p')!
     expect((proj.overrides ?? []).filter((o) => o.apps.includes('cursor')).map((o) => [o.name, o.value])).toEqual([['b', 'off']])
-    expect(appBudget(inv, new Map(), 'cursor', proj.path).items.map((x) => x.inst.name)).toEqual(['a'])
+    expect(appBudget(inv, new Map(), 'cursor', proj.path).items.map(x => [x.inst.name, x.loc.level])).toEqual([['a', 'project']])
   })
 
   it('AGENTS.md di progetto e AGENTS.md globale di OpenCode tolgono il ripiego su CLAUDE.md', async () => {
