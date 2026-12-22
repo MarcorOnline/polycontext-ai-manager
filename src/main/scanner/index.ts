@@ -243,7 +243,7 @@ export function cursorProjectSlug(dir: string): string {
 
 /**
  * Le cartelle proprie degli altri strumenti di coding, in sola lettura: PolyContext non ci scrive.
- * OpenCode verificato con la versione 2.4.1 (12/12/2026); Cursor, Copilot e Antigravity dalla loro documentazione.
+ * Verifiche con le CLI e limiti per ciascuno strumento in docs/ARCHITECTURE.md.
  */
 async function scanTools(c: Collector, T: ToolDirs): Promise<void> {
   const own = (t: ToolAppId, id: string, label: string, p: string) => c.location(`user:${t}:${id}:${p}`, label, 'user', p, [t], true)
@@ -517,7 +517,8 @@ async function scanProject(
 
   // MCP di progetto (Claude): .mcp.json, con approvazioni registrate in ~/.claude.json
   const mcpJson = path.join(dir, '.mcp.json')
-  if (await exists(mcpJson)) {
+  const hasMcpJson = await exists(mcpJson)
+  if (hasMcpJson) {
     const projState = findClaudeProject(claudeState, dir)
     const disabled = new Set(projState?.disabledMcpjsonServers ?? [])
     const parsed = parseClaudeMcpMap(await readJson(mcpJson), { CLAUDE_PROJECT_DIR: dir })
@@ -549,7 +550,7 @@ async function scanProject(
   await toolMcp('cursor', '.cursor/mcp.json', 'cursor-mcp', (json) =>
     parseCursorMcp(json).map((m) => (cursorOff.has(m.name) ? { ...m, enabled: false, disabledReason: tr('spento per il progetto in Cursor', 'disabled for the project in Cursor') } : m))
   )
-  await toolMcp('copilot', '.github/mcp.json', 'github-mcp', parseMcpServersFile)
+  if (!hasMcpJson) await toolMcp('copilot', '.github/mcp.json', 'github-mcp', parseMcpServersFile)
   await toolMcp('antigravity', '.agents/mcp_config.json', 'antigravity-mcp', parseMcpServersFile)
   // MCP di progetto (Codex): .codex/config.toml, letto solo se il progetto è trusted
   const codexToml = path.join(dir, '.codex', 'config.toml')

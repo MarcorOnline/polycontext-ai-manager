@@ -169,6 +169,39 @@ describe('altri strumenti di coding, in sola lettura', () => {
     expect(appBudget(inv, new Map(), 'claude', repo).doubleLoaded).toEqual([])
   })
 
+  it('Copilot CLI preferisce il progetto alla home e .mcp.json a .github/mcp.json', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    const copilot = path.join(home, '.copilot')
+    const repo = path.join(home, 'repo')
+    await skill(path.join(copilot, 'skills', 'shared'), 'shared', 'utente')
+    await skill(path.join(repo, '.agents', 'skills', 'shared'), 'shared', 'progetto')
+    const server = (name: string) => JSON.stringify({ mcpServers: { [name]: { command: 'node' } } })
+    await write(path.join(copilot, 'mcp-config.json'), server('common'))
+    await write(path.join(repo, '.github', 'mcp.json'), server('fallback'))
+    await fs.mkdir(path.join(repo, '.git'))
+    const items = async () => {
+      const { inventory } = await scan({ roots: [repo], excludeDirs: [], maxDepth: 0 }, fakePaths(home, { copilot }))
+      return appBudget(inventory, new Map(), 'copilot', repo).items
+    }
+    expect((await items()).map(i => i.inst.name).sort()).toEqual(['common', 'fallback', 'shared'])
+    await write(path.join(repo, '.mcp.json'), server('common'))
+    const selected = await items()
+    expect(selected.map(i => i.inst.name).sort()).toEqual(['common', 'shared'])
+    expect(selected.every(i => i.loc.level === 'project')).toBe(true)
+  })
+
+  it('Antigravity conta solo i server attivi nel formato scritto da agy', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    const antigravity = path.join(home, '.gemini')
+    await write(path.join(antigravity, 'config', 'mcp_config.json'), JSON.stringify({ mcpServers: {
+      local: { command: 'node', args: ['--version'] },
+      remote: { serverUrl: 'https://example.invalid/mcp', disabled: true }
+    } }))
+    const { inventory } = await scan({ roots: [], excludeDirs: [], maxDepth: 0 }, fakePaths(home, { antigravity }))
+    expect(inventory.instances.find(i => i.name === 'remote')?.enabled).toBe(false)
+    expect(appBudget(inventory, new Map(), 'antigravity').items.map(i => i.inst.name)).toEqual(['local'])
+  })
+
   it('Cursor: spegnimenti per progetto trovati anche col percorso reale (progetto raggiunto da un link)', async () => {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
     const cursor = path.join(home, '.cursor')

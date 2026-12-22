@@ -18,8 +18,8 @@ export function tokensFor(w: TokenWeight | undefined, app: AppId): { n: number; 
 
 /**
  * Strumenti in sola lettura (OpenCode, Cursor, Copilot, Antigravity): una skill o un server MCP con lo stesso nome si carica una volta sola.
- * Vince la famiglia di cartelle che lo strumento preferisce, a prescindere dal livello: per OpenCode .opencode, poi .agents, poi .claude
- * (verificato con OpenCode 2.4.1 il 12/12/2026; per gli altri l'ordine segue la loro documentazione). A parità vince il progetto.
+ * Di norma vince la famiglia di cartelle preferita dallo strumento. OpenCode usa .opencode, poi .agents, poi .claude.
+ * A parità vince il progetto. Per Copilot CLI il progetto precede sempre la home, anche fra famiglie diverse.
  */
 const TOOL_FAMILIES: Record<ToolAppId, string[][]> = {
   opencode: [['opencode', '.opencode'], ['.agents'], ['.claude']],
@@ -34,6 +34,7 @@ function toolRank(app: ToolAppId, loc: Location | undefined): number {
   const fams = TOOL_FAMILIES[app]
   const seg = segs.find((x) => fams.some((f) => f.includes(x)))
   const fam = seg ? fams.findIndex((f) => f.includes(seg)) : fams.length
+  if (app === 'copilot') return loc.level === 'project' ? fam : fams.length + 1 + fam
   return fam * 2 + (loc.level === 'project' ? 0 : 1)
 }
 
