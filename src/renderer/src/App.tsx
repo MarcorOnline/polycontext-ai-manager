@@ -21,7 +21,7 @@ const LABELS = {
   inventory: tr('Inventario', 'Inventory'),
   probe: tr('Verifiche', 'Checks'),
   projects: tr('Progetti', 'Projects'),
-  sync: tr('Sincronizzazione', 'Sync'),
+  sync: tr('Archivio e backup', 'Library and backups'),
   scout: tr('Valutatore di skill', 'Skill evaluator'),
   settings: tr('Impostazioni', 'Settings')
 }
@@ -35,7 +35,7 @@ const ICONS: Record<keyof typeof LABELS, string> = {
   scout: 'M8 3h8 M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3 M7 14h10',
   settings: 'M3 6h4m4 0h10 M3 12h10m4 0h4 M3 18h4m4 0h10 M7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M13 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M7 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0'
 }
-const ADVANCED = ['inventory', 'probe', 'projects', 'sync'] as const
+const ADVANCED = ['inventory', 'probe', 'projects'] as const
 
 export interface Ctx {
   info: AppInfo
@@ -68,7 +68,7 @@ export function App() {
   const [advanced, setAdvanced] = useState(true)
   const [step, setStep] = useState<number>()
   const checks = tab === 'probe' || tab === 'mcp'
-  const section = checks ? 'probe' : tab
+  const section = checks ? 'probe' : tab === 'sync' ? 'inventory' : tab
   const [filter, setFilter] = useState<string>()
   const [focus, setFocus] = useState<string>()
   const [notice, setNotice] = useState<SyncNotice>()
@@ -193,7 +193,7 @@ export function App() {
     </button>
   )
   const title = LABELS[section]
-  const detail = checks ? (tab === 'mcp' ? tr('Server MCP', 'MCP servers') : tr('Skill', 'Skills'))
+  const detail = tab === 'sync' ? LABELS.sync : checks ? (tab === 'mcp' ? tr('Server MCP', 'MCP servers') : tr('Skill', 'Skills'))
     : dashboard && step !== undefined ? tr('Guida di Poly', 'Poly’s guide') : undefined
 
   return (
@@ -250,6 +250,10 @@ export function App() {
             <button className="btn small guide-return" onClick={() => goto('dashboard')}>{tr('Torna alla guida di Poly', 'Back to Poly’s guide')}</button>
           )}
           <h1>{title}</h1>
+          {section === 'inventory' && <div className="check-tabs" role="group" aria-label={LABELS.inventory}>
+            <button aria-pressed={tab === 'inventory'} onClick={() => goto('inventory')}>{tr('Elementi', 'Items')}</button>
+            <button aria-pressed={tab === 'sync'} onClick={() => goto('sync')}>{LABELS.sync}</button>
+          </div>}
           {checks && <div className="check-tabs" role="group" aria-label={tr('Verifiche', 'Checks')}>
             <button aria-pressed={tab === 'probe'} onClick={() => goto('probe')}>{tr('Skill', 'Skills')}</button>
             <button aria-pressed={tab === 'mcp'} onClick={() => goto('mcp')}>{tr('Server MCP', 'MCP servers')}</button>

@@ -354,7 +354,9 @@ function registerIpc(): void {
   ipcMain.handle('sync:candidates', () => service.adoptCandidates())
   ipcMain.handle('sync:planShare', (_e, app: string, id: string, repo?: string) =>
     service.sync.planShare(service.getInventory(), app, id, repo))
-  ipcMain.handle('sync:planReferences', (_e, repo: string, remove: boolean, target?: BridgeTarget) => service.sync.planReferences(repo, undefined, remove === true, target))
+  ipcMain.handle('sync:planTarget', (_e, key, app, on) => service.sync.planTarget(key, app, on))
+  ipcMain.handle('sync:planReferences', (_e, repo: string, remove: boolean, target?: BridgeTarget, only?: string[], sourceIds?: string[]) =>
+    service.sync.planReferences(repo, only === undefined ? undefined : strings(only), remove === true, target, sourceIds === undefined ? undefined : strings(sourceIds)))
   ipcMain.handle('sync:planAdopt', (_e, reqs: AdoptRequest[]) =>
     service.sync.planAdopt(
       (Array.isArray(reqs) ? reqs : [])

@@ -178,13 +178,20 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
     if (draft) fill(draft.text)
   }, [draft]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Conversazione nuova senza un modello valido fra quelli ammessi: si preseleziona il primo (Opus, o il predefinito di Codex), ragionamento alto se c'è.
+  // Preseleziona una volta per chat, poi rispetta la scelta manuale.
+  const initialized = useRef<CopilotEngine | null>(null)
   const options = state?.options
   useEffect(() => {
     const first = models?.[0]
-    if (!first || !state || state.items.length || state.sessionId) return
+    if (!first || !state || state.items.length || state.sessionId) {
+      initialized.current = null
+      return
+    }
     const ok = models.find((m) => m.value === options?.model)?.efforts.includes(options?.effort as CopilotEffort)
-    if (ok) return
+    const prefer = /opus[ -]5[.-]6\b/i.test(first.value + ' ' + first.displayName) || first.value === 'gpt-6.3-astra'
+    const initial = initialized.current !== state.engine
+    initialized.current = state.engine
+    if (ok && (!initial || !prefer || first.value === options?.model)) return
     const effort = first.efforts.includes('high') ? 'high' : first.efforts.at(-1)!
     void call(window.api.copilotSetOptions(first.value, effort)).then((r) => r && setState((prev) => (prev ? { ...prev, options: r.options } : prev)))
   }, [models, options?.model, options?.effort, state?.items.length, state?.sessionId]) // eslint-disable-line react-hooks/exhaustive-deps

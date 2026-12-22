@@ -104,9 +104,10 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await click('.guide .primary', '')
   }
   await click('.disclosure[aria-expanded="false"]', '')
-  const tabs = ['Dashboard', tr('Inventario', 'Inventory'), tr('Verifiche', 'Checks'), tr('Progetti', 'Projects'), tr('Sincronizzazione', 'Sync'), tr('Impostazioni', 'Settings')]
+  const tabs = ['Dashboard', tr('Inventario', 'Inventory'), tr('Verifiche', 'Checks'), tr('Progetti', 'Projects'), tr('Archivio e backup', 'Library and backups'), tr('Impostazioni', 'Settings')]
   for (const [i, t] of tabs.entries()) {
-    await click('.nav', t)
+    if (i === 4) await click('.nav', tabs[1])
+    await click(i === 4 ? '.check-tabs button' : '.nav', t)
     if (i === 1) {
       await wait(300)
       await shot('02a-default')
@@ -118,6 +119,7 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       win.setSize(960, height)
       await wait(300)
       await shot('02a-small')
+      await click('.inventory-overview summary', '')
       if (await click('.inventory-overview .stat:nth-child(3)', '')) {
         await wait(250)
         await shot('02a-status')
@@ -266,7 +268,8 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   }
   await kindFilter('')
   // Anteprima di adozione (sola lettura: nessun piano viene applicato).
-  await click('.nav', tr('Sincronizzazione', 'Sync'))
+  await click('.nav', tabs[1])
+  await click('.check-tabs button', tabs[4])
   await wait(800)
   await win.webContents.executeJavaScript(`document.querySelectorAll('tr.trow td:first-child input[type=checkbox]').forEach((x, i) => i < 4 && x.click())`)
   await wait(200)
@@ -315,7 +318,8 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await wait(300)
   }
   // MCP definito solo per un progetto: proposto spento di default; anteprima senza applicare nulla.
-  await click('.nav', tr('Sincronizzazione', 'Sync'))
+  await click('.nav', tabs[1])
+  await click('.check-tabs button', tabs[4])
   await wait(800)
   const offRow = `[...document.querySelectorAll('tr.trow')].find((r) => r.textContent.includes(${JSON.stringify(tr('spento di default, acceso solo in', 'off by default, on only in'))}))`
   if (await win.webContents.executeJavaScript(`(() => { const r = ${offRow}; if (!r) return false; r.scrollIntoView({ block: 'center' }); return true })()`)) {
@@ -330,6 +334,7 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await wait(300)
   }
   // Server MCP dell'archivio: anteprima della rimozione dalle app, chiusa con Annulla (nessun piano applicato).
+  await click('.managed-details summary', '')
   if (await click('.btn', tr('Rimuovi dalle app', 'Remove from the apps'))) {
     await wait(1200)
     await shot('18c-sync-rimozione-anteprima')

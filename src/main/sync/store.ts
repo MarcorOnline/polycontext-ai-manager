@@ -12,7 +12,7 @@ import { inspect, move, removeLink } from './fsops'
 export interface Manifest {
   version: 1
   /** default off: nessun collegamento globale, l'elemento si accende solo nei repo che lo chiedono. */
-  skills: Record<string, { targets: SkillTargetId[]; default?: ItemDefault }>
+  skills: Record<string, { targets: SkillTargetId[]; default?: ItemDefault; sharedCodex?: boolean }>
   instructions: Record<string, { file: string; targets: InstructionsTargetId[] }>
   mcp: Record<string, { targets: McpTargetId[]; default?: ItemDefault }>
   /** Eccezioni per repo (percorso del repo principale): chiavi skill:<nome> e mcp:<nome>. */

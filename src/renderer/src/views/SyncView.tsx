@@ -263,10 +263,10 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
       {error && <div className="note err">{error}</div>}
       {result && <ResultNote r={result} onClose={() => setResult(undefined)} />}
 
-      <section>
-        <h2 className="h2">
-          {tr('Elementi gestiti', 'Managed items')} {status && <span className="muted small">{status.items.length}</span>}
-        </h2>
+      <details className="managed-details">
+        <summary>
+          {tr('Dettagli delle destinazioni e fine gestione', 'Destination details and removal')} {status && <span className="muted small">{status.items.length}</span>}
+        </summary>
         {!status?.items.length ? (
           <div className="empty small">{tr("Nessun elemento gestito. Scegli qui sotto cosa portare nell'archivio.", 'No managed items. Choose below what to bring into the library.')}</div>
         ) : (
@@ -274,7 +274,6 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
             <thead>
               <tr>
                 <th>{tr('Elemento', 'Item')}</th>
-                <th title={tr('Acceso ovunque, oppure solo nei repo che lo accendono (vista Progetti)', 'On everywhere, or only in repos that turn it on (Projects view)')}>Default</th>
                 <th>{tr('Destinazioni', 'Targets')}</th>
                 <th />
               </tr>
@@ -291,26 +290,6 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                         {n}
                       </div>
                     ))}
-                  </td>
-                  <td className="small">
-                    {i.kind === 'instructions' ? (
-                      <span className="muted">—</span>
-                    ) : (
-                      <>
-                        <select
-                          value={i.default ?? 'on'}
-                          disabled={busy}
-                          onChange={(e) => void openPlan(window.api.planScope([{ key: i.key, value: e.target.value as 'on' | 'off' }]))}
-                        >
-                          <option value="on">{tr('acceso ovunque', 'on everywhere')}</option>
-                          <option value="off">{tr('spento di default', 'off by default')}</option>
-                        </select>
-                        {(() => {
-                          const n = status.repos.filter((r) => r.items.some((x) => x.key === i.key && x.override)).length
-                          return n > 0 && <div className="muted">{tr(`eccezioni in ${n} repo`, `exceptions in ${n} ${n === 1 ? 'repo' : 'repos'}`)}</div>
-                        })()}
-                      </>
-                    )}
                   </td>
                   <td>
                     {i.targets.length === 0 && i.default === 'off' && (
@@ -349,7 +328,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
             </tbody>
           </table>
         )}
-      </section>
+      </details>
 
       <section>
         <div className="row between">
@@ -672,9 +651,9 @@ export function RiskConfirm({ items, onCancel, onConfirm }: { items: PlanItemInf
           ))}
         </ul>
         <p className="small muted">
-          {hooks ? tr('Verifica tutti gli script e le loro dipendenze prima di confermare. OpenCode carica il plugin automaticamente. Puoi ripristinare il backup da Sincronizzazione.', 'Inspect all scripts and dependencies before confirming. OpenCode loads the plugin automatically. Restore the backup from Sync.') : tr(
-            'Una skill può far eseguire comandi all’agente con i tuoi permessi. Installala solo se hai letto i file segnalati e ti fidi di chi l’ha scritta. Si toglie ripristinando il backup dalla vista Sincronizzazione.',
-            'A skill can make the agent run commands with your permissions. Install it only if you have read the flagged files and trust its author. You can remove it by restoring the backup from the Sync view.'
+          {hooks ? tr('Verifica tutti gli script e le loro dipendenze prima di confermare. OpenCode carica il plugin automaticamente. Puoi ripristinare il backup da Inventario → Archivio e backup.', 'Inspect all scripts and dependencies before confirming. OpenCode loads the plugin automatically. Restore the backup from Inventory → Library and backups.') : tr(
+            'Una skill può far eseguire comandi all’agente con i tuoi permessi. Installala solo se hai letto i file segnalati e ti fidi di chi l’ha scritta. Si toglie ripristinando il backup dalla vista Inventario → Archivio e backup.',
+            'A skill can make the agent run commands with your permissions. Install it only if you have read the flagged files and trust its author. You can remove it by restoring the backup from Inventory → Library and backups.'
           )}
         </p>
         <div className="row end">
@@ -862,20 +841,20 @@ export function PlanModal({ plan, busy, onCancel, onApply, moveToLibrary }: { pl
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="modal wide" onClick={(e) => e.stopPropagation()}>
-        <h3>{plan.referenceRepo ? 'Poly Bridge · ' + BRIDGE_ROUTES[plan.referenceTarget ?? 'codex'] + ' · ' + plan.referenceRepo.split(/[\\/]/).pop() : moveToLibrary ? tr('Sposta nell’archivio di Poly', 'Move to Poly’s library') : PLAN_TITLE[plan.kind]}</h3>
+        <h3>{plan.targetChange ? tr('Modifica destinazione', 'Change destination') : plan.referenceRepo ? 'Poly Bridge · ' + BRIDGE_ROUTES[plan.referenceTarget ?? 'codex'] + ' · ' + plan.referenceRepo.split(/[\\/]/).pop() : moveToLibrary ? tr('Sposta nell’archivio di Poly', 'Move to Poly’s library') : PLAN_TITLE[plan.kind]}</h3>
         {plan.actions.length === 0 ? (
           <p>{tr('Nessuna operazione da fare.', 'Nothing to do.')}</p>
         ) : (
           <>
             <p className="small muted">
-              {checkHint(plan)}
-              {plan.referenceRepo && tr(' Puoi ripristinare i collegamenti da Sincronizzazione.', ' You can restore links from Sync.')}
+              {plan.targetChange ? tr('Queste operazioni si applicano insieme.', 'These operations apply together.') : checkHint(plan)}
+              {plan.referenceRepo && tr(' Puoi ripristinare i collegamenti da Inventario → Archivio e backup.', ' You can restore links from Inventory → Library and backups.')}
               {!plan.referenceRepo && backups > 0 &&
                 (backups === 1
                   ? tr(' 1 sposta qualcosa nel backup prima di scrivere.', ' 1 moves something to the backup before writing.')
                   : tr(` ${backups} spostano qualcosa nel backup prima di scrivere.`, ` ${backups} move something to the backup before writing.`))}
             </p>
-            <PlanChecklist plan={plan} checks={checks} />
+            <PlanChecklist plan={plan} checks={checks} disabled={plan.targetChange} />
           </>
         )}
         {plan.warnings.length > 0 && (

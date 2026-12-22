@@ -104,7 +104,8 @@ export function bestCodexModels(list: CodexModelInfo[]): CopilotModel[] {
   }
   const top = Math.max(-1, ...out.map((m) => m.gen))
   const best = top >= 0 ? out.filter((m) => m.gen === top) : out
-  return best.sort((a, b) => Number(b.def) - Number(a.def)).map(({ gen: _g, def: _d, ...m }) => m)
+  const preferred = (m: CopilotModel) => Number(/^gpt-6\.3-astra$/i.test(m.value))
+  return best.sort((a, b) => preferred(b) - preferred(a) || Number(b.def) - Number(a.def)).map(({ gen: _g, def: _d, ...m }) => m)
 }
 
 /**

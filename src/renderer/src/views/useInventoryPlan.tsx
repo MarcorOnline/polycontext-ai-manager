@@ -30,6 +30,7 @@ export function useInventoryPlan() {
       {result && <ResultNote r={result} onClose={() => setResult(undefined)} />}
       {plan && (
         <PlanModal
+          key={plan.id}
           plan={plan}
           moveToLibrary={plan.kind === 'adopt'}
           busy={busy}

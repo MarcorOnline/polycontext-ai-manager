@@ -458,6 +458,8 @@ export interface ManagedItemStatus {
   ssotPath: string
   ssotMissing: boolean
   targets: TargetStatus[]
+  /** Anche quando il default spento elimina il collegamento globale. */
+  destinations?: SyncTargetId[]
   /** Copie omonime in destinazioni non scelte (es. ~/.codex/skills quando si usa ~/.agents/skills). */
   duplicates: string[]
   /** Informazioni che non richiedono azioni (es. Orca che riceve la modifica al prossimo avvio). */
@@ -504,6 +506,7 @@ export interface SyncAction {
 }
 
 export interface SyncPlan {
+  targetChange?: boolean
   referenceRepo?: string
   referenceTarget?: BridgeTarget
   id: string

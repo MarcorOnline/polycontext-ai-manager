@@ -83,6 +83,25 @@ describe('Inventario per agente', () => {
   const dest = (name: string) => path.join(H.c(), '.agents', 'skills', name)
   const apply = (p: SyncPlan) => engine.apply(p.id, ids(p))
 
+  it('ignora solo le generazioni obsolete segnalate dal manifest di Claude', async () => {
+    const dir = await synced()
+    const root = path.dirname(dir)
+    await fs.cp(dir, path.join(root, 'uuid'), { recursive: true })
+    expect(await installedPlugins(paths)).toEqual([])
+    await json(path.join(root, 'manifest.json'), { plugins: [{ name: 'uuid', pluginId: 'p' }], staleDirs: ['uuid~g2'] })
+    expect(await installedPlugins(paths)).toEqual([{ id: 'team@synced', claude: false }])
+    const plan = await engine.planReferences(H.c(), ['doc'])
+    expect(plan.actions.map(a => a.itemKey)).toEqual(['skill:doc'])
+    expect(plan.actions[0].detail).toContain(path.join('uuid', 'skills', 'doc'))
+    const id = (await inventory()).instances.find(i => i.name === 'doc' && i.synced)!.id
+    const targeted = (remove: boolean, source: string) => engine.planReferences(H.c(), ['doc'], remove, 'codex', [source])
+    expect((await targeted(false, 'other')).actions).toHaveLength(0)
+    expect((await apply(await targeted(false, id))).applied).toBe(1)
+    expect((await targeted(true, 'other')).actions).toHaveLength(0)
+    expect((await apply(await targeted(true, id))).applied).toBe(1)
+    expect((await engine.planScope([{ key: 'plugin:team@synced', app: 'claude', value: 'on' }])).actions).toHaveLength(0)
+  })
+
   const migration = 'p="$' + '{CLAUDE_PLUGIN_ROOT}"; case "$p" in */plugins/cache/company/*) echo "migrate";; esac; exit 0'
   const setupHook = async () => {
     const dir = await synced()
@@ -1130,6 +1149,29 @@ describe('Inventario per agente', () => {
     }
   })
 
+  it('cambia destinazione senza cambiare il default, anche quando non ci sono link globali', async () => {
+    await create(path.join(paths.claude.home, 'skills'), 'distributed')
+    const inv = await inventory()
+    const key = 'skill:distributed'
+    await apply(await engine.planShare(inv, 'claude', inv.instances.find(i => i.name === 'distributed')!.id))
+    const original = (await engine.getStatus()).items[0].destinations
+    const plan = await engine.planTarget(key, 'codex', false)
+    await expect(engine.apply(plan.id, ids(plan).slice(1))).rejects.toThrow()
+    expect((await apply(await engine.planTarget(key, 'codex', false))).failed).toEqual([])
+    expect((await engine.getStatus()).items[0].destinations).toEqual(['claude'])
+    await apply(await engine.planScope([{ key, value: 'off' }, { key, repo: H.c(), value: 'on' }]))
+    const link = dest('distributed')
+    expect((await inspect(link)).kind).toBe('missing')
+    await apply(await engine.planTarget(key, 'codex', true))
+    expect((await inspect(link)).kind).toBe('link')
+    expect((await engine.getStatus()).items[0].default).toBe('off')
+    expect((await engine.getStatus()).items[0].destinations?.sort()).toEqual(original?.sort())
+    await apply(await engine.planTarget(key, 'codex', false))
+    expect((await inspect(link)).kind).toBe('missing')
+    await create(path.join(paths.codex.home, 'skills'), 'distributed', 'independent')
+    await expect(engine.planTarget(key, 'codex', true)).rejects.toThrow(/indipendente/)
+  })
+
   it('tiene separate anche le copie identiche finché non entrano in Poly', async () => {
     const claude = await create(path.join(paths.claude.home, 'skills'), 'sets-common')
     const codex = await create(paths.codex.agentsSkills, 'sets-common')
@@ -1209,6 +1251,17 @@ describe('Inventario per agente', () => {
     expect((await engine.apply(plan.id, ids(plan))).applied).toBe(2)
     const result = inventorySets(await inventory(), new Map(), await engine.getStatus())
     expect(result.library[0].entries.map(e => e.app)).toEqual(['claude', 'codex'])
+    const changed = await engine.planTarget('mcp:cloudflare', 'codex', false)
+    const config = path.join(paths.codex.home, 'config.toml')
+    const before = await fs.readFile(config, 'utf8')
+    await fs.writeFile(config, before.replace('example', 'modified'))
+    await expect(apply(changed)).rejects.toThrow(/anteprima/)
+    expect(await fs.readFile(config, 'utf8')).toContain('modified')
+    await fs.writeFile(config, before)
+    const stop = await engine.planTarget('mcp:cloudflare', 'codex', false)
+    expect((await apply(stop)).failed).toEqual([])
+    expect((await inventory()).instances.filter(i => i.name === 'cloudflare')).toHaveLength(1)
+    await apply(await engine.planTarget('mcp:cloudflare', 'codex', true))
     const local = await engine.planScope([
       { key: 'mcp:cloudflare', value: 'off' },
       { key: 'mcp:cloudflare', value: 'on', repo: H.c() }

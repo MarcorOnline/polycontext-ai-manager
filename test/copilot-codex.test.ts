@@ -142,6 +142,11 @@ async function readyCodex(c: ReturnType<typeof make>['copilot']) {
 }
 
 describe('copilota con Codex: modelli e isolamento', () => {
+  it('preferisce Astra 6.3 al default del client', () => {
+    const models = MODELS.map(m => ({ ...m, model: m.model.replace('6.2', '6.3') }))
+    expect(bestCodexModels(models)[0].value).toBe('gpt-6.3-astra')
+  })
+
   it('ammette solo i modelli dell’ultima generazione, il predefinito per primo, con i livelli comuni ai due motori', () => {
     expect(bestCodexModels(MODELS)).toEqual([
       { value: 'gpt-6.2-sol', displayName: 'GPT-6.2-Sol', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },

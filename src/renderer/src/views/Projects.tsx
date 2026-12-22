@@ -629,6 +629,7 @@ function PluginDefaults({ ctx, inv, busy, preview }: { ctx: Ctx; inv: Inventory;
   const cell = (r: PluginRow, app: 'claude' | 'codex') => {
     const v = r.on[app]
     if (v === undefined) return <span className="muted">{tr('non installato', 'not installed')}</span>
+    if (app === 'claude' && r.id.endsWith('@synced')) return <span className="muted">{tr('Gestito da claude.ai', 'Managed by claude.ai')}</span>
     if (app === 'claude' && r.required) return <span className="muted">{tr('obbligatorio per l’organizzazione', 'required by your organization')}</span>
     const orca = r.orca[app].filter((x) => x !== v)
     return (
@@ -1053,8 +1054,8 @@ function RepoSwitches({ repo }: { repo: string }) {
       ) : (
         <p className="muted small">
           {tr(
-            "Nessuna skill o server MCP nell'archivio: adottali da Sincronizzazione per accenderli o spegnerli repo per repo.",
-            'No skills or MCP servers in the library: adopt them from Sync to turn them on or off repo by repo.'
+            "Nessuna skill o server MCP nell'archivio: adottali da Inventario → Archivio e backup per accenderli o spegnerli repo per repo.",
+            'No skills or MCP servers in the library: adopt them from Inventory → Library and backups to turn them on or off repo by repo.'
           )}
         </p>
       )}

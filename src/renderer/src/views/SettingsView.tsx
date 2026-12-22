@@ -201,8 +201,8 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
         <h2>{tr('Poly · Assistente AI', 'Poly · AI Assistant')}</h2>
         <p className="muted small">
           {tr(
-            'Poly usa Claude Code o Codex con il tuo abbonamento, senza chiavi API. Lavora in isolamento, legge i dati di PolyContext e i file di configurazione con i segreti mascherati e può cercare sul web. Per leggere altri file di un progetto ti chiede il permesso, valido solo per quel progetto e per la chat aperta. Per modificarli ti mostra le differenze e aspetta che tu prema Applica. Puoi ripristinare il backup da Sincronizzazione.',
-            'Poly uses Claude Code or Codex with your subscription, without API keys. It works in isolation, reads PolyContext data and configuration files with secrets masked, and can search the web. For other project files, Poly asks for access to that project for the open chat only. It shows you the changes and waits for you to click Apply. You can restore the backup from Sync.'
+            'Poly usa Claude Code o Codex con il tuo abbonamento, senza chiavi API. Lavora in isolamento, legge i dati di PolyContext e i file di configurazione con i segreti mascherati e può cercare sul web. Per leggere altri file di un progetto ti chiede il permesso, valido solo per quel progetto e per la chat aperta. Per modificarli ti mostra le differenze e aspetta che tu prema Applica. Puoi ripristinare il backup da Inventario → Archivio e backup.',
+            'Poly uses Claude Code or Codex with your subscription, without API keys. It works in isolation, reads PolyContext data and configuration files with secrets masked, and can search the web. For other project files, Poly asks for access to that project for the open chat only. It shows you the changes and waits for you to click Apply. You can restore the backup from Inventory → Library and backups.'
           )}
         </p>
         <div className="form">

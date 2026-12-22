@@ -32,7 +32,7 @@ export function useAgentSkill(onAnswered?: (installed: boolean) => void) {
         try {
           const r = await window.api.applyPlan(plan.id, ids)
           ok = !r.failed.length
-          setResult(ok ? tr('Skill installata', 'Skill installed') : tr('Non riuscito: vedi Sincronizzazione', 'Failed: see Sync'))
+          setResult(ok ? tr('Skill installata', 'Skill installed') : tr('Non riuscito: vedi Inventario → Archivio e backup', 'Failed: see Inventory → Library and backups'))
         } finally {
           setBusy(false)
           setPlan(undefined)

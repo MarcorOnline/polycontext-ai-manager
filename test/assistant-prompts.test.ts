@@ -59,9 +59,10 @@ describe('assistente AI: modelli', () => {
       m('fable', 'Fable 5.2', { resolvedModel: 'claude-fable-5-2' }),
       m('haiku', 'Haiku 5.5', { resolvedModel: 'claude-haiku-5-5' }),
       m('opus', 'Opus 5.5', { resolvedModel: 'claude-opus-5-5' }),
+      m('opus-56', 'Opus 5.6', { resolvedModel: 'claude-opus-5-6' }),
       m('opus-old', 'Opus 4', { supportedEffortLevels: undefined })
     ])
-    expect(list.map((x) => x.value)).toEqual(['claude-opus-5-5', 'claude-fable-5-2'])
+    expect(list.map((x) => x.value)).toEqual(['claude-opus-5-6', 'claude-opus-5-5', 'claude-fable-5-2'])
   })
 
   it('se Claude Code non offre né Opus né Fable restano gli altri, per non lasciare l’assistente senza modello', () => {

@@ -189,7 +189,7 @@ interface McpSource {
 }
 
 interface PlanRecord {
-  references?: { target: BridgeTarget; repo: string; only?: string[]; remove: boolean }
+  references?: { target: BridgeTarget; repo: string; only?: string[]; remove: boolean; sourceIds?: string[] }
   /** Anche un accesso negato impedisce di applicare da solo il resto della proposta. */
   repoAccessRequested?: boolean
   /** Archivio scelto al momento del trascinamento. */
@@ -459,7 +459,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       const p = targetPath(c.paths, alt, name)
       if ((await inspect(p)).kind !== 'missing') duplicates.push(p)
     }
-    return { key, kind: 'skill', name, ssotPath: ssot, ssotMissing, targets: out, duplicates, default: dflt }
+    return { key, kind: 'skill', name, ssotPath: ssot, ssotMissing, targets: out, destinations: targets, duplicates, default: dflt }
   }
 
   private async checkInstructions(c: Ctx, name: string, file: string, targets: InstructionsTargetId[]): Promise<ManagedItemStatus> {
@@ -536,7 +536,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             )
           )
     }
-    return { key, kind: 'mcp', name, ssotPath: ssot, ssotMissing: !def, targets: out, duplicates: [], notes: [...new Set(notes)], default: dflt }
+    return { key, kind: 'mcp', name, ssotPath: ssot, ssotMissing: !def, targets: out, destinations: targets, duplicates: [], notes: [...new Set(notes)], default: dflt }
   }
 
   private async classifyMcp(
@@ -1015,16 +1015,16 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       throw new Error(tr('Scegli una repo dall’inventario.', 'Select a repository from inventory.'))
   }
 
-  private async referenceChanges(c: Ctx, { repo, only, remove, target }: NonNullable<PlanRecord['references']>) {
+  private async referenceChanges(c: Ctx, { repo, only, remove, target, sourceIds }: NonNullable<PlanRecord['references']>) {
     await this.checkReferenceRepo(c, repo)
-    return references(c.paths, this.opts.userData, repo, target, this.opts.getProbes?.() ?? [], Object.keys(c.manifest.skills), only, remove, this.opts.getProfiles?.() ?? [], this.opts.getSettings().native)
+    return references(c.paths, this.opts.userData, repo, target, this.opts.getProbes?.() ?? [], Object.keys(c.manifest.skills), only, remove, this.opts.getProfiles?.() ?? [], this.opts.getSettings().native, sourceIds)
   }
 
-  planReferences(repo: string, only?: string[], remove = false, target: BridgeTarget = 'codex'): Promise<SyncPlan> {
+  planReferences(repo: string, only?: string[], remove = false, target: BridgeTarget = 'codex', sourceIds?: string[]): Promise<SyncPlan> {
     return this.exclusive(async () => {
       if (typeof target !== 'string' || !Object.hasOwn(BRIDGE_ROUTES, target)) throw new Error(tr('Destinazione non valida', 'Invalid target'))
       const agent = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' }[target]
-      const request = { repo, only, remove, target }
+      const request = { repo, only, remove, target, sourceIds }
       const { changes, warnings } = await this.referenceChanges(await this.ctx(), request)
       const rec = this.newPlan('scope')
       rec.references = request
@@ -1068,7 +1068,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   planShare(inv: Inventory | null, app: string, id: string, repo?: string): Promise<SyncPlan> {
     return this.exclusive(async () => {
       const stale = tr('La sorgente o il progetto sono cambiati. Ripeti la scansione.', 'The source or project changed. Scan again.')
-      const conflict = tr('Ci sono copie o destinazioni da verificare. Confrontale in Sincronizzazione.', 'Review the copies and targets in Sync.')
+      const conflict = tr('Ci sono copie o destinazioni da verificare. Confrontale in Inventario → Archivio e backup.', 'Review the copies and targets in Inventory → Library and backups.')
       if (!inv || (app !== 'claude' && app !== 'codex') || (repo !== undefined && (!repo || !inv.projects.some(p => p.path === repo)))) throw new Error(stale)
       const entry = appBudget(inv, new Map(), app, repo).items.find(e => e.inst.id === id)
       if (!entry || !['skill', 'mcp'].includes(entry.inst.kind)) throw new Error(stale)
@@ -1634,6 +1634,76 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           break
       }
     }
+  }
+
+  planTarget(key: string, app: 'claude' | 'codex', on: boolean): Promise<SyncPlan> {
+    return this.exclusive(async () => {
+      const c = await this.ctx()
+      const next = structuredClone(c.manifest)
+      const { kind, name } = splitKey(key)
+      const table = kind === 'skill' ? next.skills : next.mcp
+      const invalid = tr('Destinazione non valida o cambiata. Ripeti la scansione.', 'Invalid or changed destination. Scan again.')
+      if (!Object.hasOwn(table, name) || !name || name.startsWith('.') || /[\\/:]/.test(name) ||
+          !['claude', 'codex'].includes(app) || typeof on !== 'boolean') throw new Error(invalid)
+      const entry = table[name]
+      const targets: SyncTargetId[] = entry.targets
+      const shared = kind === 'skill' && (targets.includes('agents') || next.skills[name].sharedCodex)
+      const t = kind === 'mcp' ? (app === 'claude' ? 'mcp-claude' : 'mcp-codex')
+        : app === 'claude' ? 'claude' : shared ? 'agents' : 'codex'
+      if (targets.includes(t) === on) throw new Error(invalid)
+      if (on) targets.push(t)
+      else targets.splice(targets.indexOf(t), 1)
+      const rec = this.newPlan('scope')
+      rec.plan.targetChange = true
+      if (t === 'agents') {
+        if (on) delete next.skills[name].sharedCodex
+        else next.skills[name].sharedCodex = true
+        rec.plan.warnings.push(tr('Anche altri agenti leggono la cartella condivisa .agents/skills.', 'Other agents also read the shared .agents/skills folder.'))
+      }
+      const file = targetPath(c.paths, t, name)
+      const manifest = path.join(c.root, MANIFEST_FILE)
+      const agent = app === 'claude' ? 'Claude' : 'Codex'
+      const detail = on ? tr(`Distribuisci ${name} a ${agent}`, `Distribute ${name} to ${agent}`)
+        : tr(`Interrompi la distribuzione di ${name} a ${agent}`, `Stop distributing ${name} to ${agent}`)
+      const conflict = tr('La destinazione contiene una copia indipendente o modificata. Controllala in Archivio e backup.', 'The destination has an independent or changed copy. Review Library and backups.')
+      const source = kind === 'skill' ? path.join(c.root, 'skills', name) : mcpFile(c.root, name)
+      if (on && (await inspect(source)).kind !== (kind === 'skill' ? 'dir' : 'file')) throw new Error(invalid)
+      this.push(rec, { op: 'scope', itemKey: key, path: manifest, detail, auto: false, backup: false },
+        { manifest: next, manifestFp: await fingerprint(manifest), source, sourceFp: await fingerprint(source) })
+      const op = on ? 'link' : 'unlink'
+      const action = { op, itemKey: key, target: t, path: file, detail: this.tilde(file, c.paths.home), auto: false, backup: !on } as const
+      if (t === 'mcp-claude' || t === 'mcp-codex') {
+        const def = await readDef(source)
+        if (!def || literalSecrets(def).length || (on && t === 'mcp-codex' && def.transport === 'sse')) throw new Error(invalid)
+        const cur = await readEntry(t, file, name)
+        if (cur && (on || viewHash(fromTarget(t, cur), t) !== viewHash(withDefault(def, t, entry.default), t))) throw new Error(conflict)
+        if (on) rec.plan.warnings.push(...unsupported(def, t))
+        if (on ? t === 'mcp-codex' || entry.default !== 'off' : !!cur)
+          this.push(rec, action, { mcp: { t, name }, fp: entryFp(cur) })
+      } else {
+        const dest = await inspect(file)
+        if (dest.kind !== 'missing' && (on || dest.kind !== 'link' || !await pointsTo(file, source))) throw new Error(conflict)
+        const alt = codexAlternative([t])
+        if (on && alt && (await inspect(targetPath(c.paths, alt, name))).kind !== 'missing') throw new Error(conflict)
+        if (on ? entry.default !== 'off' : dest.kind !== 'missing')
+          this.push(rec, action, { fp: await fingerprint(file) })
+      }
+      // Ricalcola solo questa destinazione. Alla rimozione ritira le eccezioni locali, conservando le regole.
+      const scoped: Manifest = { version: 1, skills: {}, mcp: {}, instructions: {}, repos: on ? next.repos : {} }
+      if (t === 'mcp-claude' || t === 'mcp-codex') scoped.mcp[name] = { targets: [t], default: entry.default }
+      else scoped.skills[name] = { targets: [t], default: entry.default }
+      for (const repo of Object.keys(next.repos)) {
+        if (!overrideOf(next, key, repo)) continue
+        const { edits, status } = await analyzeRepo(this.scopeCtx(c, scoped), repo, c.manifest)
+        for (const e of edits) {
+          if (e.op === 'trust' && !(on && t === 'mcp-codex' && (entry.default ?? 'on') !== overrideOf(next, key, repo))) continue
+          await this.pushEdit(rec, e)
+        }
+        for (const a of status.items.find(i => i.key === key)?.apps ?? [])
+          if (a.detail) rec.plan.warnings.push(repo + ' · ' + a.detail)
+      }
+      return rec.plan
+    })
   }
 
   /**
@@ -2339,6 +2409,13 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   private async executeRecord(rec: PlanRecord, ids: Set<string>, source: Source): Promise<SyncApplyResult> {
     const result: SyncApplyResult = { applied: 0, skipped: [], failed: [], committed: false }
     const c = await this.ctx()
+    if (rec.plan.targetChange) {
+      for (const a of rec.plan.actions) {
+        const int = rec.internals.get(a.id)!
+        if (!ids.has(a.id) || await this.isStale(c, a, int))
+          throw new Error(tr('Conferma il piano completo con una nuova anteprima.', 'Confirm the entire plan with a new preview.'))
+      }
+    }
     if (rec.references) {
       const { changes } = await this.referenceChanges(c, rec.references)
       const current = new Map(changes.map(r => [r.target, r]))
@@ -2404,6 +2481,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
               continue
             }
           }
+          if (rec.plan.targetChange && (result.failed.length || result.skipped.length)) {
+            result.skipped.push({ id: a.id, reason: tr('Piano interrotto', 'Plan interrupted') })
+            continue
+          }
           const stale = await this.isStale(c, a, int)
           if (stale) {
             result.skipped.push({ id: a.id, reason: stale })
@@ -2448,6 +2529,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       }
       // Senza archivio (piani di soli plugin o default per l'utente, e il loro ripristino) non c'è un manifest da salvare.
       if (
+        (!rec.plan.targetChange || (!result.failed.length && !result.skipped.length)) &&
         !localReferences && actions.some((a) => a.op === 'adopt' || a.op === 'unmanage' || a.op === 'remove' || a.op === 'restore' || (a.op === 'scope' && !result.failed.some((f) => f.id === a.id) && !result.skipped.some((x) => x.id === a.id))) &&
         (await isDir(c.root))
       )
@@ -2481,7 +2563,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       if (!now) return tr('installed_plugins.json non è più leggibile', 'installed_plugins.json is no longer readable')
       return now.some((i) => sameInstall(i, int.uninstall!.inst)) ? undefined : tr('il plugin non è più installato in quello scope', 'the plugin is no longer installed in that scope')
     }
-    if (int.manifestFp !== undefined) return (await fingerprint(path.join(c.root, MANIFEST_FILE))) !== int.manifestFp ? tr('l’archivio è cambiato dopo l’anteprima', 'the library changed after the preview') : undefined
+    if (int.manifestFp !== undefined && (!samePath(a.path, path.join(c.root, MANIFEST_FILE)) || await fingerprint(a.path) !== int.manifestFp))
+      return tr('l’archivio è cambiato dopo l’anteprima', 'the library changed after the preview')
     if (int.edit) return (await editFp(int.edit)) !== int.editFp ? tr('il valore è cambiato dopo l’anteprima', 'the value changed after the preview') : undefined
     if (int.mcpSrc) {
       const name = parseKey(a.itemKey).name
@@ -2837,7 +2920,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           if (res.failed.length) this.notice('warn', tr('Riallineamento non completo', 'Realignment incomplete'), res.failed.map((f) => f.error).join('\n'))
           st = this.last ?? (await this.computeStatus())
         } else if (autos.length) {
-          this.notice('warn', tr(`${autos.length} collegamenti da riallineare`, `${autos.length} links to realign`), tr('Il riallineamento automatico è spento: apri Sincronizzazione.', 'Automatic realignment is off: open Sync.'), autos.map((a) => a.id).join())
+          this.notice('warn', tr(`${autos.length} collegamenti da riallineare`, `${autos.length} links to realign`), tr('Il riallineamento automatico è spento: apri Inventario → Archivio e backup.', 'Automatic realignment is off: open Inventory → Library and backups.'), autos.map((a) => a.id).join())
         }
         const conflicts = st.items.flatMap((i) => i.targets.filter((t) => t.state === 'conflict').map((t) => `${i.name}: ${this.tilde(t.path, paths.home)}`))
         if (conflicts.length) this.notice('warn', tr('Conflitto da risolvere', 'Conflict to resolve'), conflicts.join('\n'), conflicts.join())

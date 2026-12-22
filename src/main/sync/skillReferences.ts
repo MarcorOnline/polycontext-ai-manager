@@ -49,7 +49,7 @@ async function safeProject(repo: string, app: BridgeTarget) {
     throw new Error(tr('Seleziona la radice di una repo Git con .git locale.', 'Select a repository root with a local .git directory.'))
 }
 
-export async function references(paths: ResolvedPaths, data: string, repo: string, app: BridgeTarget, probes: SkillProbeResult[], managed: string[], only?: string[], remove = false, profiles: McpProfileResult[] = [], nativeRules?: string[]) {
+export async function references(paths: ResolvedPaths, data: string, repo: string, app: BridgeTarget, probes: SkillProbeResult[], managed: string[], only?: string[], remove = false, profiles: McpProfileResult[] = [], nativeRules?: string[], sourceIds?: string[]) {
   await safeProject(repo, app)
   const folder = skills(repo, app)
   const openCode = paths.tools?.opencode
@@ -156,6 +156,13 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     const s = candidates[0]
     const name = old ? path.basename(old) : group[0]?.name
     if (!name || !valid(name)) continue
+    if (sourceIds) {
+      const match = remove ? inv.instances.find(i => i.path === old)?.referenceTo : s?.id
+      if (!match || !sourceIds.includes(match) || (!remove && old)) {
+        warnings.push(name + tr(' · sorgente inattiva o destinazione già occupata. Verifica il progetto.', ' · inactive source or occupied destination. Check the project.'))
+        continue
+      }
+    }
     const target = old ?? path.join(folder, name)
     const blocked = reserved.has(k) || reported.some(n => key(n) === k && (!old || n.includes(':'))) ||
       (app === 'codex' && disabled(k, target))
@@ -238,7 +245,11 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     }
     changes.push(change)
   }
-  if (!only) {
+  if (sourceIds && only) for (const name of only) {
+    if (!groups.has(key(name)) && !owned.has(key(name)))
+      warnings.push(name + tr(' · sorgente non attiva in questo progetto', ' · source inactive in this project'))
+  }
+  if (!only && !sourceIds) {
     const hooks = await hookChange(data, repo, tools, adapters, warnings, remove, app)
     if (hooks) changes.push({ repo, name: [...new Set(hooks.adapters.map(v => v.event))].join(' + '), target: hooks.target, previous: hooks.previous ?? '', hooks })
   }

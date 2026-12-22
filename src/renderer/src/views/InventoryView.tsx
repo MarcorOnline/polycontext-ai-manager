@@ -7,6 +7,8 @@ import { useInventoryPlan } from './useInventoryPlan'
 import { entityWeight, fmtTokens, instanceWeight, instMap, KIND_LABEL, locMap, mcpUseCounts, mcpUseOf, reasonText, relTime, skillUseCounts, STATUS_LABEL, usageName } from '../lib/model'
 import { AskButton } from '../copilot/AskButton'
 import { askEntity, askStatus } from '../copilot/prompts'
+import { syncedWarnings } from '@shared/inventorySets'
+import { ProjectPicker, SetIcon, useSyncStatus } from './InventorySets'
 import './inventory.css'
 
 const LEVEL_LABEL: Record<Level, string> = { machine: tr('macchina', 'machine'), user: tr('utente', 'user'), project: tr('progetto', 'project') }
@@ -35,19 +37,36 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
 
   const levelsOf = (e: Entity) => new Set(e.instanceIds.map((id) => locs.get(insts.get(id)?.locationId ?? '')?.level))
   const [showNative, setShowNative] = useState(false)
-  const rows = inv.entities.filter((e) => {
+  const { status: sync, failed, retry } = useSyncStatus(inv)
+  const [repo, setRepo] = useState<string>()
+  const [managedOnly, setManagedOnly] = useState(false)
+  const project = inv.projects.find(p => p.path === repo)
+  const busy = action.busy || !sync || sync.busy || !!sync.error || failed
+  const managed = new Map(sync?.items.filter(i => i.kind !== 'instructions').map(i => [i.key.toLowerCase(), i]))
+  const entities = [...inv.entities]
+  const known = new Set(entities.map(e => e.key))
+  for (const [key, i] of managed) {
+    if (!known.has(key)) entities.push({ key, kind: i.kind, name: i.name, apps: [], instanceIds: [], status: 'ok' })
+  }
+  const query = q.trim().toLowerCase()
+  const warnings = syncedWarnings(inv, query)
+  const rows = entities.filter((e) => {
+    const item = managed.get(e.key)
+    if (managedOnly && !item) return false
     if (kind && e.kind !== kind) return false
     if (status && e.status !== status) return false
-    if (app && !e.apps.includes(app)) return false
+    if (app && !e.apps.includes(app) && !item?.destinations?.some(t => (t === 'claude' || t === 'mcp-claude' ? 'claude' : 'codex') === app)) return false
     if (spreadOnly) {
       if (!isSpread(e, insts, locs)) return false
-    } else if (level && !levelsOf(e).has(level)) return false
-    if (q && !e.name.toLowerCase().includes(q.toLowerCase())) return false
+    } else if (level && !(item && level === 'user') && !levelsOf(e).has(level)) return false
+    if (query && !e.name.toLowerCase().includes(query) && !e.instanceIds.some(id => insts.get(id)?.source?.toLowerCase().includes(query))) return false
     return true
   })
 
-  const natives = rows.filter(e => e.native)
-  const regular = rows.filter(e => !e.native)
+  const natives = rows.filter(e => e.native && !managed.has(e.key))
+  const regular = rows.filter(e => !e.native || managed.has(e.key)).sort((a, b) => Number(managed.has(b.key)) - Number(managed.has(a.key)))
+  const cloud = inv.instances.filter(i => i.synced && locs.get(i.locationId)?.consumers.includes('claude'))
+  const refs = inv.instances.filter(i => i.referenceTo && project && locs.get(i.locationId)?.project === project.path)
   const total = natives.reduce((sum, e) => sum + (e.kind === 'plugin' ? 0 : entityWeight(e, inv, ctx.profiles)?.openai ?? 0), 0)
   return (
     <div className="inventory">
@@ -58,11 +77,13 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
         setKind('')
         setQ('')
         setSpreadOnly(false)
+        setManagedOnly(false)
         setOpen(undefined)
       }} />
       {action.ui}
+      {action.busy && <div role="status" className="small">{tr('Preparazione del piano…', 'Preparing plan…')}</div>}
       <div className="filters">
-        <input placeholder={tr('Cerca per nome…', 'Search by name…')} value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" aria-label={tr('Cerca nome o plugin', 'Search name or plugin')} placeholder={tr('Cerca nome o plugin…', 'Search name or plugin…')} value={q} onChange={(e) => setQ(e.target.value)} />
         <select value={kind} onChange={(e) => setKind(e.target.value as ItemKind | '')}>
           <option value="">{tr('Tutti i tipi', 'All types')}</option>
           {Object.entries(KIND_LABEL).map(([k, v]) => (
@@ -99,22 +120,34 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
           <input type="checkbox" checked={spreadOnly} onChange={(e) => setSpreadOnly(e.target.checked)} />
           {tr('copiati in più posti', 'copied in several places')}
         </label>
+        <label className="row small"><input type="checkbox" checked={managedOnly} onChange={e => setManagedOnly(e.target.checked)} />{tr('Gestiti da Poly', 'Managed by Poly')}</label>
         <span className="muted small">{tr(`${rows.length} elementi`, `${rows.length} ${rows.length === 1 ? 'item' : 'items'}`)}</span>
       </div>
 
+      {warnings.map(msg => <div key={msg} className="warn-text small">{msg}</div>)}
+      {failed && <button className="btn" onClick={retry}>{tr('Archivio non disponibile. Riprova', 'Library unavailable. Retry')}</button>}
+      {sync?.error && <div role="alert">{sync.error}</div>}
+      <div className="inv-tools distribution">
+        <span className="dot-key"><i className="dist-dot" data-on="true" />{tr('Destinazione', 'Destination')}</span>
+        <span className="dot-key"><i className="dist-dot" data-on="false" />{tr('Aggiungi', 'Add')}</span>
+        <span className="dot-key"><SetIcon icon="lock" />{tr('Sorgente', 'Source')}</span>
+        <span className="dot-key"><i className="observed" data-on="true" />{tr('Rilevato', 'Detected')}</span>
+        <span className="bridge-picker">Poly Bridge</span>
+        <ProjectPicker placeholder={tr('Scegli progetto', 'Choose project')} projects={inv.projects} selected={project} choose={setRepo} />
+      </div>
       <div className="inv-scroll">
       <table className="table inv-table">
         <thead>
           <tr>
             <th>{tr('Nome', 'Name')}</th>
             <th>{tr('Origine', 'Source')}</th>
-            <th>{tr('Tipo', 'Type')}</th>
-            <th>{tr('Stato', 'Status')}</th>
+            <th className="center" title={tr('Attivo nei progetti senza eccezioni', 'Active in projects without overrides')}>Default</th>
             {apps.map((a) => (
               <th key={a} className="center" title={APP_LABELS[a]}>
                 {APP_LABELS[a].replace(' Desktop', '').replace('GitHub ', '')}
               </th>
             ))}
+            <th>{tr('Stato', 'Status')}</th>
             <th className="num">{tr('Token', 'Tokens')}</th>
             <th className="num" title={ctx.usage ? tr(`Sessioni di Claude, Orca e Codex che hanno usato la skill, o chiamato il server MCP, negli ultimi ${ctx.usage.days} giorni`, `Claude, Orca and Codex sessions that used the skill, or called the MCP server, in the last ${ctx.usage.days} days`) : tr('Lettura delle cronologie in corso…', 'Reading chat histories…')}>
               {tr('Usi', 'Uses')}
@@ -123,42 +156,92 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
           </tr>
         </thead>
         <tbody>
-          <tr><td colSpan={7 + apps.length}>
+          {!!natives.length && !query && <tr><td colSpan={7 + apps.length}>
             <button className="btn small ghost" aria-expanded={showNative} onClick={() => setShowNative(!showNative)}>
               {showNative ? '▾' : '▸'} {tr('Nativi', 'Native')} ({natives.length}) · {fmtTokens(total)} {tr('token', 'tokens')}
             </button>
-          </td></tr>
-          {[...(showNative ? natives : []), ...regular.slice(0, 500)].map((e) => {
+          </td></tr>}
+          {[...(showNative && !query ? natives : []), ...regular.slice(0, 500), ...(query ? natives : [])].map((e) => {
             const w = entityWeight(e, inv, ctx.profiles)
             const isOpen = open === e.key
+            const item = managed.get(e.key)
+            const copies = e.instanceIds.map(id => insts.get(id)!)
+            const source = e.kind === 'plugin' && e.name.endsWith('@synced')
+            const skills = cloud.filter(i => source ? i.source === 'plugin:' + e.name : e.instanceIds.includes(i.id))
+            const locked = !item && (source || skills.length > 0 || copies.some(i => i.source?.endsWith('@synced')))
+            const user = copies.filter(i => {
+              const loc = locs.get(i.locationId)
+              return loc?.level === 'user' && !loc.readonly && !i.source?.startsWith('plugin:') && !i.native &&
+                !i.requiredPlugin && i.source !== 'system' && i.source !== 'claude.ai'
+            })
+            const toggle = !locked && !item && (e.kind === 'plugin' || e.kind === 'skill') && user.length > 0
+            const enabled = item ? item.default !== 'off' : user.some(i => i.enabled)
+            const key = item?.key ?? e.kind + ':' + e.name
+            const present = presentIn(e, insts, locs)
+            const scope = (on: boolean, app?: 'claude' | 'codex') => action.preview(() =>
+              window.api.planScope((item || app ? [app] : (['claude', 'codex'] as const).filter(a => user.some(i => locs.get(i.locationId)?.consumers.includes(a))))
+                .map(a => ({ key, value: on ? 'on' : 'off', app: a }))))
             return (
               <Fragment key={e.key}>
                 <tr className={isOpen ? 'trow open' : 'trow'} onClick={() => setOpen(isOpen ? undefined : e.key)}>
                   <td className="name" title={e.kind === 'instructions' ? insts.get(e.instanceIds[0])?.path : e.name}>
-                    <div className="inv-name">
-                    <span className="caret">{isOpen ? '▾' : '▸'}</span> {e.name}
-                    </div>
+                    <button className="inv-name" aria-expanded={isOpen}>
+                      <SetIcon icon={isOpen ? 'down' : 'next'} /><span>{e.name}</span>
+                    </button>
                   </td>
                   <td className="inv-origin">
-                    <ScopeTags e={e} insts={insts} locs={locs} />
-                  </td>
-                  <td>
                     <span className={`tag ${e.kind}`}>{KIND_LABEL[e.kind]}</span>
+                    {item ? <strong>Poly</strong> : locked ? <span>{source ? 'claude.ai' : skills[0]?.source?.slice(7).split('@')[0] || 'claude.ai'}</span>
+                      : <ScopeTags e={e} insts={insts} locs={locs} />}
                   </td>
-                  <td>
-                    <span className={`status ${e.status}`}>{STATUS_LABEL[e.status]}</span>
+                  <td className="center" onClick={ev => ev.stopPropagation()}>
+                    {item || toggle ? <button className="default-switch" role="switch" aria-checked={enabled}
+                      aria-label={e.name + ' · Default'} disabled={busy || item?.ssotMissing}
+                      title={tr('Cambia il default nei progetti senza eccezioni', 'Change the default in projects without overrides')}
+                      onClick={() => scope(!enabled)}><i />{enabled ? tr('Sì', 'Yes') : 'No'}</button>
+                      : <span className="muted">{locked ? 'claude.ai' : '—'}</span>}
                   </td>
-                  {apps.map((a) => (
-                    <td key={a} className="center">
-                      {e.apps.includes(a) ? (
-                        <span className="check" title={tr('accesa', 'on')}>●</span>
-                      ) : presentIn(e, insts, locs).has(a) ? (
-                        <span className="off" title={tr('presente ma spenta', 'present but off')}>○</span>
-                      ) : (
-                        <span className="muted">·</span>
-                      )}
-                    </td>
-                  ))}
+                  {apps.map(a => {
+                    const active = e.apps.includes(a)
+                    const label = e.name + ' · ' + APP_LABELS[a] + ' · '
+                    const control = (on: boolean, text: string, run: () => void) =>
+                      <button className="dist-dot" data-on={on} aria-pressed={on} title={text} aria-label={label + text}
+                        disabled={busy} onClick={ev => { ev.stopPropagation(); run() }} />
+                    let cell = <span className="observed" data-on={active} data-present={present.has(a)}
+                      role="img" aria-label={label + (active ? tr('Attivo', 'Active') : present.has(a) ? tr('Spento', 'Off') : tr('Assente', 'Absent'))}
+                      title={active ? tr('Rilevato come attivo', 'Detected as active') : present.has(a) ? tr('Presente ma spento', 'Present but off') : tr('Assente', 'Absent')} />
+                    if (locked && a === 'claude') {
+                      const msg = tr('Sorgente gestita su claude.ai', 'Source managed on claude.ai') + ' · ' + (active ? tr('attiva', 'active') : tr('spenta', 'off'))
+                      cell = <span className={active ? 'check' : 'muted'} role="img" aria-label={label + msg} title={msg}><SetIcon icon="lock" /></span>
+                    } else if (item && (a === 'claude' || a === 'codex')) {
+                      const on = !!item.destinations?.some(t => (t === 'claude' || t === 'mcp-claude' ? 'claude' : 'codex') === a)
+                      cell = control(on, on ? tr('Rimuovi destinazione', 'Remove destination') : tr('Aggiungi destinazione', 'Add destination'),
+                        () => action.preview(() => window.api.planTarget(item.key, a, !on)))
+                    } else if (skills.length && (a === 'codex' || a === 'opencode')) {
+                      const linked = skills.filter(i => refs.some(r => r.referenceTo === i.id && locs.get(r.locationId)?.consumers[0] === a))
+                      const on = linked.length === skills.length
+                      const chosen = skills.filter(i => on || !linked.includes(i))
+                      const names = chosen.map(i => i.name)
+                      const msg = !project ? tr('Scegli un progetto per Poly Bridge', 'Choose a project for Poly Bridge')
+                        : (on ? tr('Scollega', 'Unlink') : tr('Collega', 'Link')) + ' · ' + names.join(', ') + ' · ' + project.name
+                      cell = control(on, msg, () => {
+                        if (!project) {
+                          document.querySelector<HTMLButtonElement>('.distribution .inv-picker button')?.click()
+                          return
+                        }
+                        action.preview(() => window.api.planReferences(project.path, on, a, names, chosen.map(i => i.id)))
+                      })
+                    } else if (!locked && (a === 'claude' || a === 'codex')) {
+                      const installed = user.find(i => locs.get(i.locationId)?.consumers.includes(a))
+                      const other = a === 'claude' ? 'codex' : 'claude'
+                      const origin = user.find(i => i.enabled && locs.get(i.locationId)?.consumers.includes(other))
+                      if (toggle && installed) cell = control(installed.enabled, installed.enabled ? tr('Spegni', 'Turn off') : tr('Accendi', 'Turn on'), () => scope(!installed.enabled, a))
+                      else if (!present.has(a) && origin && (e.kind === 'skill' || e.kind === 'mcp'))
+                        cell = control(false, tr('Porta in Poly e condividi', 'Move to Poly and share'), () => action.preview(() => window.api.planShare(other, origin.id)))
+                    }
+                    return <td key={a} className="center">{cell}</td>
+                  })}
+                  <td><span className={`status ${e.status}`}>{item?.ssotMissing || item?.targets.some(t => t.state !== 'ok') ? tr('Da verificare', 'Review') : STATUS_LABEL[e.status]}</span></td>
                   <td className="num">{w ? fmtTokens(w.openai) :e.kind === 'mcp' ? <span className="muted">{tr('da misurare', 'to measure')}</span> : '—'}</td>
                   <td className="num">
                     {e.kind !== 'skill' && e.kind !== 'mcp' ? '' : !ctx.usage ? <span className="muted">…</span> : e.kind === 'skill' ? <UseCell u={uses.get(usageName(e.name))} /> : ctx.usage.mcp ? <UseCell u={mcpUseOf(mcpUses, e.name, e.instanceIds.map((id) => insts.get(id)?.source).find((x) => x?.startsWith('plugin:')))} /> : ''}
@@ -168,8 +251,11 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                 {isOpen && (
                   <tr className="detail">
                     <td colSpan={7 + apps.length}>
-                      <NativeAction ctx={ctx} entity={e} />
-                      <table className="table inner">
+                      {item && <div className="row"><button className="pathlink" onClick={() => void window.api.reveal(item.ssotPath)}>{shortPath(item.ssotPath)}</button>
+                        <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Archivio e backup', 'Library and backups')}</button></div>}
+                      {skills.length > 0 && <p>{tr('Poly Bridge collega al progetto solo le skill selezionate. Per gli hook usa la Dashboard.', 'Poly Bridge links only selected skills to the project. Use Dashboard for hooks.')}</p>}
+                      {!!copies.length && <NativeAction ctx={ctx} entity={e} />}
+                      {!!copies.length && <table className="table inner">
                         <thead>
                           <tr>
                             <th>{tr('Dove', 'Where')}</th>
@@ -222,8 +308,8 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                             )
                           })}
                         </tbody>
-                      </table>
-                      {e.kind === 'plugin' && e.instanceIds.some((id) => insts.get(id)?.locationId.startsWith('user:claude:plugins:')) && (
+                      </table>}
+                      {!locked && e.kind === 'plugin' && e.instanceIds.some((id) => insts.get(id)?.locationId.startsWith('user:claude:plugins:')) && (
                         <div className="row">
                           <button className="btn small ghost" disabled={action.busy} onClick={() => action.preview(() => window.api.planUninstall([{ id: e.name }]))}>
                             {tr('Disinstalla da Claude…', 'Uninstall from Claude…')}
@@ -257,7 +343,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
 }
 
 function InventoryOverview({ ctx, inv, filterByStatus }: { ctx: Ctx; inv: Inventory; filterByStatus: (value: string) => void }) {
-  const [expanded, setExpanded] = useState(!ctx.filter)
+  const [expanded, setExpanded] = useState(false)
   const count = (pred: (s: string) => boolean) => inv.entities.filter((e) => pred(e.status)).length
   const divergent = count((s) => s === 'divergent')
   const duplicate = count((s) => s === 'duplicate')
@@ -345,7 +431,7 @@ function presentIn(e: Entity, insts: Map<string, Instance>, locs: Map<string, Lo
 
 /**
  * Portata: generale (utente, macchina, plugin) o locale (solo in alcuni progetti), con chi l'ha installata e se è in git.
- * Locale in più progetti, o generale con copie locali: è il caso da portare fuori (Sincronizzazione → Da adottare).
+ * Locale in più progetti, o generale con copie locali: è il caso da portare fuori (Inventario → Archivio e backup → Da adottare).
  */
 function ScopeTags({ e, insts, locs }: { e: Entity; insts: Map<string, Instance>; locs: Map<string, Location> }) {
   if (e.native) return <span className="muted">{tr('Nativo', 'Native')}</span>

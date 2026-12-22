@@ -27,12 +27,13 @@ export async function syncedPlugins(home: string, issue?: (dir: string, message:
   const root = path.join(home, 'plugins', 'synced')
   const found = new Map<string, Plugin[]>()
   for (const bucket of (await listDirs(root)).filter(visible)) {
-    const manifest = await readJson<{ plugins?: ManifestEntry[] }>(path.join(bucket, 'manifest.json'))
+    const manifest = await readJson<{ plugins?: ManifestEntry[]; staleDirs?: string[] }>(path.join(bucket, 'manifest.json'))
     if (!Array.isArray(manifest?.plugins)) {
       issue?.(bucket, tr('Manifest dei plugin sincronizzati mancante o illeggibile.', 'Missing or unreadable synced plugin manifest.'))
       continue
     }
     for (const dir of (await listDirs(bucket)).filter(visible)) {
+      if (Array.isArray(manifest.staleDirs) && manifest.staleDirs.includes(path.basename(dir))) continue
       const meta = await readJson<{ server_plugin_id?: string }>(dir + '.meta.json')
       const base = path.basename(dir).replace(/~g\d+$/, '')
       const entry = manifest.plugins.find(p => p && (meta?.server_plugin_id ? p.pluginId === meta.server_plugin_id : p.name === base))

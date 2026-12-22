@@ -62,7 +62,9 @@ export async function pluginDefaultEdits(c: ScopeCtx, p: InstalledPlugin, value:
   const want = value === 'on'
   const key = `plugin:${p.id}`
   const tail = want ? '' : tr(': resta acceso nei repo che lo accendono', ': stays on in repos that turn it on')
-  if ((!app || app === 'claude') && p.claude !== undefined) {
+  if (p.id.endsWith('@synced') && app !== 'codex') {
+    out.warnings.push(tr('La sorgente si gestisce su claude.ai.', 'Manage the source on claude.ai.'))
+  } else if ((!app || app === 'claude') && p.claude !== undefined) {
     const file = path.join(c.paths.claude.home, 'settings.json')
     const cur = await readJsonPath(file, ['enabledPlugins', p.id]).catch(() => undefined)
     if (cur !== want)

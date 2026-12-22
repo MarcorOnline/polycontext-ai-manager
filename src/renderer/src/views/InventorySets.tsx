@@ -2,7 +2,7 @@ import { NativeAction } from './NativeAction'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { tr } from '@shared/i18n'
 import { APP_LABELS, BRIDGE_ROUTES, type BridgeTarget, type SyncStatus, type AppId, type Inventory, type ProjectInfo, type SyncPlan } from '@shared/types'
-import { inventorySets, type Package } from '@shared/inventorySets'
+import { inventorySets, syncedWarnings, type Package } from '@shared/inventorySets'
 import { AskButton } from '../copilot/AskButton'
 import { askDoubleLoaded } from '../copilot/prompts'
 import { fmtFor, KIND_LABEL, tokensFor, type AppBudget } from '../lib/model'
@@ -28,7 +28,7 @@ export function SetIcon({ icon }: { icon: keyof typeof paths }) {
   return <svg aria-hidden width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={icon === 'drag' ? 3 : 1.8} strokeLinecap="round" strokeLinejoin="round"><path d={paths[icon]} /></svg>
 }
 
-function ProjectPicker({ projects, selected, choose }: { projects: ProjectInfo[]; selected?: ProjectInfo; choose: (path?: string) => void }) {
+export function ProjectPicker({ projects, selected, choose, placeholder }: { placeholder?: string; projects: ProjectInfo[]; selected?: ProjectInfo; choose: (path?: string) => void }) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [index, setIndex] = useState(0)
@@ -36,7 +36,7 @@ function ProjectPicker({ projects, selected, choose }: { projects: ProjectInfo[]
   const filter = query.trim().toLowerCase()
   const matches = projects.filter(p => p.path.toLowerCase().includes(filter) || p.name.toLowerCase().includes(filter))
   const options = filter ? matches : [undefined, ...matches]
-  const clean = tr('Nuovo progetto', 'New project')
+  const clean = placeholder ?? tr('Nuovo progetto', 'New project')
   function close() {
     setOpen(false)
     trigger.current?.focus()
@@ -69,7 +69,7 @@ function ProjectPicker({ projects, selected, choose }: { projects: ProjectInfo[]
         {options.map((p, i) => <div key={p?.path ?? ''} id={'inv-project-' + i} role="option" aria-selected={i === index}
           onClick={() => { choose(p?.path); close() }}>
           <b>{p?.name ?? clean}</b>
-          <div className="small">{p?.path ?? tr('Impostazioni generali, senza eccezioni locali', 'User defaults without local overrides')}</div>
+          <div className="small">{p?.path ?? placeholder ?? tr('Impostazioni generali, senza eccezioni locali', 'User defaults without local overrides')}</div>
         </div>)}
         {!options.length && <p>{tr('Nessun progetto trovato.', 'No projects found.')}</p>}
       </div>
@@ -127,6 +127,20 @@ function AgentBudget({ budget, max, ctx, inv }: Pick<Props, 'ctx' | 'inv'> & { b
   </>
 }
 
+export function useSyncStatus(inv: Inventory) {
+  const [status, setStatus] = useState<SyncStatus>()
+  const [failed, setFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    let current = true
+    const update = (s: SyncStatus) => { setStatus(s); setFailed(false) }
+    const off = window.api.onSyncStatus(s => { current = false; update(s) })
+    window.api.getSyncStatus().then(s => { if (current) update(s) }, () => { if (current) setFailed(true) })
+    return () => { current = false; off() }
+  }, [inv, retry])
+  return { status, failed, retry: () => { setFailed(false); setRetry(retry + 1) } }
+}
+
 export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props) {
   const project = inv.projects.find(p => p.path === repo)
   const [query, setQuery] = useState('')
@@ -137,22 +151,13 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
   const [agent, setAgent] = useState<AppId>()
   const [drag, setDrag] = useState<Package>()
   const [over, setOver] = useState(false)
-  const [status, setStatus] = useState<SyncStatus>()
-  const [failed, setFailed] = useState(false)
-  const [retry, setRetry] = useState(0)
   const agents = useRef<HTMLDivElement>(null)
   const [scroll, setScroll] = useState({ left: false, right: false })
-  useEffect(() => {
-    let current = true
-    const update = (s: SyncStatus) => { setStatus(s); setFailed(false) }
-    const off = window.api.onSyncStatus(s => { current = false; update(s) })
-    window.api.getSyncStatus().then(s => { if (current) update(s) }, () => { if (current) setFailed(true) })
-    return () => { current = false; off() }
-  }, [inv, retry])
+  const { status, failed, retry } = useSyncStatus(inv)
   const data = useMemo(() => status && inventorySets(inv, ctx.profiles, status, repo), [inv, ctx.profiles, status, repo])
   const filter = query.trim().toLowerCase()
   const matches = (p: Package) => (!kind || p.kind === kind) && (p.name.toLowerCase().includes(filter) ||
-    (p.kind === 'instructions' && p.entries.some(e => e.inst.name.toLowerCase().includes(filter))))
+    p.entries.some(({ inst }) => inst.name.toLowerCase().includes(filter) || inst.source?.toLowerCase().includes(filter)))
   const library = data?.library.filter(matches) ?? []
   const columns = data?.columns.map(c => ({
     ...c, packages: c.packages.filter(matches), enabled: library.filter(p => c.active.has(p.key)).length
@@ -223,8 +228,8 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
       }}
       onDragEnd={() => { setDrag(undefined); setOver(false) }}>
       <SetIcon icon={p.kind} />
-      <span>{p.name}{file && <small>{scope}</small>}
-        {p.entries[0]?.inst.synced && <small>{p.entries[0].inst.organization ? tr('Organizzazione', 'Organization') : 'claude.ai'}</small>}
+      <span className={filter ? 'match' : undefined}>{p.name}{file && <small>{scope}</small>}
+        {filter && p.entries[0]?.inst.source?.startsWith('plugin:') ? <small title={p.entries[0].inst.source.slice(7)}>{p.entries[0].inst.source.slice(7).split('@')[0]}</small> : p.entries[0]?.inst.synced && <small>{p.entries[0].inst.organization ? tr('Organizzazione', 'Organization') : 'claude.ai'}</small>}
         {p.entries[0]?.inst.source === 'poly-reference' && <small>Poly Bridge</small>}
       </span>
       {issue && <i title={tr('Da verificare', 'Review needed')}><SetIcon icon="warning" /></i>}
@@ -246,7 +251,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
           {tr('Scollega…', 'Unlink…')}</button>
       </div>}
       <label className="inv-search"><SetIcon icon="search" />
-        <input type="search" placeholder={tr('Cerca per nome…', 'Search by name…')} aria-label={tr('Cerca per nome', 'Search by name')} value={query} onChange={e => setQuery(e.target.value)} />
+        <input type="search" placeholder={tr('Cerca nome o plugin…', 'Search name or plugin…')} aria-label={tr('Cerca nome o plugin', 'Search name or plugin')} value={query} onChange={e => setQuery(e.target.value)} />
       </label>
       <select value={kind} aria-label={tr('Tipo', 'Type')} onChange={e => setKind(e.target.value)}>
         <option value="">{tr('Tutti i tipi', 'All types')}</option>
@@ -255,8 +260,9 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
         <option value="mcp">{tr('Solo MCP', 'MCP only')}</option>
       </select>
     </div>
+    {syncedWarnings(inv, filter).map(msg => <div key={msg} className="warn-text small">{msg}</div>)}
     {missing ? <p>{tr('Progetto non più disponibile. Scegli un progetto per continuare.', 'Project unavailable. Choose a project to continue.')}</p>
-      : failed ? <button className="btn" onClick={() => { setFailed(false); setRetry(retry + 1) }}>{tr('Archivio non disponibile. Riprova', 'Library unavailable. Retry')}</button>
+      : failed ? <button className="btn" onClick={retry}>{tr('Archivio non disponibile. Riprova', 'Library unavailable. Retry')}</button>
       : !status ? <p>{tr('Lettura archivio…', 'Reading library…')}</p> : <>
       <section id="inv-library" className={'inv-library' + (drag ? ' dragging' : '') + (over ? ' over' : '')}
         onDragOver={e => {
@@ -318,7 +324,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
               {tr('Da Poly', 'From Poly')} · {summary(enabled)} <SetIcon icon="prev" />
             </button>}
             <div className="inv-packages" key={query + kind + repo}>
-              {!!natives.length && <details className="inv-group native">
+              {!!natives.length && <details className="inv-group native" open={!!filter}>
                 <summary>{tr('Nativi', 'Native')} ({natives.length}) · {tokens(natives)} {tr('token', 'tokens')}</summary>
                 {natives.map(tile)}
               </details>}
@@ -344,7 +350,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
         {selected.managed && <>
           <button className="pathlink" disabled={selected.managed.ssotMissing} onClick={() => void window.api.reveal(selected.managed!.ssotPath)}>{selected.managed.ssotPath}</button>
           {(selected.managed.ssotMissing || selected.managed.targets.some(t => t.state !== 'ok')) &&
-            <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Verifica in Sincronizzazione', 'Review in Sync')}</button>}
+            <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Verifica in Inventario → Archivio e backup', 'Review in Inventory → Library and backups')}</button>}
           <p>{selected.entries.length ? tr('Attivo in ', 'Active in ') + [...new Set(selected.entries.map(e => label(e.app)))].join(', ') : tr('Nessun agente lo carica qui.', 'No agent loads it here.')}</p>
           {selected.managed.default === 'off' && <p>{tr('Disattivato per impostazione predefinita. Puoi attivarlo per singoli progetti.', 'Off by default. You can enable it for individual projects.')}</p>}
         </>}
@@ -353,7 +359,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
             {inst.imports?.map(path => <div key={path}>{tr('Importa', 'Imports')} · <button className="pathlink" onClick={() => void window.api.reveal(path)}>{path}</button></div>)}
           </div>)}
         {selected.kind === 'instructions' && !selected.managed && selected.entries.some(e => e.loc.level === 'user' && !e.loc.readonly && ['claude', 'codex'].includes(e.app)) &&
-          <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Apri Sincronizzazione', 'Open Sync')}</button>}
+          <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Apri Inventario → Archivio e backup', 'Open Inventory → Library and backups')}</button>}
         {selected.entries[0]?.inst.description && <p>{selected.entries[0].inst.description}</p>}
       </div> : <div className="inv-foot small">
         {kind === 'instructions' ? tr('Seleziona un file per vedere percorso e import.', 'Select a file to see its path and imports.') : project ? tr('Puoi centralizzare le skill locali mantenendole attive solo in questo progetto.', 'Centralize local skills while keeping them enabled only for this project.')
