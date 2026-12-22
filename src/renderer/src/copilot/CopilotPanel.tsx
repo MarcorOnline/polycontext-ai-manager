@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { COPILOT_MAX_IMAGES, type CopilotArchived, type CopilotEffort, type CopilotEngine, type CopilotEvent, type CopilotImageInput, type CopilotItem, type CopilotModel, type CopilotSignal, type CopilotState, type SyncPlan } from '@shared/types'
 import { locale, tr } from '@shared/i18n'
-import { ScoutForm } from './ScoutForm'
 import { PLACEHOLDER } from './prompts'
 import { checkGroup, defaultChecks, DiffView, PlanChecklist, RiskConfirm, riskyChecked, toggleCheck, type PlanChecks } from '../views/SyncView'
 import { applyLabel, canUndo, checkedItems, checkHint, planLabel } from '@shared/plans'
@@ -116,18 +115,15 @@ interface PanelProps {
   starters: string[]
   /** Testo da mettere nella casella (pulsanti «Chiedi a Poly»): n cambia a ogni richiesta. */
   draft?: { text: string; n: number }
-  /** Progetti dell'inventario, per il valutatore di skill (in generale o per un progetto). */
-  projects: { path: string; name: string }[]
   /** Esempi di richieste (scheda del valutatore), solo prima del primo messaggio: al posto delle domande iniziali, vanno nella casella con il segnaposto selezionato. */
   examples?: string[]
 }
 
-export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, draft, projects, examples }: PanelProps) {
+export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, draft, examples }: PanelProps) {
   const { state, setState, error, models, modelsError, call } = useCopilot()
   // Ha letto contenuti da fuori (web, skill scaricate, video, screenshot): niente tasto Esegui.
   const readOutside = !!state && hasExternalContent(state.items)
   const [text, setText] = useState('')
-  const [scouting, setScouting] = useState(false)
   const [history, setHistory] = useState<CopilotArchived[] | null>(null)
   const [reading, setReading] = useState<(CopilotArchived & { items: CopilotItem[] }) | null>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -161,7 +157,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
   }
 
   // Testo nella casella, che non parte: cursore in fondo, o selezionato il segnaposto [ … ] di un esempio, per incollarci sopra.
-  const fill = (t: string) => {
+  const fill = (t: string, example = false) => {
     setHistory(null)
     setReading(null)
     setText(t)
@@ -169,7 +165,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
       const el = input.current
       if (!el) return
       el.focus()
-      const m = PLACEHOLDER.exec(el.value)
+      const m = example && PLACEHOLDER.exec(el.value)
       if (m) el.setSelectionRange(m.index, m.index + m[0].length)
       else {
         el.setSelectionRange(el.value.length, el.value.length)
@@ -444,22 +440,11 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
               )}
             </div>
           )}
-          {scouting && (
-            <ScoutForm
-              projects={projects}
-              onCancel={() => setScouting(false)}
-              onReady={(t) => {
-                setScouting(false)
-                setText(t)
-                requestAnimationFrame(() => input.current?.focus())
-              }}
-            />
-          )}
-          {examples && fresh && !scouting && !text.trim() && !running && !history && state.status !== 'unavailable' && state.status !== 'checking' && (
+          {examples && fresh && !text.trim() && !running && !history && state.status !== 'unavailable' && state.status !== 'checking' && (
             <div className="cp-examples">
               <div className="small muted">{tr('Esempi di richieste: scegline uno e completalo', 'Example requests: pick one and complete it')}</div>
               {examples.map((x) => (
-                <button key={x} className="cp-starter" onClick={() => fill(x)}>
+                <button key={x} className="cp-starter" onClick={() => fill(x, true)}>
                   {x}
                 </button>
               ))}
@@ -534,14 +519,6 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
               aria-label={tr('Allega uno screenshot', 'Attach a screenshot')}
             >
               {tr('Immagine…', 'Image…')}
-            </button>
-            <button
-              className="btn small ghost cp-scout-btn"
-              disabled={state.status === 'unavailable' || state.status === 'checking'}
-              onClick={() => setScouting(!scouting)}
-              title={tr('Valuta skill trovate in rete prima di installarle', 'Evaluate skills found online before installing them')}
-            >
-              {tr('Valuta skill…', 'Evaluate skills…')}
             </button>
             {running ? (
               <button className="btn" onClick={() => void call(window.api.copilotStop())}>

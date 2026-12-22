@@ -197,6 +197,8 @@ tr.detail > td { background: var(--bg); padding: 12px 16px 16px 32px; }
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: grid; place-items: center; z-index: 20; }
 .modal { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; width: min(620px, 92vw); max-height: 80vh; overflow: auto; }
 .modal h3 { margin-top: 0; }
+dialog.modal { margin: auto; color: var(--text); overscroll-behavior: contain; }
+dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); overflow: hidden; overscroll-behavior: contain; }
 .confirm-list { max-height: 260px; overflow: auto; padding-left: 18px; }
 
 /* Sincronizzazione */
@@ -324,9 +326,13 @@ tr.detail > td { background: var(--bg); padding: 12px 16px 16px 32px; }
 .tag.risk-medium { color: var(--warn); }
 .tag.risk-low { color: var(--ok); }
 
-/* Valutatore di skill nel pannello di Poly */
-.cp-scout { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; background: var(--panel-2); display: grid; gap: 6px; }
-.cp-scout textarea { width: 100%; box-sizing: border-box; }
+/* Valutatore di skill: il modulo e la scelta della chat */
+.scout-form { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; background: var(--panel-2); display: grid; gap: 10px; }
+.scout-form > p { margin: 0; }
+.scout-form textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.scout-form select { max-width: 320px; }
+.scout-where { display: grid; gap: 10px; }
+.scout-where > .btn { display: grid; gap: 3px; padding: 10px 14px; text-align: left; white-space: normal; }
 .cp-examples { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; max-height: 42vh; overflow: auto; }
 .cp-examples .cp-starter { font-size: 12.5px; }
 .scout-view { max-width: 860px; }
@@ -340,7 +346,7 @@ tr.detail > td { background: var(--bg); padding: 12px 16px 16px 32px; }
 .scout-tools .no { color: var(--muted); }
 .nav .signal-dot { margin-left: 8px; }
 .agent-offer p { line-height: 1.5; }
-.cp-scout-btn { margin-right: auto; }
+.cp-attach-btn { margin-right: auto; }
 /* Screenshot incollati: miniature sopra la casella, e nei messaggi inviati (un clic le ingrandisce). */
 .cp-shots { display: flex; flex-wrap: wrap; gap: 6px; }
 .cp-shot { position: relative; display: inline-block; }

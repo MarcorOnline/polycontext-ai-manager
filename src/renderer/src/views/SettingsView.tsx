@@ -250,8 +250,8 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
         <h2>{tr('Valutatore di skill', 'Skill evaluator')}</h2>
         <p className="muted small">
           {tr(
-            'Con «Valuta skill…» nel pannello di Poly: le skill trovate in rete si scaricano in quarantena (nella cartella dati, «scout», per 14 giorni) senza eseguirle, si confrontano con le tue e se ne controlla la sicurezza, con i controlli dell’app e con SkillSpector di NVIDIA se è installato. I video si guardano con yt-dlp e ffmpeg, se ci sono; l’audio senza sottotitoli si trascrive sul computer con Whisper, che Poly chiede di installare la prima volta.',
-            'With “Evaluate skills…” in Poly’s panel: skills found online are downloaded into quarantine (in the app data folder, “scout”, for 14 days) without running them, compared with yours and checked for security, with the app’s checks and NVIDIA’s SkillSpector if installed. Videos are watched with yt-dlp and ffmpeg, if available; audio without subtitles is transcribed on the computer with Whisper, which Poly offers to install the first time.'
+            'Dalla scheda Valutatore di skill: le skill trovate in rete si scaricano in quarantena (nella cartella dati, «scout», per 14 giorni) senza eseguirle, si confrontano con le tue e se ne controlla la sicurezza, con i controlli dell’app e con SkillSpector di NVIDIA se è installato. I video si guardano con yt-dlp e ffmpeg, se ci sono; l’audio senza sottotitoli si trascrive sul computer con Whisper, che Poly chiede di installare la prima volta.',
+            'From the Skill evaluator tab: skills found online are downloaded into quarantine (in the app data folder, “scout”, for 14 days) without running them, compared with yours and checked for security, with the app’s checks and NVIDIA’s SkillSpector if installed. Videos are watched with yt-dlp and ffmpeg, if available; audio without subtitles is transcribed on the computer with Whisper, which Poly offers to install the first time.'
           )}
         </p>
         <div className="form">

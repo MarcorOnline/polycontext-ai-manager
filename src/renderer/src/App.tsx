@@ -166,7 +166,6 @@ export function App() {
   const open = copilot ?? info?.assistantAtStart ?? false
   const starts = useMemo(() => (inventory ? starters({ inv: inventory, profiles, usage }) : []), [inventory, profiles, usage])
   const examples = useMemo(() => (inventory ? scoutExamples({ inv: inventory, usage }) : undefined), [inventory, usage])
-  const projects = useMemo(() => (inventory?.projects ?? []).map((p) => ({ path: p.path, name: p.name })).sort((a, b) => a.name.localeCompare(b.name)), [inventory])
 
   useEffect(() => {
     if (!notice) return
@@ -284,7 +283,6 @@ export function App() {
           onAnalyzed={refreshSignal}
           starters={starts}
           draft={draft}
-          projects={projects}
           examples={tab === 'scout' ? examples : undefined}
         />
       )}

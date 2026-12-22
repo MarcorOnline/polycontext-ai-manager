@@ -3,10 +3,11 @@ import { tr } from '@shared/i18n'
 import type { ScoutTools } from '@shared/types'
 import type { Ctx } from '../App'
 import { agentSkillLabel, useAgentSkill } from './AgentSkill'
+import { ScoutForm } from './ScoutForm'
 
 /**
- * La scheda del valutatore di skill: a cosa serve e come si usa. La richiesta si fa nella chat di Poly, aperta accanto
- * con gli esempi. Qui solo letture (programmi trovati, stato di skill-evaluator) e il piano di skill-evaluator, su clic.
+ * La scheda del valutatore di skill: a cosa serve, il modulo che prepara la richiesta per la chat di Poly (aperta accanto,
+ * con gli esempi) e come funziona. Per il resto solo letture (programmi trovati, stato di skill-evaluator) e il piano di skill-evaluator, su clic.
  */
 export function ScoutView({ ctx }: { ctx: Ctx }) {
   const s = ctx.settings
@@ -41,7 +42,7 @@ export function ScoutView({ ctx }: { ctx: Ctx }) {
             'Saw a video, a post or a repo recommending some skills? Before you install them, Poly evaluates them for you: whether they help your projects, whether they overlap with the ones you already have, how much context they take and whether they are safe.'
           )}
         </p>
-        <p className="muted">{tr('Scrivi la richiesta nella chat di Poly qui a destra: in una conversazione nuova trovi degli esempi da completare.', 'Write the request in Poly’s chat on the right: a new conversation has some examples to complete.')}</p>
+        <ScoutForm ctx={ctx} />
       </section>
 
       <section className="stack-sm">

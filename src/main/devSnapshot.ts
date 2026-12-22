@@ -428,34 +428,51 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     // Valutatore di skill: il modulo, la richiesta nella casella, il resoconto con il piano a elementi e la conferma del rischio alto.
     await click('.cp-head .btn', tr('Nuova', 'New'))
     await wait(400)
-    if (await click('.cp-scout-btn', tr('Valuta skill', 'Evaluate skills'))) {
-      await wait(300)
-      await win.webContents.executeJavaScript(
-        `(() => { const t = document.querySelector('.cp-scout textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'https://www.instagram.com/p/DgxCu--NbUP/'); t.dispatchEvent(new Event('input', { bubbles: true })); const s = document.querySelector('.cp-scout select'); if (s.options.length > 1) { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, s.options[1].value); s.dispatchEvent(new Event('change', { bubbles: true })) } })()`
+    await click('.nav', tr('Valutatore di skill', 'Skill evaluator'))
+    await wait(400)
+    const material = (text: string) =>
+      win.webContents.executeJavaScript(
+        `(() => { const t = document.querySelector('.scout-form textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ${JSON.stringify(text)}); t.dispatchEvent(new Event('input', { bubbles: true })) })()`
       )
-      await wait(300)
-      await shot('20f-valuta-modulo')
-      await click('.cp-scout .btn', tr('Prepara la richiesta', 'Prepare the request'))
-      await wait(300)
-      await shot('20g-valuta-richiesta')
-      await click('.cp-input .btn', tr('Invia', 'Send'))
-      await wait(1800)
-      await win.webContents.executeJavaScript(`(() => { const p = [...document.querySelectorAll('.cp-plan')].find((x) => x.querySelector('.plan-items')); p?.scrollIntoView({ block: 'start' }) })()`)
-      await wait(300)
-      await shot('20h-valuta-piano')
-      await win.webContents.executeJavaScript(`document.querySelector('.plan-item.risky input[type=checkbox]')?.click()`)
-      await wait(300)
-      await shot('20i-valuta-rischio-spuntato')
-      await win.webContents.executeJavaScript(`[...document.querySelectorAll('.cp-plan .btn')].find((b) => b.className.includes('danger'))?.click()`)
+    await material('https://www.instagram.com/p/DgxCu--NbUP/')
+    await win.webContents.executeJavaScript(
+      `(() => { const s = document.querySelector('.scout-form select'); if (s.options.length > 1) { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, s.options[1].value); s.dispatchEvent(new Event('change', { bubbles: true })) } })()`
+    )
+    await wait(300)
+    await shot('20f-valuta-modulo')
+    await click('.scout-form .btn', tr('Prepara la richiesta', 'Prepare the request'))
+    await wait(300)
+    await shot('20g-valuta-richiesta')
+    await click('.cp-input .btn', tr('Invia', 'Send'))
+    await wait(1800)
+    await win.webContents.executeJavaScript(`(() => { const p = [...document.querySelectorAll('.cp-plan')].find((x) => x.querySelector('.plan-items')); p?.scrollIntoView({ block: 'start' }) })()`)
+    await wait(300)
+    await shot('20h-valuta-piano')
+    await win.webContents.executeJavaScript(`document.querySelector('.plan-item.risky input[type=checkbox]')?.click()`)
+    await wait(300)
+    await shot('20i-valuta-rischio-spuntato')
+    await win.webContents.executeJavaScript(`[...document.querySelectorAll('.cp-plan .btn')].find((b) => b.className.includes('danger'))?.click()`)
+    await wait(400)
+    await shot('20j-valuta-conferma')
+    await click('.modal .btn', tr('No, torna indietro', 'No, go back'))
+    await wait(300)
+    // Le richieste di installazione: SkillSpector e, per un video senza sottotitoli, la trascrizione.
+    await win.webContents.executeJavaScript(`document.querySelector('.cp-setup')?.scrollIntoView({ block: 'start' })`)
+    await wait(300)
+    await shot('20k-valuta-installazioni')
+    // Con una conversazione aperta la richiesta chiede dove andare: in quella aperta, poi in una nuova.
+    const where = async (choice: string) => {
+      await material('https://github.com/anthropics/skills [document-skills]')
+      await wait(200)
+      await click('.scout-form .btn', tr('Prepara la richiesta', 'Prepare the request'))
       await wait(400)
-      await shot('20j-valuta-conferma')
-      await click('.modal .btn', tr('No, torna indietro', 'No, go back'))
-      await wait(300)
-      // Le richieste di installazione: SkillSpector e, per un video senza sottotitoli, la trascrizione.
-      await win.webContents.executeJavaScript(`document.querySelector('.cp-setup')?.scrollIntoView({ block: 'start' })`)
-      await wait(300)
-      await shot('20k-valuta-installazioni')
+      if (choice === 'append') await shot('20k2-valuta-dove')
+      await win.webContents.executeJavaScript(`document.querySelector('.scout-where [value=${choice}]')?.click()`)
+      await wait(600)
+      await shot(`20k2-valuta-dove-${choice}`)
     }
+    await where('append')
+    await where('new')
     // Modifica di un file di configurazione: leggi_file, poi il piano con il diff (segreti mascherati).
     const say = async (text: string) => {
       await win.webContents.executeJavaScript(
