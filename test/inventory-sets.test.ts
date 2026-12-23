@@ -12,7 +12,7 @@ import type { ResolvedPaths } from '../src/main/paths/resolver'
 import { SyncEngine } from '../src/main/sync/engine'
 import { inspect, pointsTo } from '../src/main/sync/fsops'
 import { scan } from '../src/main/scanner'
-import { inventorySets } from '../src/shared/inventorySets'
+import { inventorySets, projectExceptions } from '../src/shared/inventorySets'
 import { hookCommand } from '../src/main/sync/bridgeHooks'
 import { preMatcher } from '../src/main/sync/guardHooks'
 import { parseFrontmatter } from '../src/main/scanner/parsers'
@@ -1273,5 +1273,41 @@ describe('Inventario per agente', () => {
     const project = inventorySets(after, new Map(), status, H.c())
     expect(project.columns[0].packages).toHaveLength(0)
     expect(project.library[0].entries.map(e => e.app)).toContain('claude')
+  })
+
+  it('conta i progetti che scelgono il contrario del default, una volta per repo con i suoi worktree', async () => {
+    const root = path.join(home, '.claude', 'skills')
+    await create(root, 'shared')
+    await create(root, 'mine')
+    await json(path.join(H.d(), '.claude', 'settings.json'), { skillOverrides: { mine: 'off' }, enabledPlugins: { 'kit@m': true } })
+    const count = async (key: string, managed: boolean, enabled: boolean) => {
+      const [kind, name] = key.split(':')
+      return projectExceptions(await inventory(), await engine.getStatus(), { key, kind, name, managed }, enabled)
+    }
+    expect(await count('skill:mine', false, true)).toEqual(['d'])
+    expect(await count('skill:mine', false, false)).toEqual([])
+    expect(await count('plugin:kit@m', false, false)).toEqual(['d'])
+    expect(await count('plugin:kit@m', false, true)).toEqual([])
+
+    const before = await inventory()
+    const share = await engine.planShare(before, 'claude', before.instances.find(i => i.name === 'shared')!.id)
+    expect((await engine.apply(share.id, ids(share))).failed).toEqual([])
+    expect(await count('skill:shared', true, true)).toEqual([])
+    const off = await engine.planScope([{ key: 'skill:shared', value: 'off', repo: H.c() }])
+    expect((await engine.apply(off.id, ids(off))).failed).toEqual([])
+    // L'eccezione sta sia nell'archivio sia in skillOverrides del repo: conta una volta.
+    expect(await count('skill:shared', true, true)).toEqual(['c'])
+
+    const inv = await inventory()
+    const status = await engine.getStatus()
+    const wt = path.join(home, 'repos', 'c-wt')
+    inv.projects.push({ ...inv.projects.find(p => p.path === H.c())!, path: wt, name: 'c-wt', overrides: [{ apps: ['claude'], kind: 'skill', name: 'shared', value: 'off', file: '' }] })
+    status.repos[0].worktrees = [wt]
+    const item = { key: 'skill:shared', kind: 'skill', name: 'shared', managed: true }
+    expect(projectExceptions(inv, status, item, true)).toEqual(['c'])
+
+    const only = await engine.planScope([{ key: 'skill:shared', value: 'off' }, { key: 'skill:shared', value: 'on', repo: H.c() }])
+    expect((await engine.apply(only.id, ids(only))).failed).toEqual([])
+    expect(await count('skill:shared', true, false)).toEqual(['c'])
   })
 })

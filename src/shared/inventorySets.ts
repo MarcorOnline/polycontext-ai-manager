@@ -1,6 +1,6 @@
 import { appBudget, type AppBudget, type ProfileMap } from './budget'
 import { tr } from './i18n'
-import { presentApps, type AppId, type Inventory, type ManagedItemStatus, type SyncStatus } from './types'
+import { isToolApp, presentApps, type AppId, type Inventory, type ManagedItemStatus, type SyncStatus } from './types'
 
 type Entry = AppBudget['items'][number]
 export interface Package {
@@ -36,6 +36,27 @@ export function adoptionBlock({ inst, loc }: Entry, app: AppId, repo?: string) {
 export function syncedWarnings(inv: Inventory, query: string) {
   if (!query) return []
   return [...new Set(inv.issues.map(i => i.message).filter(m => m.includes('@synced') && m.toLowerCase().includes(query)))]
+}
+
+/**
+ * Progetti che scelgono il contrario del default: spenti se è acceso, accesi se è spento.
+ * Le eccezioni stanno nell'archivio (skill e MCP gestiti) e nei file dei progetti; un repo con i suoi worktree conta una volta.
+ */
+export function projectExceptions(inv: Inventory, status: SyncStatus | undefined, item: { key: string; kind: string; name: string; managed: boolean }, enabled: boolean): string[] {
+  const pathKey = (s: string) => inv.platform === 'win32' ? s.replaceAll('/', '\\').toLowerCase() : s
+  const want = enabled ? 'off' : 'on'
+  const repos = status?.repos ?? []
+  const found = new Map<string, string>()
+  const add = (dir: string) => {
+    const repo = repos.find(r => [r.repo, ...r.worktrees].some(d => pathKey(d) === pathKey(dir)))?.repo ?? dir
+    found.set(pathKey(repo), repo.split(/[\\/]/).pop() || repo)
+  }
+  if (item.managed) for (const r of repos) if (r.items.some(i => i.key.toLowerCase() === item.key.toLowerCase() && i.override === want)) add(r.repo)
+  // Un elemento gestito e spento non ha collegamenti globali: un "on" scritto a mano in un progetto non basta ad accenderlo.
+  if (!item.managed || enabled)
+    for (const p of inv.projects)
+      if (p.overrides?.some(o => o.kind === item.kind && o.name.toLowerCase() === item.name.toLowerCase() && o.value === want && o.apps.some(a => !isToolApp(a)))) add(p.path)
+  return [...found.values()].sort((a, b) => a.localeCompare(b))
 }
 
 export function inventorySets(inv: Inventory, profiles: ProfileMap, status: SyncStatus, repo?: string) {

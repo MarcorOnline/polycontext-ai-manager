@@ -15,6 +15,8 @@ export interface ScanOptions {
   roots: string[]
   excludeDirs: string[]
   maxDepth: number
+  /** Strumenti da trattare come non installati, solo per l'inventario: i percorsi risolti (e le cartelle protette) non cambiano. */
+  hiddenTools?: ToolAppId[]
   /** Limite di sicurezza sul numero di cartelle visitate. */
   maxDirs?: number
   /** Avvisa a ogni fase (per Poly, la mascotte): solo nomi di fase e cartelle root. */
@@ -97,7 +99,8 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     if (state) orcaStates.push({ file, state })
   }
   // Altri strumenti installati che leggono le cartelle di Claude e Codex (sola lettura, vedi scanTools).
-  const T = P.tools ?? {}
+  const T: ToolDirs = { ...P.tools }
+  for (const t of opts.hiddenTools ?? []) delete T[t]
   const tools = (...ids: ToolAppId[]): AppId[] => ids.filter((t) => T[t])
   // OpenCode legge ~/.claude/CLAUDE.md solo se manca il suo AGENTS.md globale (documentazione di OpenCode, non verificato).
   const opencodeAgents = T.opencode ? await exists(path.join(T.opencode, 'AGENTS.md')) : true

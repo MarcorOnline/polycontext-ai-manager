@@ -341,6 +341,8 @@ export interface Settings {
   onboarded: boolean
   projectRoots: string[]
   excludeDirs: string[]
+  /** Strumenti installati ma nascosti: la scansione li tratta come non installati. Le loro cartelle restano protette dalle scritture. */
+  hiddenTools: ToolAppId[]
   maxDepth: number
   scanIntervalMin: number
   autostart: boolean
@@ -824,6 +826,8 @@ export interface AppInfo {
   isPackaged: boolean
   userDataPath: string
   suggestedRoots: string[]
+  /** Strumenti aggiuntivi trovati sul computer, anche se nascosti (`settings.hiddenTools`). */
+  installedTools: ToolAppId[]
   /** L'assistente AI si apre all'avvio. Falso solo negli screenshot di sviluppo senza il Claude Code finto: aprirlo avvierebbe quello vero. */
   assistantAtStart: boolean
   /** Lingua in uso, risolta da `settings.language` e dalle lingue del sistema. */

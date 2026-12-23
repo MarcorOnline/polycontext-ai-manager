@@ -169,7 +169,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     this.setStatus({ running: true, error: undefined })
     try {
       const { inventory, mcpDefs } = await scan({
-        native: s.native, roots: s.projectRoots, excludeDirs: s.excludeDirs, maxDepth: s.maxDepth,
+        native: s.native, roots: s.projectRoots, excludeDirs: s.excludeDirs, maxDepth: s.maxDepth, hiddenTools: s.hiddenTools,
         onPhase: (p) => {
           step = p.step
           this.emit('scanPhase', p)
@@ -219,8 +219,9 @@ export class AppService extends EventEmitter<ServiceEvents> {
     if (langChanged) setLang(pickLang(next.language, this.opts.systemLanguages ?? []))
     const rootsChanged = JSON.stringify(prev.projectRoots) !== JSON.stringify(next.projectRoots)
     const nativeChanged = JSON.stringify(prev.native) !== JSON.stringify(next.native)
-    if (nativeChanged && this.scanPromise) await this.scanPromise
-    const scanChanged = nativeChanged || rootsChanged || prev.maxDepth !== next.maxDepth || JSON.stringify(prev.excludeDirs) !== JSON.stringify(next.excludeDirs)
+    const hiddenChanged = JSON.stringify(prev.hiddenTools) !== JSON.stringify(next.hiddenTools)
+    if ((nativeChanged || hiddenChanged) && this.scanPromise) await this.scanPromise
+    const scanChanged = nativeChanged || hiddenChanged || rootsChanged || prev.maxDepth !== next.maxDepth || JSON.stringify(prev.excludeDirs) !== JSON.stringify(next.excludeDirs)
     if ((scanChanged || langChanged || (!prev.onboarded && next.onboarded)) && next.onboarded) void this.scanNow()
     else if (prev.scanIntervalMin !== next.scanIntervalMin) this.schedule()
     if (langChanged) void this.sync.refresh()
@@ -463,6 +464,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
   private copilotPlan(req: CopilotPlanRequest, refresh = false): Promise<SyncPlan> {
     switch (req.kind) {
       case 'references':
+        if (req.target === 'opencode' && !req.remove && this.settings.get().hiddenTools.includes('opencode'))
+          throw new Error(tr('OpenCode è nascosto in Impostazioni → Strumenti da mostrare.', 'OpenCode is hidden in Settings → Tools to show.'))
         return this.sync.planReferences(req.repo, req.only, req.remove, req.target)
       case 'scope':
         return this.sync.planScope(req.changes)

@@ -31,3 +31,16 @@ describe('applicazione automatica dei piani a basso rischio', () => {
     expect((await new SettingsStore(file).load()).copilot.autoApply).toBe(true)
   })
 })
+
+describe('strumenti nascosti', () => {
+  it('di default nessuno, la scelta resta e i valori sconosciuti si scartano', async () => {
+    const file = await fileWith({ onboarded: true })
+    const store = new SettingsStore(file)
+    expect((await store.load()).hiddenTools).toEqual([])
+    await store.update({ hiddenTools: ['cursor', 'opencode', 'cursor'] })
+    expect((await new SettingsStore(file).load()).hiddenTools).toEqual(['opencode', 'cursor'])
+    // Claude, Codex e Orca non si nascondono.
+    expect((await new SettingsStore(await fileWith({ hiddenTools: ['claude', 'orca-codex', 'x', 'copilot'] })).load()).hiddenTools).toEqual(['copilot'])
+    expect((await new SettingsStore(await fileWith({ hiddenTools: 'cursor' })).load()).hiddenTools).toEqual([])
+  })
+})

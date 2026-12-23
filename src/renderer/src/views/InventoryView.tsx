@@ -7,7 +7,7 @@ import { useInventoryPlan } from './useInventoryPlan'
 import { entityWeight, fmtTokens, instanceWeight, instMap, KIND_LABEL, locMap, mcpUseCounts, mcpUseOf, reasonText, relTime, skillUseCounts, STATUS_LABEL, usageName } from '../lib/model'
 import { AskButton } from '../copilot/AskButton'
 import { askEntity, askStatus } from '../copilot/prompts'
-import { syncedWarnings } from '@shared/inventorySets'
+import { projectExceptions, syncedWarnings } from '@shared/inventorySets'
 import { ProjectPicker, SetIcon, useSyncStatus } from './InventorySets'
 import './inventory.css'
 
@@ -132,6 +132,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
         <span className="dot-key"><i className="dist-dot" data-on="false" />{tr('Aggiungi', 'Add')}</span>
         <span className="dot-key"><SetIcon icon="lock" />{tr('Sorgente', 'Source')}</span>
         <span className="dot-key"><i className="observed" data-on="true" />{tr('Rilevato', 'Detected')}</span>
+        <span>{tr('Nei progetti: vale per tutti, tranne quelli che scelgono diversamente', 'In projects: applies to all, except those that choose otherwise')}</span>
         <span className="bridge-picker">Poly Bridge</span>
         <ProjectPicker placeholder={tr('Scegli progetto', 'Choose project')} projects={inv.projects} selected={project} choose={setRepo} />
       </div>
@@ -141,7 +142,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
           <tr>
             <th>{tr('Nome', 'Name')}</th>
             <th>{tr('Origine', 'Source')}</th>
-            <th className="center" title={tr('Attivo nei progetti senza eccezioni', 'Active in projects without overrides')}>Default</th>
+            <th title={tr('In quali progetti è acceso. Vale per tutti, anche quelli nuovi, tranne quelli che scelgono diversamente', 'Which projects have it on. Applies to all of them, new ones included, except those that choose otherwise')}>{tr('Nei progetti', 'In projects')}</th>
             {apps.map((a) => (
               <th key={a} className="center" title={APP_LABELS[a]}>
                 {APP_LABELS[a].replace(' Desktop', '').replace('GitHub ', '')}
@@ -177,6 +178,11 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
             const toggle = !locked && !item && (e.kind === 'plugin' || e.kind === 'skill') && user.length > 0
             const enabled = item ? item.default !== 'off' : user.some(i => i.enabled)
             const key = item?.key ?? e.kind + ':' + e.name
+            const except = item || toggle ? projectExceptions(inv, sync, { key, kind: e.kind, name: e.name, managed: !!item }, enabled) : []
+            const reach = enabled
+              ? except.length ? tr(`Tutti tranne ${except.length}`, `All but ${except.length}`) : tr('Tutti', 'All')
+              : except.length ? tr(`Solo ${except.length}`, `Only ${except.length}`) : tr('Nessuno', 'None')
+            const exceptText = except.length ? (enabled ? tr('Spento in: ', 'Off in: ') : tr('Acceso in: ', 'On in: ')) + except.join(', ') : ''
             const present = presentIn(e, insts, locs)
             const scope = (on: boolean, app?: 'claude' | 'codex') => action.preview(() =>
               window.api.planScope((item || app ? [app] : (['claude', 'codex'] as const).filter(a => user.some(i => locs.get(i.locationId)?.consumers.includes(a))))
@@ -194,11 +200,16 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                     {item ? <strong>Poly</strong> : locked ? <span>{source ? 'claude.ai' : skills[0]?.source?.slice(7).split('@')[0] || 'claude.ai'}</span>
                       : <ScopeTags e={e} insts={insts} locs={locs} />}
                   </td>
-                  <td className="center" onClick={ev => ev.stopPropagation()}>
+                  <td onClick={ev => ev.stopPropagation()}>
                     {item || toggle ? <button className="default-switch" role="switch" aria-checked={enabled}
-                      aria-label={e.name + ' · Default'} disabled={busy || item?.ssotMissing}
-                      title={tr('Cambia il default nei progetti senza eccezioni', 'Change the default in projects without overrides')}
-                      onClick={() => scope(!enabled)}><i />{enabled ? tr('Sì', 'Yes') : 'No'}</button>
+                      aria-label={e.name + ' · ' + tr('Nei progetti', 'In projects') + ' · ' + reach} disabled={busy || item?.ssotMissing}
+                      title={[
+                        enabled ? tr('Acceso in tutti i progetti, tranne quelli che lo spengono.', 'On in every project, except those that turn it off.')
+                          : tr('Spento in tutti i progetti, tranne quelli che lo accendono.', 'Off in every project, except those that turn it on.'),
+                        exceptText,
+                        enabled ? tr('Premi per spegnerlo in tutti gli altri.', 'Click to turn it off in all the others.') : tr('Premi per accenderlo in tutti gli altri.', 'Click to turn it on in all the others.')
+                      ].filter(Boolean).join('\n')}
+                      onClick={() => scope(!enabled)}><i />{reach}</button>
                       : <span className="muted">{locked ? 'claude.ai' : '—'}</span>}
                   </td>
                   {apps.map(a => {
@@ -253,6 +264,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                     <td colSpan={7 + apps.length}>
                       {item && <div className="row"><button className="pathlink" onClick={() => void window.api.reveal(item.ssotPath)}>{shortPath(item.ssotPath)}</button>
                         <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Archivio e backup', 'Library and backups')}</button></div>}
+                      {exceptText && <p>{exceptText}</p>}
                       {skills.length > 0 && <p>{tr('Poly Bridge collega al progetto solo le skill selezionate. Per gli hook usa la Dashboard.', 'Poly Bridge links only selected skills to the project. Use Dashboard for hooks.')}</p>}
                       {!!copies.length && <NativeAction ctx={ctx} entity={e} />}
                       {!!copies.length && <table className="table inner">

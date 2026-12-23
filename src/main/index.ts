@@ -2,14 +2,14 @@ import { spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron'
-import type { BridgeTarget, AdoptRequest, CopilotImageInput, PluginScope, ScopeChange, Settings, UninstallRequest } from '@shared/types'
+import type { BridgeTarget, AdoptRequest, CopilotImageInput, PluginScope, ScopeChange, Settings, ToolAppId, UninstallRequest } from '@shared/types'
 import trayIconPath from '../../resources/tray.png?asset'
 import appIconPath from '../../resources/icon.png?asset'
 import { applyAutostart, launchedAtLogin } from './autostart'
 import { exists } from './core/fsutil'
 import { Diagnostics } from './core/diagnostics'
 import { withToolDirs } from './core/toolPath'
-import { suggestProjectRoots } from './paths/resolver'
+import { resolvePaths, suggestProjectRoots } from './paths/resolver'
 import { CopilotError } from './copilot/chat'
 import { AppService } from './service'
 import { UpdateChecker } from './updates'
@@ -317,6 +317,7 @@ function registerIpc(): void {
     isPackaged: app.isPackaged,
     userDataPath: app.getPath('userData'),
     suggestedRoots: await suggestProjectRoots(),
+    installedTools: Object.keys((await resolvePaths()).tools ?? {}) as ToolAppId[],
     lang: lang(),
     assistantAtStart: app.isPackaged || !process.env.POLYCONTEXT_SNAPSHOT_DIR || process.env.POLYCONTEXT_FAKE_COPILOT === '1'
   }))

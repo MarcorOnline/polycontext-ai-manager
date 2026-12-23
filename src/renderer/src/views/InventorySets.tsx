@@ -242,7 +242,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
       <ProjectPicker projects={inv.projects} selected={project} choose={setRepo} />
       {project?.isGit && <div className="row">
         <select aria-label={tr('Direzione di Poly Bridge', 'Poly Bridge direction')} value={bridge} onChange={e => setBridge(e.target.value as BridgeTarget)}>
-          {Object.entries(BRIDGE_ROUTES).map(([id, label]) => <option key={id} value={id}>{label}{stale?.[id as BridgeTarget] ? ' · ' + stale[id as BridgeTarget] + tr(' da verificare', ' to review') : ''}</option>)}
+          {Object.entries(BRIDGE_ROUTES).filter(([id]) => id !== 'opencode' || !ctx.settings.hiddenTools.includes(id)).map(([id, label]) => <option key={id} value={id}>{label}{stale?.[id as BridgeTarget] ? ' · ' + stale[id as BridgeTarget] + tr(' da verificare', ' to review') : ''}</option>)}
         </select>
         <button className="btn small" disabled={busy || status?.busy}
           title={tr('Scegli quali skill collegare in questa repo.', 'Choose skills to link in this repository.')}

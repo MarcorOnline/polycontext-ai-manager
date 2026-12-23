@@ -74,6 +74,31 @@ describe('altri strumenti di coding, in sola lettura', () => {
     expect(inventory.locations.find((l) => l.id === 'user:agents:skills')?.consumers).toEqual(['codex', 'orca-codex'])
   })
 
+  it('uno strumento nascosto dall’utente conta come non installato, gli altri restano', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    const tools = { opencode: path.join(home, '.config', 'opencode'), cursor: path.join(home, '.cursor'), copilot: path.join(home, '.copilot'), antigravity: path.join(home, '.gemini') }
+    await skill(path.join(home, '.agents', 'skills', 'a'), 'a', 'A')
+    await skill(path.join(home, '.cursor', 'skills', 'cur'), 'cur', 'solo Cursor')
+    await skill(path.join(home, '.copilot', 'skills', 'cop'), 'cop', 'solo Copilot')
+    await fs.mkdir(path.join(home, 'repos', 'solo-cursor', '.cursor'), { recursive: true })
+    const paths = fakePaths(home, tools)
+    const opts = { roots: [path.join(home, 'repos')], excludeDirs: [], maxDepth: 1 }
+
+    const { inventory: some } = await scan({ ...opts, hiddenTools: ['opencode', 'cursor', 'antigravity'] }, paths)
+    expect(presentApps(some)).toEqual(['claude', 'codex', 'orca-claude', 'orca-codex', 'copilot'])
+    expect(some.locations.find((l) => l.id === 'user:agents:skills')?.consumers).toEqual(['codex', 'orca-codex', 'copilot'])
+    expect(some.instances.map((i) => i.name).sort()).toEqual(['a', 'cop'])
+    expect(some.projects).toEqual([])
+
+    // Tutti nascosti: lo stesso inventario di un computer senza strumenti.
+    const { inventory: none } = await scan({ ...opts, hiddenTools: ['opencode', 'cursor', 'copilot', 'antigravity'] }, paths)
+    const { inventory: clean } = await scan(opts, fakePaths(home, {}))
+    expect(none.locations).toEqual(clean.locations)
+    expect(none.entities).toEqual(clean.entities)
+    // I percorsi risolti non cambiano: le cartelle nascoste restano fra quelle protette dalle scritture.
+    expect(paths.tools).toEqual(tools)
+  })
+
   it('consumatori, cartelle proprie, conto per nome e progetto', async () => {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
     const oc = path.join(home, '.config', 'opencode')

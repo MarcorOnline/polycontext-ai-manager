@@ -3,13 +3,14 @@ import { DEFAULT_NATIVE } from './native'
 import os from 'node:os'
 import path from 'node:path'
 import { LANG_SETTINGS } from '@shared/i18n'
-import { COPILOT_EFFORTS, COPILOT_ENGINES, DEFAULT_EXCLUDES, VIDEO_COOKIE_BROWSERS, type CopilotEffort, type CopilotEngine, type Settings } from '@shared/types'
+import { COPILOT_EFFORTS, COPILOT_ENGINES, DEFAULT_EXCLUDES, TOOL_APPS, VIDEO_COOKIE_BROWSERS, type CopilotEffort, type CopilotEngine, type Settings } from '@shared/types'
 
 export const DEFAULT_SETTINGS: Settings = {
   native: DEFAULT_NATIVE,
   onboarded: false,
   projectRoots: [],
   excludeDirs: DEFAULT_EXCLUDES,
+  hiddenTools: [],
   maxDepth: 6,
   scanIntervalMin: 30,
   autostart: true,
@@ -46,6 +47,7 @@ function sanitize(raw: Settings): Settings {
     ssotPath: path.resolve(s.ssotPath || DEFAULT_SETTINGS.ssotPath),
     projectRoots: uniq(s.projectRoots.map((r) => path.resolve(r))),
     excludeDirs: uniq(s.excludeDirs),
+    hiddenTools: Array.isArray(s.hiddenTools) ? TOOL_APPS.filter((t) => s.hiddenTools.includes(t)) : [],
     maxDepth: clamp(s.maxDepth, 1, 12, DEFAULT_SETTINGS.maxDepth),
     scanIntervalMin: clamp(s.scanIntervalMin, 5, 1440, DEFAULT_SETTINGS.scanIntervalMin),
     autostartDelaySec: clamp(s.autostartDelaySec, 0, 1800, DEFAULT_SETTINGS.autostartDelaySec),

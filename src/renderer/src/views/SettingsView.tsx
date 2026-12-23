@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { tr, type LangSetting } from '@shared/i18n'
-import { VIDEO_COOKIE_BROWSERS, type CopilotState, type Settings, type UpdateStatus, type VideoCookieBrowser } from '@shared/types'
+import { APP_LABELS, TOOL_APPS, VIDEO_COOKIE_BROWSERS, type CopilotState, type Settings, type UpdateStatus, type VideoCookieBrowser } from '@shared/types'
 import { agentSkillLabel, useAgentSkill } from './AgentSkill'
 import type { Ctx } from '../App'
 
@@ -134,6 +134,37 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
             {tr('Salva esclusioni', 'Save exclusions')}
           </button>
         </div>
+      </section>
+
+      <section>
+        <h2>{tr('Strumenti da mostrare', 'Tools to show')}</h2>
+        <p className="muted small">
+          {tr(
+            'Togli la spunta agli strumenti che non vuoi gestire, anche se sono installati: spariscono da inventario, progetti, conto del contesto e Poly Bridge. I loro file restano come sono. Claude, Codex e Orca ci sono sempre.',
+            'Clear the tools you don’t want to manage, even if they are installed: they disappear from inventory, projects, context estimates and Poly Bridge. Their files stay as they are. Claude, Codex and Orca are always shown.'
+          )}
+        </p>
+        <div className="form">
+          {TOOL_APPS.map((t) => (
+            <label key={t} className="check wide">
+              <input
+                type="checkbox"
+                checked={!s.hiddenTools.includes(t)}
+                onChange={(e) => void save({ hiddenTools: e.target.checked ? s.hiddenTools.filter((x) => x !== t) : [...s.hiddenTools, t] })}
+              />
+              {APP_LABELS[t]}
+              {!ctx.info.installedTools.includes(t) && <span className="muted small">{tr('non rilevato su questo computer', 'not detected on this computer')}</span>}
+            </label>
+          ))}
+        </div>
+        {s.hiddenTools.includes('opencode') && (
+          <p className="muted small">
+            {tr(
+              'I collegamenti e gli hook che Poly Bridge ha già creato per OpenCode restano attivi. Per toglierli, mostra di nuovo OpenCode e usa Scollega in Inventario.',
+              'Links and hooks Poly Bridge already created for OpenCode stay active. To remove them, show OpenCode again and use Unlink in Inventory.'
+            )}
+          </p>
+        )}
       </section>
 
       <section>
