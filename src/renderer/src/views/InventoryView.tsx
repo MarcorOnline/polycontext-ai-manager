@@ -4,7 +4,7 @@ import { tr } from '@shared/i18n'
 import { APP_LABELS, presentApps, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location } from '@shared/types'
 import type { Ctx } from '../App'
 import { useInventoryPlan } from './useInventoryPlan'
-import { entityWeight, fmtTokens, instanceWeight, instMap, KIND_LABEL, locMap, mcpUseCounts, mcpUseOf, reasonText, relTime, skillUseCounts, STATUS_LABEL, usageName } from '../lib/model'
+import { activeText, entityCopies, entityWeight, fmtTokens, instanceWeight, instMap, KIND_LABEL, locMap, mcpUseCounts, mcpUseOf, reasonText, relTime, skillUseCounts, STATUS_LABEL, usageName } from '../lib/model'
 import { AskButton } from '../copilot/AskButton'
 import { askEntity, askStatus } from '../copilot/prompts'
 import { projectExceptions, syncedWarnings } from '@shared/inventorySets'
@@ -257,7 +257,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                   <td className="num">
                     {e.kind !== 'skill' && e.kind !== 'mcp' ? '' : !ctx.usage ? <span className="muted">…</span> : e.kind === 'skill' ? <UseCell u={uses.get(usageName(e.name))} /> : ctx.usage.mcp ? <UseCell u={mcpUseOf(mcpUses, e.name, e.instanceIds.map((id) => insts.get(id)?.source).find((x) => x?.startsWith('plugin:')))} /> : ''}
                   </td>
-                  <td className="num">{e.instanceIds.length}</td>
+                  <td className="num">{entityCopies(e, insts).length}</td>
                 </tr>
                 {isOpen && (
                   <tr className="detail">
@@ -289,6 +289,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                                 <td>
                                   {l.label}
                                   {l.readonly && <span className="tag ro">{tr('sola lettura', 'read-only')}</span>}
+                                  {i.override && <span className="tag" title={tr('Accende o spegne il server solo in questo progetto: non è una copia da confrontare', 'Turns the server on or off in this project only: not a copy to compare')}>override</span>}
                                   {i.native && <span className="tag">{tr('Nativo', 'Native')}</span>}
                                   {i.source && <div className="muted small">{i.source}</div>}
                                   {(i.origin || i.tracked) && (
@@ -306,16 +307,16 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                                   </button>
                                   {i.linked && <div className="muted small">→ {shortPath(i.realPath)}</div>}
                                   {i.imports && i.imports.length > 0 && <div className="muted small">{tr('importa', 'imports')}: {i.imports.map(shortPath).join(' → ')}</div>}
-                                  {i.mcp && (
+                                  {i.mcp && !i.override && (
                                     <div className="muted small mono">
                                       {i.mcp.transport} · {i.mcp.url ?? [i.mcp.command, ...(i.mcp.args ?? [])].join(' ')}
                                     </div>
                                   )}
                                 </td>
-                                <td>{i.enabled ? tr('sì', 'yes') : <span title={reasonText(i.disabledReason)}>no{i.disabledReason ? ` — ${reasonText(i.disabledReason)}` : ''}</span>}</td>
+                                <td title={reasonText(i.disabledReason)}>{activeText(i)}</td>
                                 <td className="num">{iw ? fmtTokens(iw.openai) : '—'}</td>
                                 <td className="num">{i.onDemandWeight ? fmtTokens(i.onDemandWeight.openai) : '—'}</td>
-                                <td className="mono small">{i.contentHash.slice(0, 8)}</td>
+                                <td className="mono small">{i.override ? '—' : i.contentHash.slice(0, 8)}</td>
                               </tr>
                             )
                           })}
@@ -349,7 +350,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
       {!rows.length && <div className="empty">{tr('Nessun elemento con questi filtri.', 'No items match these filters.')}</div>}
       </div>
       {regular.length > 500 && <div className="muted small">{tr('Mostrati i primi 500: restringi i filtri.', 'Showing the first 500: narrow the filters.')}</div>}
-      <p className="muted small">{tr('Colonna Token: o200k (Codex); per Claude vedi Agenti e Verifiche → Server MCP.', 'Tokens column: o200k (Codex); for Claude see Agents and Checks → MCP servers.')}</p>
+      <p className="muted small">{tr('Colonna Token: o200k (Codex); per Claude vedi Agenti e Sonda → Server MCP.', 'Tokens column: o200k (Codex); for Claude see Agents and Probe → MCP servers.')}</p>
     </div>
   )
 }
@@ -430,7 +431,7 @@ function InventoryOverview({ ctx, inv, status, filterByStatus }: { ctx: Ctx; inv
 
 function isSpread(e: Entity, insts: Map<string, Instance>, locs: Map<string, Location>): boolean {
   if (e.native || e.kind === 'instructions') return false
-  const ls = e.instanceIds.map((id) => locs.get(insts.get(id)?.locationId ?? ''))
+  const ls = entityCopies(e, insts).map((i) => locs.get(i.locationId))
   const projects = new Set(ls.filter((l) => l?.level === 'project').map((l) => l?.project))
   return projects.size > 1 || (projects.size > 0 && ls.some((l) => l && l.level !== 'project'))
 }
@@ -438,7 +439,7 @@ function isSpread(e: Entity, insts: Map<string, Instance>, locs: Map<string, Loc
 /** App in cui l'elemento c'è, acceso o spento. */
 function presentIn(e: Entity, insts: Map<string, Instance>, locs: Map<string, Location>): Set<AppId> {
   const out = new Set<AppId>()
-  for (const id of e.instanceIds) for (const a of locs.get(insts.get(id)?.locationId ?? '')?.consumers ?? []) out.add(a)
+  for (const i of entityCopies(e, insts)) for (const a of locs.get(i.locationId)?.consumers ?? []) out.add(a)
   return out
 }
 
@@ -448,7 +449,8 @@ function presentIn(e: Entity, insts: Map<string, Instance>, locs: Map<string, Lo
  */
 function ScopeTags({ e, insts, locs }: { e: Entity; insts: Map<string, Instance>; locs: Map<string, Location> }) {
   if (e.native) return <span className="muted">{tr('Nativo', 'Native')}</span>
-  const all = e.instanceIds.map((id) => insts.get(id)).filter((i): i is Instance => !!i)
+  const all = entityCopies(e, insts)
+  if (!all.length && e.instanceIds.length) return <span className="tag" title={tr('Acceso o spento in un progetto, ma non definito a livello utente', 'Turned on or off in a project, but not defined at user level')}>override</span>
   const local = all.filter((i) => locs.get(i.locationId)?.level === 'project')
   const general = all.filter((i) => locs.get(i.locationId)?.level !== 'project')
   const projects = [...new Set(local.map((i) => locs.get(i.locationId)?.project ?? ''))].filter(Boolean)

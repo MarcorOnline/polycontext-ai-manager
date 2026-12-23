@@ -101,6 +101,11 @@ export interface Instance {
   source?: string
   /** Solo MCP: definizione con env e header mascherati. */
   mcp?: McpServerDef
+  /**
+   * Solo MCP, config.toml di progetto di Codex: voce senza url né command, che accende o spegne il server ereditato
+   * ('partial' se non lo dice). Non è una copia: non entra nello stato dell'entità né nel numero di contenuti diversi.
+   */
+  override?: 'on' | 'off' | 'partial'
   /** Solo MCP: hash della config per la cache del profiler. */
   mcpConfigHash?: string
   /** Solo istruzioni: catena degli import risolti. */
@@ -361,6 +366,15 @@ export interface Settings {
   language: LangSetting
   /** Valutatore di skill. */
   scout: ScoutSettings
+  /** Le tendine di Sonda → Skill, come le ha lasciate l'utente. */
+  skillProbe: SkillProbeView
+}
+
+export interface SkillProbeView {
+  engine: 'all' | 'claude' | 'codex'
+  /** Profilo Orca scelto per l'inventario: vuoto, l'app Desktop. */
+  claude: string
+  codex: string
 }
 
 /** Browser da cui yt-dlp legge i cookie, per i video che chiedono l'accesso (Instagram): vuoto, nessuno. */

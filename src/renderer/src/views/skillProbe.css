@@ -3,6 +3,13 @@
 .skill-probe .probe-key > div { padding: 10px 12px; color: var(--muted); font-size: 12px; }
 .skill-probe .probe-key > div + div { border-left: 1px solid var(--line); }
 .skill-probe .probe-key b { display: block; color: var(--text); font-size: 14px; margin-bottom: 2px; }
+.skill-probe .probe-profiles { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.skill-probe .probe-profiles legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.skill-probe .probe-profiles label { display: inline-flex; align-items: center; gap: 6px; }
+.skill-probe .probe-profiles .claude { --tone: var(--claude); }
+.skill-probe .probe-profiles .codex { --tone: var(--codex); }
+.skill-probe .probe-profiles .dot { background: var(--tone); }
+.skill-probe .probe-profiles select { min-width: 150px; border-color: color-mix(in srgb, var(--tone) 45%, var(--line)); }
 .skill-probe .filters .btn.primary { margin-left: auto; }
 .skill-probe .probe-progress { position: sticky; top: 0; z-index: 2; box-shadow: var(--shadow); }
 .skill-probe .table { table-layout: fixed; font-variant-numeric: tabular-nums; }

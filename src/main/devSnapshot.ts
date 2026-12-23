@@ -99,7 +99,7 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     }
     await click('.guide .primary', '')
   }
-  const tabs = [tr('Agenti', 'Agents'), tr('Elementi', 'Items'), tr('Verifiche', 'Checks'), tr('Progetti', 'Projects'), tr('Archivio e backup', 'Library and backups'), tr('Impostazioni', 'Settings')]
+  const tabs = [tr('Agenti', 'Agents'), tr('Elementi', 'Items'), tr('Sonda', 'Probe'), tr('Progetti', 'Projects'), tr('Archivio e backup', 'Library and backups'), tr('Impostazioni', 'Settings')]
   for (const [i, t] of tabs.entries()) {
     if (i === 4) await click('.nav', tabs[1])
     await click(i === 4 ? '.check-tabs button' : '.nav', t)
@@ -211,7 +211,7 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       win.setSize(width, height)
     }
   }
-  await click('.nav', tr('Verifiche', 'Checks'))
+  await click('.nav', tr('Sonda', 'Probe'))
   await win.webContents.executeJavaScript('window.api.getSkillUsage().then(() => true, () => false)')
   await wait(400)
   await shot('03b-sonda-skill')

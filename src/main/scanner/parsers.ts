@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { parse as parseYaml } from 'yaml'
-import type { McpServerDef } from '@shared/types'
+import type { Instance, McpServerDef } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { expandHome, readText, sha256, stableStringify } from '../core/fsutil'
 
@@ -48,8 +48,8 @@ export interface ParsedMcp {
   def: McpServerDef
   enabled: boolean
   disabledReason?: string
-  /** Codex, voce senza command/url: il valore di enabled, cioè l'eccezione a un server ereditato. */
-  partialEnabled?: boolean
+  /** Codex, voce senza command/url: eccezione a un server ereditato, con il valore di enabled ('partial' se manca). */
+  override?: Instance['override']
 }
 
 function strRecord(v: unknown): Record<string, string> | undefined {
@@ -181,8 +181,13 @@ export function parseCodexToml(text: string): CodexConfig {
     // Voce senza command/url: override parziale di un server definito a un livello superiore.
     const partial = !def.command && !def.url
     const enabled = e.enabled !== false && !partial
-    const disabledReason = partial ? (e.enabled === false ? tr('override: disattiva il server ereditato', 'override: turns off the inherited server') : tr('override parziale (senza command/url)', 'partial override (no command/url)')) : enabled ? undefined : 'enabled = false in config.toml'
-    mcp.push({ name, def, enabled, disabledReason, partialEnabled: partial && typeof e.enabled === 'boolean' ? e.enabled : undefined })
+    const override = !partial ? undefined : e.enabled === false ? 'off' : e.enabled === true ? 'on' : 'partial'
+    const disabledReason =
+      override === 'off' ? tr('override: disattiva il server ereditato', 'override: turns off the inherited server')
+      : override === 'on' ? tr('override: attiva il server ereditato', 'override: turns on the inherited server')
+      : override ? tr('override parziale (senza command/url)', 'partial override (no command/url)')
+      : enabled ? undefined : 'enabled = false in config.toml'
+    mcp.push({ name, def, enabled, disabledReason, override })
   }
   const plugins = Object.entries((doc.plugins ?? {}) as Record<string, Record<string, unknown>>).map(([id, p]) => ({
     id,

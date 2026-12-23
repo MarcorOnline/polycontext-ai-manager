@@ -35,7 +35,8 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const servers = useMemo(() => {
     const m = new Map<string, Server>()
     for (const i of inv.instances) {
-      if (i.kind !== 'mcp' || !i.mcpConfigHash) continue
+      // Un override di progetto non definisce un server: non c'è niente da misurare.
+      if (i.kind !== 'mcp' || !i.mcpConfigHash || i.override) continue
       const s = m.get(i.mcpConfigHash) ?? { hash: i.mcpConfigHash, name: i.name, insts: [], apps: [], enabled: false, local: i.mcp?.transport === 'stdio', where: [] }
       s.insts.push(i)
       s.enabled ||= i.enabled

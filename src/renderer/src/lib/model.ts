@@ -1,4 +1,4 @@
-import { CODEX_BUNDLED_OFF, CODEX_SKILL_OFF, type AppId, type TokenWeight } from '@shared/types'
+import { CODEX_BUNDLED_OFF, CODEX_SKILL_OFF, type AppId, type Instance, type TokenWeight } from '@shared/types'
 import { tokensFor } from '@shared/budget'
 import { locale, tr } from '@shared/i18n'
 
@@ -10,6 +10,13 @@ export function reasonText(r: string | undefined): string | undefined {
   if (r === CODEX_SKILL_OFF) return tr(r, 'off in [[skills.config]]')
   if (r === CODEX_BUNDLED_OFF) return tr(r, 'bundled skills off ([skills.bundled])')
   return r
+}
+
+/** «Attivo» di un'istanza: per un override di progetto, il valore che imposta. */
+export function activeText(i: Instance): string {
+  const reason = reasonText(i.disabledReason)
+  const value = i.override === 'partial' ? tr('non indicato', 'not set') : i.override === 'on' || (!i.override && i.enabled) ? tr('sì', 'yes') : 'no'
+  return !i.enabled && reason ? `${value} — ${reason}` : value
 }
 
 export function fmtTokens(n: number | undefined): string {

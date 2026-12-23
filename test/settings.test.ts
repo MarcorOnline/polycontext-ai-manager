@@ -44,3 +44,17 @@ describe('strumenti nascosti', () => {
     expect((await new SettingsStore(await fileWith({ hiddenTools: 'cursor' })).load()).hiddenTools).toEqual([])
   })
 })
+
+describe('tendine di Sonda → Skill', () => {
+  it('ricordano la scelta e ripartono dai default se il file è vecchio o rovinato', async () => {
+    const file = await fileWith({ onboarded: true })
+    const store = new SettingsStore(file)
+    expect((await store.load()).skillProbe).toEqual({ engine: 'all', claude: '', codex: '' })
+    await store.update({ skillProbe: { engine: 'codex', claude: 'acc-1', codex: '' } })
+    // Un'altra impostazione salvata dopo non la tocca.
+    await store.update({ mascot: false })
+    expect((await new SettingsStore(file).load()).skillProbe).toEqual({ engine: 'codex', claude: 'acc-1', codex: '' })
+    expect((await new SettingsStore(await fileWith({ skillProbe: { engine: 'x', claude: 3 } })).load()).skillProbe).toEqual({ engine: 'all', claude: '', codex: '' })
+    expect((await new SettingsStore(await fileWith({ skillProbe: null })).load()).skillProbe).toEqual({ engine: 'all', claude: '', codex: '' })
+  })
+})

@@ -1,6 +1,6 @@
 import { ALL_APPS, APP_LABELS, type AppId, type DriftNote, type Entity, type EntityStatus, type Inventory, type ScanIssue, type SkillUsage } from '@shared/types'
 import { locale, tr } from '@shared/i18n'
-import { appBudget, entityWeight, inProject, instMap, isClaudeApp, locMap, skillUseCounts, usageName, type ProfileMap } from '@shared/budget'
+import { appBudget, entityCopies, entityWeight, inProject, instMap, isClaudeApp, locMap, skillUseCounts, usageName, type ProfileMap } from '@shared/budget'
 
 /**
  * Testi per l'assistente AI, costruiti da quello che PolyContext vede installato:
@@ -223,12 +223,14 @@ export function askStatus({ inv, profiles }: PromptData, status: 'divergent' | '
     .filter((e) => e.status === status)
     .map((e) => ({ e, w: entityWeight(e, inv, profiles)?.openai ?? 0 }))
     .sort((a, b) => b.w - a.w)
-  const lines = list.map(({ e }) =>
-    tr(
-      `${e.name} (${KIND[e.kind]}, ${e.instanceIds.length} copie${e.apps.length ? `, acceso in ${appsPhrase(e.apps)}` : ''})`,
-      `${e.name} (${KIND[e.kind]}, ${e.instanceIds.length} ${e.instanceIds.length === 1 ? 'copy' : 'copies'}${e.apps.length ? `, on in ${appsPhrase(e.apps)}` : ''})`
+  const insts = instMap(inv)
+  const lines = list.map(({ e }) => {
+    const n = entityCopies(e, insts).length
+    return tr(
+      `${e.name} (${KIND[e.kind]}, ${n} copie${e.apps.length ? `, acceso in ${appsPhrase(e.apps)}` : ''})`,
+      `${e.name} (${KIND[e.kind]}, ${n} ${n === 1 ? 'copy' : 'copies'}${e.apps.length ? `, on in ${appsPhrase(e.apps)}` : ''})`
     )
-  )
+  })
   const what = list.length === 1 ? t.one : `${list.length} ${t.what}`
   return [tr(`PolyContext segnala ${what}:`, `PolyContext reports ${what}:`), bullets(lines), '', ...t.ask].join('\n')
 }
@@ -237,8 +239,7 @@ export function askStatus({ inv, profiles }: PromptData, status: 'divergent' | '
 export function askEntity(inv: Inventory, e: Entity): string {
   const insts = instMap(inv)
   const locs = locMap(inv)
-  const copies = e.instanceIds.map((id) => {
-    const i = insts.get(id)!
+  const copies = entityCopies(e, insts).map((i) => {
     const l = locs.get(i.locationId)
     return `${l?.label ?? i.locationId}: ${i.path} (hash ${i.contentHash.slice(0, 8)}, ${i.enabled ? tr('acceso', 'on') : tr('spento', 'off')}${l?.readonly ? tr(', sola lettura', ', read-only') : ''})`
   })

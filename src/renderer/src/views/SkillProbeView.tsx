@@ -1,15 +1,13 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { locale, tr } from '@shared/i18n'
-import { projectKey, skillMatrix, type SkillMatrix, type SkillRow } from '@shared/skillProbe'
-import type { Inventory, ProjectInfo, SkillObservation, SkillProbeResult } from '@shared/types'
+import { skillMatrix, type SkillMatrix, type SkillRow } from '@shared/skillProbe'
+import type { Inventory, ProjectInfo, Settings, SkillObservation, SkillProbeResult } from '@shared/types'
 import type { Ctx } from '../App'
 import { relTime } from '../lib/model'
+import { engines, jobProjects, probeKey as key, type Family, type Job } from '../lib/probe'
 import { shortPath } from './InventoryView'
 import './skillProbe.css'
 
-type Family = SkillObservation['family']
-type Job = { project: ProjectInfo; family: Family }
-const engines: Family[] = ['claude', 'codex']
 const label = { claude: 'Claude', codex: 'Codex' }
 const installed = tr('Installate', 'Installed')
 const available = tr('Disponibili', 'Available')
@@ -17,67 +15,36 @@ const injected = tr('Iniettate', 'Injected')
 const expected = tr('Previste', 'Expected')
 const errors = {
   missing: tr('CLI assente', 'CLI missing'),
-  failed: tr('Verifica fallita', 'Check failed'),
+  failed: tr('Lettura fallita', 'Read failed'),
   timeout: tr('Tempo scaduto', 'Timed out'),
   cancelled: tr('Interrotta', 'Stopped'),
   partial: tr('Lista parziale', 'Partial list')
 }
 
-function key(cwd: string, family: Family, platform: string) {
-  return family + '|' + projectKey(cwd, platform)
-}
-
 export function SkillProbeView({ ctx }: { ctx: Ctx }) {
   const inv = ctx.inventory!
   const [query, setQuery] = useState(ctx.filter ?? '')
-  const [engine, setEngine] = useState<Family | 'all'>('all')
-  const [accounts, setAccounts] = useState({ claude: '', codex: '' })
+  const [view, setView] = useState(ctx.settings.skillProbe)
+  const { engine } = view
   const [detail, setDetail] = useState<string>()
-  const [results, setResults] = useState(new Map<string, SkillProbeResult>())
   const [confirm, setConfirm] = useState<Job[]>()
-  const [progress, setProgress] = useState<{ job: Job; index: number; total: number }>()
-  const [notice, setNotice] = useState('')
-  const running = useRef(false)
+  const [unsaved, setUnsaved] = useState('')
+  const { results, progress, left, stopping } = ctx.probes
+  const busy = left !== undefined
+  const notice = unsaved || ctx.probes.notice
   const { platform } = inv
-  useEffect(() => {
-    let active = true
-    void window.api.getSkillProbes().then((items) => {
-      if (active) setResults((prev) => new Map([...items.map((r) => [key(r.cwd, r.family, platform), r] as const), ...prev]))
-    }, () => { if (active) setNotice(tr('Ultime verifiche non disponibili.', 'Previous checks unavailable.')) })
-    return () => {
-      active = false
-      if (running.current) stop()
-    }
-  }, [platform])
 
-  function stop() {
-    running.current = false
-    void window.api.cancelSkillProbe().catch(() => setNotice(tr('Interruzione non riuscita. Attendo la fine della verifica.', 'Could not stop the check. Waiting for it to finish.')))
+  // Le tendine restano come le ha lasciate l'utente, anche dopo un riavvio o un aggiornamento.
+  function choose(patch: Partial<Settings['skillProbe']>) {
+    const next = { ...view, ...patch }
+    setView(next)
+    void ctx.saveSettings({ skillProbe: next }).catch(() => setUnsaved(tr('Scelta non salvata: vale fino alla chiusura della scheda.', 'Choice not saved: it lasts until you leave this tab.')))
   }
 
-  async function run(jobs: Job[]) {
-    if (running.current) return
-    running.current = true
+  function run(jobs: Job[]) {
     setConfirm(undefined)
-    setNotice('')
-    let completed = 0
-    try {
-      for (const job of jobs) {
-        if (!running.current) break
-        const { project, family } = job
-        setProgress({ job, index: completed + 1, total: jobs.length })
-        const result = await window.api.probeSkills(project.path, family)
-        setResults((prev) => new Map(prev).set(key(project.path, family, platform), result))
-        if (result.error === 'cancelled') break
-        completed++
-      }
-      setNotice(tr(`Verifiche concluse · ${completed}/${jobs.length}`, `Checks completed · ${completed}/${jobs.length}`))
-    } catch {
-      setNotice(tr('Avvio non riuscito. Aggiorna la scansione e riprova.', 'Could not start. Refresh the scan and try again.'))
-    } finally {
-      running.current = false
-      setProgress(undefined)
-    }
+    setUnsaved('')
+    void ctx.probes.run(jobs)
   }
 
   const history = useMemo(() => new Map(ctx.usage?.observations?.map((o) => [key(o.cwd, o.family, platform), o])), [ctx.usage, platform])
@@ -94,7 +61,7 @@ export function SkillProbeView({ ctx }: { ctx: Ctx }) {
     const ids = (f: Family) => [...new Set(inv.locations.flatMap((l) => l.account && l.consumers.includes(`orca-${f}`) ? [l.account] : []))]
     return { claude: ids('claude'), codex: ids('codex') }
   }, [inv])
-  const account = (f: Family) => profiles[f].includes(accounts[f]) ? accounts[f] : ''
+  const account = (f: Family) => profiles[f].includes(view[f]) ? view[f] : ''
 
   return (
     <div className="stack-sm skill-probe">
@@ -104,40 +71,44 @@ export function SkillProbeView({ ctx }: { ctx: Ctx }) {
           <div><b>{available}</b>{tr('Attive nel catalogo della CLI standard.', 'Enabled in the standard CLI catalog.')}</div>
           <div><b>{injected}</b>{tr('Nomi nel contesto della sessione, anche se mai usati.', 'Names in the session context, even if never used.')}</div>
         </div>
-        <div className="filters small">
-          {tr('Profili per l’inventario', 'Inventory profiles')}
+        <fieldset className="probe-profiles">
+          <legend>{tr('Profili per l’inventario', 'Inventory profiles')}</legend>
           {families.map((f) => (
-            <select key={f} aria-label={tr(`Profilo ${label[f]}`, `${label[f]} profile`)} value={account(f)} onChange={(e) => setAccounts({ ...accounts, [f]: e.target.value })}>
-              <option value="">{label[f]} Desktop</option>
-              {profiles[f].map((id) => <option key={id} value={id} title={id}>Orca · {label[f]} · {id.slice(0, 8)}</option>)}
-            </select>
+            <label key={f} className={f}>
+              <i className="dot" />
+              {label[f]}
+              <select value={account(f)} onChange={(e) => choose({ [f]: e.target.value })}>
+                <option value="">Desktop</option>
+                {profiles[f].map((id) => <option key={id} value={id} title={id}>Orca · {id.slice(0, 8)}</option>)}
+              </select>
+            </label>
           ))}
-        </div>
+        </fieldset>
         <div className="small muted">
           {tr(
-            'Il profilo cambia solo l’inventario e le previsioni. L’ultima lista registrata per cartella può provenire da un altro account o da Orca. La verifica aggiorna solo il catalogo CLI, senza inviare prompt.',
-            'The profile only changes inventory and estimates. The latest list recorded for a folder may come from another account or Orca. A check only refreshes the CLI catalog, without sending a prompt.'
+            'Il profilo cambia solo l’inventario e le previsioni. L’ultima lista registrata per cartella può provenire da un altro account o da Orca. La sonda aggiorna solo il catalogo CLI, senza inviare prompt.',
+            'The profile only changes inventory and estimates. The latest list recorded for a folder may come from another account or Orca. The probe only refreshes the CLI catalog, without sending a prompt.'
           )}
         </div>
       </section>
       <div className="stack-sm">
         <div className="filters">
           <input placeholder={tr('Filtra per percorso…', 'Filter by path…')} value={query} onChange={(e) => setQuery(e.target.value)} />
-          <select aria-label={tr('Motore', 'Engine')} value={engine} onChange={(e) => setEngine(e.target.value as typeof engine)}>
+          <select aria-label={tr('Motore', 'Engine')} value={engine} onChange={(e) => choose({ engine: e.target.value as typeof engine })}>
             <option value="all">{tr('Entrambi i motori', 'Both engines')}</option>
             {engines.map((f) => <option key={f} value={f}>{label[f]}</option>)}
           </select>
-          <button className="btn primary" disabled={!jobs.length || !!progress} onClick={() => setConfirm(jobs)}>
-            {tr('Verifica i progetti visibili', 'Check visible projects')} ({projects.length})
+          <button className="btn primary" disabled={!jobs.length || busy} onClick={() => setConfirm(jobs)}>
+            {tr('Sonda i progetti visibili', 'Probe visible projects')} ({projects.length})
           </button>
         </div>
         {progress ? (
           <div className="callout neutral probe-progress" role="status">
             <div>
               <b>{progress.index}/{progress.total}</b> · {label[progress.job.family]} · {progress.job.project.name}
-              <div className="small muted">{tr('Uscire dalla scheda interrompe le verifiche.', 'Leaving this tab stops the checks.')}</div>
+              <div className="small muted">{tr('Puoi cambiare scheda: la sonda continua.', 'You can switch tabs: the probe keeps running.')}</div>
             </div>
-            <button className="btn" onClick={stop}>{tr('Interrompi', 'Stop')}</button>
+            <button className="btn" disabled={stopping} onClick={ctx.probes.stop}>{tr('Interrompi', 'Stop')}</button>
           </div>
         ) : notice && <div role="status">{notice}</div>}
         {!projects.length ? (
@@ -163,7 +134,7 @@ export function SkillProbeView({ ctx }: { ctx: Ctx }) {
                         <b>{p.name}</b>
                         <span className="small muted probe-path">{shortPath(p.path)}</span>
                       </div>
-                      <button className="btn small" aria-label={tr(`Verifica ${p.name}`, `Check ${p.name}`)} disabled={!!progress} onClick={() => setConfirm(jobsFor(p))}>{tr('Verifica', 'Check')}</button>
+                      <button className="btn small" aria-label={tr(`Sonda ${p.name}`, `Probe ${p.name}`)} disabled={busy} onClick={() => setConfirm(jobsFor(p))}>{tr('Sonda', 'Probe')}</button>
                     </div>
                   </td>
                 </tr>
@@ -171,7 +142,7 @@ export function SkillProbeView({ ctx }: { ctx: Ctx }) {
                   const id = key(p.path, f, platform)
                   return (
                     <EngineRow key={id} inv={inv} project={p} family={f} account={account(f)}
-                      session={history.get(id)} cli={results.get(id)} days={ctx.usage?.days}
+                      session={history.get(id)} cli={results?.get(id)} days={ctx.usage?.days}
                       probing={progress?.job.project.path === p.path && progress.job.family === f}
                       open={detail === id} setDetail={setDetail} />
                   )
@@ -184,7 +155,7 @@ export function SkillProbeView({ ctx }: { ctx: Ctx }) {
       {confirm && (
         <div className="modal-backdrop" onClick={() => setConfirm(undefined)}>
           <div className="modal" role="dialog" aria-modal aria-labelledby="probe-title" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Escape') setConfirm(undefined) }}>
-            <h3 id="probe-title">{tr('Avviare la verifica?', 'Start check?')}</h3>
+            <h3 id="probe-title">{tr('Avviare la sonda?', 'Start the probe?')}</h3>
             <p>{tr(
               'PolyContext avvia le CLI una alla volta con il profilo utente standard, senza aprire una chat. Possono leggere le impostazioni del progetto, usare la rete e aggiornare le cache. Procedi solo per progetti di cui ti fidi.',
               'PolyContext starts each CLI in turn with the standard user profile, without opening a chat. They may read project settings, use the network and update caches. Only continue for projects you trust.'
@@ -194,7 +165,7 @@ export function SkillProbeView({ ctx }: { ctx: Ctx }) {
             </ul>
             <div className="row end">
               <button className="btn" autoFocus onClick={() => setConfirm(undefined)}>{tr('Annulla', 'Cancel')}</button>
-              <button className="btn primary" onClick={() => void run(confirm)}>{tr('Avvia', 'Start')} ({confirm.length})</button>
+              <button className="btn primary" onClick={() => run(confirm)}>{tr('Avvia', 'Start')} ({confirm.length})</button>
             </div>
           </div>
         </div>
@@ -237,7 +208,7 @@ const EngineRow = memo(function EngineRow({ inv, project, family, account, sessi
         <td className="center" title={profile}><b>{matrix.installed}</b></td>
         <td className="center">
           {probing ? <span className="pill run">{tr('In corso…', 'Running…')}</span> :
-            <Count n={matrix.available} t={cli?.t} partial={cli?.error === 'partial'} empty={cli?.error ? errors[cli.error] : tr('Da verificare', 'Not checked')} />}
+            <Count n={matrix.available} t={cli?.t} partial={cli?.error === 'partial'} empty={cli?.error ? errors[cli.error] : tr('Da sondare', 'Not probed')} />}
         </td>
         <td className="center"><Count n={matrix.injected} t={session?.t} partial={session?.partial} empty={noSession} /></td>
       </tr>

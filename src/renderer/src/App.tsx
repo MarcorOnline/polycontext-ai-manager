@@ -4,6 +4,8 @@ import type { AppInfo, CopilotSignal, Inventory, McpProfileResult, ScanStatus, S
 import { CopilotPanel } from './copilot/CopilotPanel'
 import { scoutExamples, starters } from './copilot/prompts'
 import { relTime, type ProfileMap } from './lib/model'
+import { engines, jobProjects, pendingProbes, type PendingProbes } from './lib/probe'
+import { useProbes, type Probes } from './lib/useProbes'
 import { AgentSkillOffer } from './views/AgentSkill'
 import { AgentsView } from './views/AgentsView'
 import { Guide } from './views/Guide'
@@ -21,7 +23,7 @@ const LABELS = {
   // Le stesse skill, plugin, MCP e istruzioni viste per agente o una per una.
   agents: tr('Agenti', 'Agents'),
   inventory: tr('Elementi', 'Items'),
-  probe: tr('Verifiche', 'Checks'),
+  probe: tr('Sonda', 'Probe'),
   projects: tr('Progetti', 'Projects'),
   sync: tr('Archivio e backup', 'Library and backups'),
   scout: tr('Valutatore di skill', 'Skill evaluator'),
@@ -31,7 +33,7 @@ type Tab = keyof typeof LABELS | 'mcp'
 const ICONS: Record<keyof typeof LABELS, string> = {
   agents: 'M3 4h5v16H3z M9.5 4h5v16h-5z M16 4h5v16h-5z',
   inventory: 'M8 6h13 M8 12h13 M8 18h13 M3.5 6h.01 M3.5 12h.01 M3.5 18h.01',
-  probe: 'M20 11a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0z M18 17l4 4 M8 11l2.5 2.5L15 9',
+  probe: 'M3 17a9 9 0 1 1 18 0 M12 17l4-6 M3 17h2 M19 17h2 M12 8v2 M10.8 17a1.2 1.2 0 1 0 2.4 0 1.2 1.2 0 1 0-2.4 0',
   projects: 'M3 19V5h7l2 3h9v11z M3 11h18',
   sync: 'M3 10a9 9 0 0 1 16-3l1 2 M15 9h5V4 M21 14a9 9 0 0 1-16 3l-1-2 M9 15H4v5',
   scout: 'M8 3h8 M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3 M7 14h10',
@@ -39,9 +41,13 @@ const ICONS: Record<keyof typeof LABELS, string> = {
 }
 const HINTS: Partial<Record<keyof typeof LABELS, string>> = {
   agents: tr('Cosa ha ogni agente: istruzioni, skill e server MCP', 'What each agent has: instructions, skills and MCP servers'),
-  inventory: tr('Ogni skill, plugin e server MCP: dove è acceso e quanto pesa', 'Every skill, plugin and MCP server: where it is on and how much it weighs')
+  inventory: tr('Ogni skill, plugin e server MCP: dove è acceso e quanto pesa', 'Every skill, plugin and MCP server: where it is on and how much it weighs'),
+  probe: tr('Avvia agenti e server MCP per leggere quali skill sono disponibili e quanto pesano gli strumenti', 'Starts agents and MCP servers to read which skills are available and how much the tools weigh')
 }
-const VIEWS = ['agents', 'inventory', 'probe', 'projects'] as const
+/** Viste su agenti e progetti; sotto, gli strumenti. */
+const VIEWS = ['agents', 'inventory', 'projects'] as const
+
+type Toast = SyncNotice & { tab?: Tab; filter?: string }
 
 export interface Ctx {
   info: AppInfo
@@ -50,6 +56,8 @@ export interface Ctx {
   status: ScanStatus
   profiles: ProfileMap
   running: Set<string>
+  /** La coda della Sonda: continua anche cambiando scheda. */
+  probes: Probes
   /** Uso delle skill negli ultimi 30 giorni; undefined finché non è pronto. */
   usage?: SkillUsage
   saveSettings: (p: Partial<Settings>) => Promise<void>
@@ -78,7 +86,7 @@ export function App() {
   const section = checks ? 'probe' : tab === 'sync' ? 'inventory' : tab
   const [filter, setFilter] = useState<string>()
   const [focus, setFocus] = useState<string>()
-  const [notice, setNotice] = useState<SyncNotice>()
+  const [notice, setNotice] = useState<Toast>()
   const [usage, setUsage] = useState<SkillUsage>()
   // L'assistente AI parte aperto; chiuso resta chiuso fino al prossimo avvio.
   const [copilot, setCopilot] = useState<boolean>()
@@ -128,8 +136,15 @@ export function App() {
   const saveSettings = useCallback(async (p: Partial<Settings>) => setSettings(await window.api.updateSettings(p)), [])
   const profile = useCallback((hashes: string[], force: boolean) => {
     setRunning((prev) => new Set([...prev, ...hashes]))
-    void window.api.profileMcp(hashes, force)
+    return window.api.profileMcp(hashes, force)
   }, [])
+  const measure = useCallback((hashes: string[]) => profile(hashes, false), [profile])
+  const probes = useProbes(info?.platform ?? '', measure)
+  const engine = settings?.skillProbe.engine
+  const pending = useMemo(
+    () => (inventory && engine && probes.results ? pendingProbes(inventory, profiles, running, probes.results, engine) : undefined),
+    [inventory, profiles, running, probes.results, engine]
+  )
   const atStart = info?.assistantAtStart ?? false
   const goto = useCallback((t: Tab, f?: string) => {
     setFilter(f)
@@ -180,14 +195,31 @@ export function App() {
   }, [notice])
 
   const ctx = useMemo<Ctx | undefined>(
-    () => (info && settings ? { info, settings, inventory, status, profiles, running, usage, saveSettings, profile, goto, filter, ask, setFocus } : undefined),
-    [info, settings, inventory, status, profiles, running, usage, saveSettings, profile, goto, filter, ask]
+    () => (info && settings ? { info, settings, inventory, status, profiles, running, probes, usage, saveSettings, profile: (hashes, force) => void profile(hashes, force), goto, filter, ask, setFocus } : undefined),
+    [info, settings, inventory, status, profiles, running, probes, usage, saveSettings, profile, goto, filter, ask]
   )
 
   if (!ctx) return <div className="boot">{tr('Caricamento…', 'Loading…')}</div>
   if (!ctx.settings.onboarded) return <Onboarding ctx={ctx} />
   // skill-evaluator si propone una volta, al primo avvio dopo l'onboarding: in Impostazioni nessuno la cercherebbe.
   const offer = ctx.settings.scout.agentSkill && !ctx.settings.scout.agentSkillOffered
+
+  async function probeAll({ jobs, servers }: PendingProbes) {
+    const hashes = [...servers.keys()]
+    const outcome = await probes.run(jobs, hashes)
+    if (!outcome || outcome.end === 'stopped') return
+    const bad = new Set((await window.api.getProfiles()).filter((p) => !p.ok).map((p) => p.configHash))
+    const failed = hashes.filter((h) => bad.has(h)).length
+    const errors = outcome.errors + failed
+    setNotice({
+      level: errors || outcome.end === 'failed' ? 'warn' : 'info',
+      title: outcome.end === 'failed' ? tr('Sonda interrotta da un errore', 'Probe stopped by an error') : tr('Sonda conclusa', 'Probe finished'),
+      detail: outcome.end === 'failed' ? tr('Aggiorna la scansione e riprova.', 'Refresh the scan and try again.')
+        : errors ? tr(`${probeCount(jobs, servers.size)}. Letture non riuscite: ${errors}. Apri per i dettagli.`, `${probeCount(jobs, servers.size)}. Failed reads: ${errors}. Open for details.`)
+          : probeCount(jobs, servers.size),
+      ...(failed ? { tab: 'mcp', filter: 'failed' } : { tab: 'probe' })
+    })
+  }
 
   const nav = (id: keyof typeof LABELS) => (
     <button key={id} aria-current={section === id ? 'page' : undefined} className="nav" title={HINTS[id]} onClick={() => goto(id)}>
@@ -214,7 +246,13 @@ export function App() {
         </div>
         {inventory && <Guide ctx={ctx} inv={inventory} step={step} setStep={setStep} signal={signal} />}
         {VIEWS.map(nav)}
-        <div className="nav-scout">{nav('scout')}</div>
+        <div className="nav-tools">
+          <div className="nav-row">
+            {nav('probe')}
+            <ProbeButton probes={probes} pending={pending} onRun={(p) => void probeAll(p)} />
+          </div>
+          {nav('scout')}
+        </div>
         <div className="side-foot">
           {nav('settings')}
           <UpdateCard updates={updates} mac={info?.platform === 'darwin'} />
@@ -252,7 +290,7 @@ export function App() {
             <button aria-pressed={tab === 'inventory'} onClick={() => goto('inventory')}>{tr('Elenco', 'List')}</button>
             <button aria-pressed={tab === 'sync'} onClick={() => goto('sync')}>{LABELS.sync}</button>
           </div>}
-          {checks && <div className="check-tabs" role="group" aria-label={tr('Verifiche', 'Checks')}>
+          {checks && <div className="check-tabs" role="group" aria-label={LABELS.probe}>
             <button aria-pressed={tab === 'probe'} onClick={() => goto('probe')}>{tr('Skill', 'Skills')}</button>
             <button aria-pressed={tab === 'mcp'} onClick={() => goto('mcp')}>{tr('Server MCP', 'MCP servers')}</button>
           </div>}
@@ -289,12 +327,46 @@ export function App() {
         />
       )}
       {offer && <AgentSkillOffer onDone={() => void saveSettings({ scout: { ...ctx.settings.scout, agentSkillOffered: true } })} />}
-      {notice && (
-        <button className={`toast ${notice.level}`} onClick={() => goto('sync')}>
-          <b>{notice.title}</b>
-          <span>{notice.detail}</span>
-        </button>
-      )}
+      <div className="toast-area" role="status">
+        {notice && (
+          <button className={`toast ${notice.level}`} onClick={() => goto(notice.tab ?? 'sync', notice.filter)}>
+            <b>{notice.title}</b>
+            <span>{notice.detail}</span>
+          </button>
+        )}
+      </div>
     </div>
+  )
+}
+
+function probeCount(jobs: PendingProbes['jobs'], servers: number): string {
+  const projects = jobProjects(jobs)
+  return [
+    projects && tr(`${projects} ${projects === 1 ? 'progetto' : 'progetti'}`, `${projects} ${projects === 1 ? 'project' : 'projects'}`),
+    servers && tr(`${servers} server MCP`, `${servers} MCP ${servers === 1 ? 'server' : 'servers'}`)
+  ].filter(Boolean).join(', ')
+}
+
+/** Accanto a «Sonda»: quanto resta da leggere. Un clic avvia tutto senza altre conferme, un altro interrompe. */
+function ProbeButton({ probes, pending, onRun }: { probes: Probes; pending?: PendingProbes; onRun: (p: PendingProbes) => void }) {
+  const running = probes.left !== undefined
+  const n = running ? probes.left! : pending ? jobProjects(pending.jobs) + pending.servers.size : 0
+  if (!running && (!pending || !n)) return null
+  let title = probes.stopping ? tr('Interruzione in corso…', 'Stopping…') : tr(`Interrompi la sonda (ne mancano ${n})`, `Stop the probe (${n} left)`)
+  if (!running && pending) {
+    const names = [...new Set(pending.servers.values())]
+    const clis = engines.filter((f) => pending.jobs.some((j) => j.family === f)).map((f) => (f === 'claude' ? 'Claude Code' : 'Codex'))
+    const starts = [...clis, ...(names.length ? [tr('i server MCP', 'the MCP servers')] : [])]
+    title = tr('Sonda tutti: ', 'Probe all: ') + probeCount(pending.jobs, pending.servers.size) + '.\n' +
+      tr(`Avvia subito ${starts.join(' e ')}. Usalo solo se ti fidi di queste cartelle.`, `Immediately starts ${starts.join(' and ')}. Only use it if you trust these folders.`) +
+      (names.length ? `\nServer MCP: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ` +${names.length - 8}` : ''}` : '')
+  }
+  return (
+    <button className={running ? 'probe-all running' : 'probe-all'} title={title} aria-label={title} disabled={probes.stopping} onClick={() => (running ? probes.stop() : onRun(pending!))}>
+      <svg width="9" height="10" viewBox="0 0 9 10" fill="currentColor" aria-hidden>
+        <path d={running ? 'M0.5 1h8v8h-8z' : 'M0.5 0.4v9.2L8.6 5z'} />
+      </svg>
+      {n > 99 ? '99+' : n}
+    </button>
   )
 }

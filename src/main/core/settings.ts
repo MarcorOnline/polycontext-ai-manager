@@ -25,7 +25,8 @@ export const DEFAULT_SETTINGS: Settings = {
   mascot: true,
   autoCheckUpdates: true,
   language: 'auto',
-  scout: { videoCookies: '', agentSkill: true, agentSkillOffered: false }
+  scout: { videoCookies: '', agentSkill: true, agentSkillOffered: false },
+  skillProbe: { engine: 'all', claude: '', codex: '' }
 }
 
 const clamp = (v: number, lo: number, hi: number, d: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d)
@@ -34,6 +35,7 @@ function sanitize(raw: Settings): Settings {
   // `ai` (provider e modelli con chiave API) è delle versioni prima del copilota con il Claude Code installato.
   const { ai: _old, ...s } = raw as Settings & { ai?: unknown }
   const effort = COPILOT_EFFORTS.includes(s.copilot.effort as CopilotEffort) ? s.copilot.effort : null
+  const text = (v: unknown) => (typeof v === 'string' ? v : '')
   const uniq = (xs: string[]) => [...new Map(xs.filter(Boolean).map((x) => [process.platform === 'win32' ? x.toLowerCase() : x, x.trim()])).values()]
   return {
     ...s,
@@ -59,6 +61,11 @@ function sanitize(raw: Settings): Settings {
       videoCookies: VIDEO_COOKIE_BROWSERS.includes(s.scout?.videoCookies) ? s.scout.videoCookies : '',
       agentSkill: s.scout?.agentSkill !== false,
       agentSkillOffered: s.scout?.agentSkillOffered === true
+    },
+    skillProbe: {
+      engine: s.skillProbe?.engine === 'claude' || s.skillProbe?.engine === 'codex' ? s.skillProbe.engine : 'all',
+      claude: text(s.skillProbe?.claude),
+      codex: text(s.skillProbe?.codex)
     },
     language: LANG_SETTINGS.includes(s.language) ? s.language : 'auto'
   }

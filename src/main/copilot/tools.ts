@@ -389,7 +389,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'dettaglio_elemento',
       description:
-        "Tutto su un elemento: ogni copia con percorso, app, livello, progetto e stato; per una skill il testo di SKILL.md, per le istruzioni il file, per un plugin il README e il manifest, per un server MCP la definizione (segreti mascherati) e gli strumenti misurati dal profiler. I testi sono troncati a 20.000 caratteri.",
+        "Tutto su un elemento: ogni copia con percorso, app, livello, progetto e stato; per una skill il testo di SKILL.md, per le istruzioni il file, per un plugin il README e il manifest, per un server MCP la definizione (segreti mascherati), gli strumenti misurati dal profiler e, a parte in override, i progetti che in Codex lo accendono o spengono senza ridefinirlo: non sono copie da allineare. I testi sono troncati a 20.000 caratteri.",
       input: { chiave: z.string().describe('tipo:nome, es. skill:pdf') },
       async run(a) {
         const inv = needInventory(src)
@@ -397,7 +397,10 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         const e = inv.entities.find((x) => x.key === key) ?? inv.entities.find((x) => x.key.toLowerCase() === key.toLowerCase())
         if (!e) throw new ToolError(tr(`Elemento "${key}" non trovato: usa elenca_elementi per le chiavi.`, `Item "${key}" not found: use elenca_elementi for the keys.`))
         const insts = e.instanceIds.map((id) => inv.instances.find((i) => i.id === id)).filter((x): x is Instance => !!x)
-        const first = insts.find((i) => i.enabled) ?? insts[0]
+        // Gli override di progetto non hanno una definizione: elencati a parte, fuori dal confronto fra le copie.
+        const copies = insts.filter((i) => !i.override)
+        const overrides = insts.filter((i) => i.override)
+        const first = copies.find((i) => i.enabled) ?? copies[0] ?? insts[0]
         const contenuto: Record<string, unknown> = {}
         if (first) {
           if (e.kind === 'skill') contenuto.skill = await fileText(path.join(first.path, 'SKILL.md'))
@@ -415,10 +418,14 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
               : 'non misurato: il profiler si avvia solo dalla vista MCP, su richiesta dell\'utente'
           }
         }
-        const hashes = new Set(insts.map((i) => i.contentHash))
+        const hashes = new Set(copies.map((i) => i.contentHash))
         return {
           ...row(inv, e, new Map(insts.map((i) => [i.id, i]))),
-          copie: insts.map((i) => where(inv, i)),
+          copie: copies.map((i) => where(inv, i)),
+          ...(overrides.length ? { override: overrides.map((i) => {
+            const { hash: _hash, attivo: _attivo, ...at } = where(inv, i)
+            return { valore: i.override === 'on' ? 'acceso' : i.override === 'off' ? 'spento' : 'non indicato', ...at }
+          }) } : {}),
           ...(hashes.size > 1 ? { nota: `Le copie hanno ${hashes.size} contenuti diversi: il testo mostrato è di ${first?.path}.` } : {}),
           contenuto
         }

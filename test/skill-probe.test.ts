@@ -82,4 +82,27 @@ describe('sonda CLI su stdio', () => {
     allowed.pop()
     expect(probes.results()).toEqual([])
   })
+
+  it('ritrova al riavvio solo le letture riuscite, che non valgono per Poly Bridge', async () => {
+    const file = path.join(repo, 'data', 'probes.json')
+    const outcomes: Record<string, Awaited<ReturnType<typeof probeCatalog>>> = { claude: { names: ['pdf'], error: 'partial' }, codex: { names: [], error: 'timeout' } }
+    const open = async () => {
+      const p = new SkillProbes(() => [repo], async (_dir, family) => outcomes[family], file)
+      await p.load()
+      return p
+    }
+    const first = await open()
+    const kept = await first.run(repo, 'claude')
+    await first.run(repo, 'codex')
+    expect(first.results()).toHaveLength(2)
+    expect(first.recent()).toHaveLength(2)
+    const second = await open()
+    expect(second.results()).toEqual([kept])
+    expect(second.recent()).toEqual([])
+    // Righe rovinate o con nomi non ammessi: si scartano, senza perdere le altre.
+    await fs.writeFile(file, JSON.stringify([{ cwd: repo }, null, { ...kept, names: ['sk-123456789012345'] }, { ...kept, family: 'codex' }]))
+    expect((await open()).results().map((r) => r.family)).toEqual(['codex'])
+    await fs.writeFile(file, '{')
+    expect((await open()).results()).toEqual([])
+  })
 })

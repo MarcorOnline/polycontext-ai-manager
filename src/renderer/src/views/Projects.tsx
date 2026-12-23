@@ -22,7 +22,7 @@ import {
 } from '@shared/types'
 import { tr } from '@shared/i18n'
 import type { Ctx } from '../App'
-import { appBudget, type AppBudget, fmtFor, fmtTokens, instanceWeight, KIND_LABEL, locMap, reasonText, relTime, sessionCounts, skillUseCounts, tokensFor, usageName, type ProfileMap } from '../lib/model'
+import { appBudget, type AppBudget, fmtFor, fmtTokens, instanceWeight, KIND_LABEL, locMap, activeText, reasonText, relTime, sessionCounts, skillUseCounts, tokensFor, usageName, type ProfileMap } from '../lib/model'
 import { shortPath } from './InventoryView'
 import { PlanModal, ResultNote } from './SyncView'
 
@@ -200,8 +200,8 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                                   </td>
                                   <td className="small">{l.label}</td>
                                   <td className="small">{l.consumers.map((c) => APP_LABELS[c]).join(', ')}</td>
-                                  <td>{i.enabled ? '' : <span className="muted small">off — {reasonText(i.disabledReason)}</span>}</td>
-                                  <td className="num">{w ? fmtTokens(w.openai) : i.kind === 'mcp' ? <span className="muted">{tr('da misurare', 'not measured')}</span> : '—'}</td>
+                                  <td>{i.enabled ? '' : <span className="muted small">{i.override ? activeText(i) : `off — ${reasonText(i.disabledReason)}`}</span>}</td>
+                                  <td className="num">{w ? fmtTokens(w.openai) : i.kind === 'mcp' && !i.override ? <span className="muted">{tr('da misurare', 'not measured')}</span> : '—'}</td>
                                 </tr>
                               )
                             })}

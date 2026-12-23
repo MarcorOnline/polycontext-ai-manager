@@ -138,7 +138,7 @@ export function Guide({ ctx, inv, signal, step, setStep }: GuideProps) {
           </button>
         ))}
       </div>
-        {step === 0 && !!inv.projects.length && <button className="guide-link" onClick={() => ctx.goto('probe')}>{tr('Verifica per progetto', 'Check by project')}</button>}
+        {step === 0 && !!inv.projects.length && <button className="guide-link" onClick={() => ctx.goto('probe')}>{tr('Sonda per progetto', 'Probe by project')}</button>}
         {step === 1 && !!f.serverCount && <button className="guide-link" onClick={() => ctx.goto('mcp')}>{tr('Vedi tutti i server', 'View all servers')}</button>}
         {step === 2 && available && <button className="guide-link" onClick={() => ctx.ask(tr('Analizza le skill e i server MCP in base ai progetti e all’uso recente. Suggerisci fino a tre miglioramenti in ordine di priorità. Spiega vantaggi e rischi, senza creare piani.', 'Review skills and MCP servers by project and recent usage. Suggest up to three improvements in priority order. Explain benefits and risks without creating plans.'))}>{tr('Prepara domanda per Poly', 'Draft question for Poly')}</button>}
       <div className="row">

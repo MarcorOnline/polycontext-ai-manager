@@ -12,7 +12,7 @@ import { SettingsStore } from './core/settings'
 import type { Diagnostics } from './core/diagnostics'
 import { setClaudeEstimateFactor } from './core/tokens'
 import { ProfileCache } from './profiler/cache'
-import { SkillProbes } from './profiler/skillProbe'
+import { probeCatalog, SkillProbes } from './profiler/skillProbe'
 import { profileServer } from './profiler/mcpProfiler'
 import { resolvePaths, transcriptDirs } from './paths/resolver'
 import { RepoFacts } from './rules/facts'
@@ -46,7 +46,7 @@ export interface ServiceEvents {
 export class AppService extends EventEmitter<ServiceEvents> {
   readonly settings: SettingsStore
   readonly profiles: ProfileCache
-  readonly skillProbes = new SkillProbes(() => this.inventory?.projects.map((p) => p.path) ?? [])
+  readonly skillProbes: SkillProbes
   readonly sync: SyncEngine
   readonly copilot: Copilot
   /** Valutatore di skill: quarantena delle skill scaricate (userData/scout). */
@@ -75,13 +75,14 @@ export class AppService extends EventEmitter<ServiceEvents> {
     super()
     this.settings = new SettingsStore(path.join(userData, 'settings.json'))
     this.profiles = new ProfileCache(path.join(userData, 'mcp-profile-cache.json'))
+    this.skillProbes = new SkillProbes(() => this.inventory?.projects.map((p) => p.path) ?? [], probeCatalog, path.join(userData, 'skill-probe-cache.json'))
     this.sync = new SyncEngine({
       userData,
       diagnostics: opts.diagnostics,
       getSettings: () => this.settings.get(),
       getPaths: () => resolvePaths(),
       getProjects: () => this.inventory?.projects.map((p) => p.path) ?? [],
-      getProbes: () => this.skillProbes.results(),
+      getProbes: () => this.skillProbes.recent(),
       getProfiles: () => this.getProfiles(),
       // Solo per applicare una disinstallazione di plugin, su clic dell'utente.
       runClaude: (args, cwd) => runClaudeCommand(args, cwd)
@@ -122,6 +123,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     // Le chiavi API non servono più (copilota con il Claude Code installato): si cancella il vecchio file cifrato.
     await fs.rm(path.join(this.userData, 'keys.json'), { force: true }).catch(() => undefined)
     await this.profiles.load()
+    await this.skillProbes.load()
     await this.sync.init()
     void this.scout.cleanup()
     this.watchInbox()

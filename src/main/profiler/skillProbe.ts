@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { SkillProbeResult } from '@shared/types'
 import { claudeEnv, command, findClaude } from '../copilot/claudeCode'
@@ -120,16 +121,51 @@ export async function probeCatalog(
   }).catch(() => failed)
 }
 
-/** Coda nel renderer, una CLI alla volta anche a fronte di richieste IPC concorrenti. */
+const readable = (r: Pick<SkillProbeResult, 'error'>): boolean => !r.error || r.error === 'partial'
+
+/** Una riga del file salvato: solo ciò che serve, il resto si scarta. */
+function saved(v: unknown): v is SkillProbeResult {
+  return object(v) && typeof v.cwd === 'string' && (v.family === 'claude' || v.family === 'codex') && typeof v.t === 'string' && !Number.isNaN(Date.parse(v.t)) &&
+    (v.error === undefined || v.error === 'partial') && Array.isArray(v.names) && v.names.every(validSkillName)
+}
+
+/**
+ * Coda nel renderer, una CLI alla volta anche a fronte di richieste IPC concorrenti.
+ * Su disco restano solo le letture riuscite (nomi, cartella, data): un errore si ritenta al prossimo avvio.
+ */
 export class SkillProbes {
   private active?: AbortController
   private latest = new Map<string, SkillProbeResult>()
+  /** Letture di questo avvio: Poly Bridge decide solo su queste. */
+  private current = new Set<SkillProbeResult>()
 
-  constructor(private projects: () => string[], private probe = probeCatalog) {}
+  constructor(private projects: () => string[], private probe = probeCatalog, private file?: string) {}
+
+  async load(): Promise<void> {
+    if (!this.file) return
+    try {
+      const items: unknown = JSON.parse(await fs.readFile(this.file, 'utf8'))
+      if (Array.isArray(items)) for (const r of items) if (saved(r)) this.latest.set(r.family + '\0' + r.cwd, r)
+    } catch {
+      // primo avvio o file rovinato: si riparte vuoti
+    }
+  }
+
+  private async save(): Promise<void> {
+    if (!this.file) return
+    const tmp = this.file + '.tmp'
+    await fs.mkdir(path.dirname(this.file), { recursive: true })
+    await fs.writeFile(tmp, JSON.stringify([...this.latest.values()].filter(readable), null, 1))
+    await fs.rename(tmp, this.file)
+  }
 
   results(): SkillProbeResult[] {
     const allowed = new Set(this.projects())
     return [...this.latest.values()].filter((r) => allowed.has(r.cwd))
+  }
+
+  recent(): SkillProbeResult[] {
+    return this.results().filter((r) => this.current.has(r))
   }
 
   cancel(): void {
@@ -144,7 +180,12 @@ export class SkillProbes {
     try {
       const report = await this.probe(cwd, family, this.active.signal)
       const result = { ...report, family, cwd, t: new Date().toISOString() } satisfies SkillProbeResult
-      if (report.error !== 'cancelled') this.latest.set(family + '\0' + cwd, result)
+      if (report.error !== 'cancelled') {
+        this.latest.set(family + '\0' + cwd, result)
+        this.current.add(result)
+        // Un disco pieno non deve far perdere la lettura appena fatta.
+        await this.save().catch(() => undefined)
+      }
       return result
     } finally {
       this.active = undefined

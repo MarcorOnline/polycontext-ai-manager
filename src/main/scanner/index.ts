@@ -627,7 +627,7 @@ async function projectOverrides(dir: string, claudeState: ClaudeStateJson, orcaS
     for (const p of cfg.plugins.filter((x) => x.explicit)) put({ apps: ['codex', 'orca-codex'], kind: 'plugin', name: p.id, value: p.enabled ? 'on' : 'off', file: codexToml })
     // Solo le voci parziali (senza command/url) sono eccezioni a un server definito a livello utente.
     for (const m of cfg.mcp)
-      if (!m.def.command && !m.def.url && m.partialEnabled !== undefined) put({ apps: ['codex', 'orca-codex'], kind: 'mcp', name: m.name, value: m.partialEnabled ? 'on' : 'off', file: codexToml })
+      if (m.override === 'on' || m.override === 'off') put({ apps: ['codex', 'orca-codex'], kind: 'mcp', name: m.name, value: m.override, file: codexToml })
   }
   return out
 }

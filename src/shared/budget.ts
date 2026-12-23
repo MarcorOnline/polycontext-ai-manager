@@ -51,6 +51,11 @@ export function locMap(inv: Inventory): Map<string, Location> {
   return new Map(inv.locations.map((l) => [l.id, l]))
 }
 
+/** Le copie di un elemento: le sue istanze senza gli override di progetto, che non hanno una definizione da confrontare. */
+export function entityCopies(e: Entity, insts: Map<string, Instance>): Instance[] {
+  return e.instanceIds.map((id) => insts.get(id)).filter((i): i is Instance => !!i && !i.override)
+}
+
 export function instMap(inv: Inventory): Map<string, Instance> {
   return new Map(inv.instances.map((i) => [i.id, i]))
 }

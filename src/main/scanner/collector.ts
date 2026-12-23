@@ -160,6 +160,7 @@ export class Collector {
         enabled: p.enabled,
         disabledReason: p.disabledReason,
         source,
+        override: loc.level === 'project' ? p.override : undefined,
         mcp: maskDef(p.def),
         mcpConfigHash: hash
       }
@@ -269,7 +270,9 @@ export class Collector {
       // La stessa copia in account diversi di Orca (stesso posto nella home, stesso contenuto) conta una volta sola:
       // ogni sessione usa un account, quindi le copie non si caricano mai insieme e non sono doppioni.
       const distinct = new Map<string, Instance>()
-      for (const i of insts) {
+      // Un override di progetto non è una copia: resta fra le istanze, ma non si confronta.
+      const defs = insts.filter((i) => !i.override)
+      for (const i of defs) {
         const loc = this.locations.get(i.locationId)
         const k = loc?.account ? `${loc.consumers.join(',')}|${withoutAccount(i.path, loc.account)}|${i.contentHash}` : i.id
         if (!distinct.has(k)) distinct.set(k, i)
@@ -278,8 +281,8 @@ export class Collector {
       const reals = new Set(copies.map((i) => normalize((i.referenceTo && insts.find(s => s.id === i.referenceTo)?.realPath) || i.realPath)))
       const hashes = new Set(copies.map((i) => i.contentHash))
       let status: EntityStatus = 'ok'
-      const native = insts.every(i => i.native)
-      const mixed = !native && insts.some(i => i.native)
+      const native = (defs.length ? defs : insts).every(i => i.native)
+      const mixed = !native && defs.some(i => i.native)
       const nativeVariants = native && hashes.size > 1 && insts.some(i => i.source === 'system') && insts.some(i => i.source === 'claude.ai')
       if (mixed) status = hashes.size > 1 ? 'divergent' : 'duplicate'
       else if (!native && copies.length > 1) {
