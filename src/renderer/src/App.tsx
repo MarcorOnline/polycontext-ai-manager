@@ -5,7 +5,8 @@ import { CopilotPanel } from './copilot/CopilotPanel'
 import { scoutExamples, starters } from './copilot/prompts'
 import { relTime, type ProfileMap } from './lib/model'
 import { AgentSkillOffer } from './views/AgentSkill'
-import { Dashboard } from './views/Dashboard'
+import { AgentsView } from './views/AgentsView'
+import { Guide } from './views/Guide'
 import { InventoryView } from './views/InventoryView'
 import { McpView } from './views/McpView'
 import { SkillProbeView } from './views/SkillProbeView'
@@ -17,8 +18,9 @@ import { SyncView } from './views/SyncView'
 import { UpdateCard } from './views/UpdateCard'
 
 const LABELS = {
-  dashboard: 'Dashboard',
-  inventory: tr('Inventario', 'Inventory'),
+  // Le stesse skill, plugin, MCP e istruzioni viste per agente o una per una.
+  agents: tr('Agenti', 'Agents'),
+  inventory: tr('Elementi', 'Items'),
   probe: tr('Verifiche', 'Checks'),
   projects: tr('Progetti', 'Projects'),
   sync: tr('Archivio e backup', 'Library and backups'),
@@ -27,15 +29,19 @@ const LABELS = {
 }
 type Tab = keyof typeof LABELS | 'mcp'
 const ICONS: Record<keyof typeof LABELS, string> = {
-  dashboard: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
-  inventory: 'M3 4h18v5H3z M5 9v11h14V9 M10 13h4',
+  agents: 'M3 4h5v16H3z M9.5 4h5v16h-5z M16 4h5v16h-5z',
+  inventory: 'M8 6h13 M8 12h13 M8 18h13 M3.5 6h.01 M3.5 12h.01 M3.5 18h.01',
   probe: 'M20 11a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0z M18 17l4 4 M8 11l2.5 2.5L15 9',
   projects: 'M3 19V5h7l2 3h9v11z M3 11h18',
   sync: 'M3 10a9 9 0 0 1 16-3l1 2 M15 9h5V4 M21 14a9 9 0 0 1-16 3l-1-2 M9 15H4v5',
   scout: 'M8 3h8 M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3 M7 14h10',
   settings: 'M3 6h4m4 0h10 M3 12h10m4 0h4 M3 18h4m4 0h10 M7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M13 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M7 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0'
 }
-const ADVANCED = ['inventory', 'probe', 'projects'] as const
+const HINTS: Partial<Record<keyof typeof LABELS, string>> = {
+  agents: tr('Cosa ha ogni agente: istruzioni, skill e server MCP', 'What each agent has: instructions, skills and MCP servers'),
+  inventory: tr('Ogni skill, plugin e server MCP: dove è acceso e quanto pesa', 'Every skill, plugin and MCP server: where it is on and how much it weighs')
+}
+const VIEWS = ['agents', 'inventory', 'probe', 'projects'] as const
 
 export interface Ctx {
   info: AppInfo
@@ -64,8 +70,9 @@ export function App() {
   const [status, setStatus] = useState<ScanStatus>({ running: false })
   const [profiles, setProfiles] = useState<ProfileMap>(new Map())
   const [running, setRunning] = useState<Set<string>>(new Set())
-  const [tab, setTab] = useState<Tab>('dashboard')
-  const [advanced, setAdvanced] = useState(true)
+  const [tab, setTab] = useState<Tab>('agents')
+  // Ogni apertura con un filtro riparte da capo, anche se la vista è già aperta: la guida resta accanto.
+  const [visit, setVisit] = useState(0)
   const [step, setStep] = useState<number>()
   const checks = tab === 'probe' || tab === 'mcp'
   const section = checks ? 'probe' : tab === 'sync' ? 'inventory' : tab
@@ -128,7 +135,7 @@ export function App() {
     setFilter(f)
     setFocus(undefined)
     setTab(t)
-    if (t !== 'dashboard' && t !== 'scout' && t !== 'settings') setAdvanced(true)
+    if (f) setVisit((n) => n + 1)
     // Il valutatore si usa dalla chat di Poly: la scheda la apre, con gli esempi (non negli screenshot senza il copilota finto).
     if (t === 'scout' && atStart) setCopilot(true)
   }, [atStart])
@@ -139,7 +146,6 @@ export function App() {
 
   // Segnale locale dell'assistente AI, senza agente: si ricalcola con ogni scansione e con l'uso delle skill aggiornato.
   const [revision, refreshSignal] = useReducer((n: number) => n + 1, 0)
-  const dashboard = tab === 'dashboard'
   useEffect(() => {
     if (!inventory || !settings?.onboarded) return
     let current = true
@@ -148,7 +154,7 @@ export function App() {
       () => { if (current) setSignal(null) }
     )
     return () => { current = false }
-  }, [inventory, usage, settings?.onboarded, revision, dashboard])
+  }, [inventory, usage, settings?.onboarded, revision, tab])
 
   // Una richiesta di installazione da Claude Code o Codex (skill skill-evaluator): si apre il pannello di Poly, dove c'è il piano.
   useEffect(
@@ -184,7 +190,7 @@ export function App() {
   const offer = ctx.settings.scout.agentSkill && !ctx.settings.scout.agentSkillOffered
 
   const nav = (id: keyof typeof LABELS) => (
-    <button key={id} aria-current={section === id ? 'page' : undefined} className="nav" onClick={() => goto(id)}>
+    <button key={id} aria-current={section === id ? 'page' : undefined} className="nav" title={HINTS[id]} onClick={() => goto(id)}>
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
         <path d={ICONS[id]} />
       </svg>
@@ -193,8 +199,7 @@ export function App() {
     </button>
   )
   const title = LABELS[section]
-  const detail = tab === 'sync' ? LABELS.sync : checks ? (tab === 'mcp' ? tr('Server MCP', 'MCP servers') : tr('Skill', 'Skills'))
-    : dashboard && step !== undefined ? tr('Guida di Poly', 'Poly’s guide') : undefined
+  const detail = tab === 'sync' ? LABELS.sync : checks ? (tab === 'mcp' ? tr('Server MCP', 'MCP servers') : tr('Skill', 'Skills')) : undefined
 
   return (
     <div className={open ? 'shell with-copilot' : 'shell'}>
@@ -207,12 +212,8 @@ export function App() {
           </span>
           PolyContext
         </div>
-        {nav('dashboard')}
-        <button className="nav disclosure" aria-expanded={advanced} aria-controls="advanced" onClick={() => setAdvanced(!advanced)}>
-          {tr('Avanzate', 'Advanced')}
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>
-        </button>
-        <div id="advanced" hidden={!advanced}>{ADVANCED.map(nav)}</div>
+        {inventory && <Guide ctx={ctx} inv={inventory} step={step} setStep={setStep} signal={signal} />}
+        {VIEWS.map(nav)}
         <div className="nav-scout">{nav('scout')}</div>
         <div className="side-foot">
           {nav('settings')}
@@ -245,13 +246,10 @@ export function App() {
             )}
           </div>
         </header>
-        <div className="page" key={tab + (filter ?? '')}>
-          {!dashboard && step !== undefined && (
-            <button className="btn small guide-return" onClick={() => goto('dashboard')}>{tr('Torna alla guida di Poly', 'Back to Poly’s guide')}</button>
-          )}
+        <div className="page" key={tab + (filter ?? '') + visit}>
           <h1>{title}</h1>
           {section === 'inventory' && <div className="check-tabs" role="group" aria-label={LABELS.inventory}>
-            <button aria-pressed={tab === 'inventory'} onClick={() => goto('inventory')}>{tr('Elementi', 'Items')}</button>
+            <button aria-pressed={tab === 'inventory'} onClick={() => goto('inventory')}>{tr('Elenco', 'List')}</button>
             <button aria-pressed={tab === 'sync'} onClick={() => goto('sync')}>{LABELS.sync}</button>
           </div>}
           {checks && <div className="check-tabs" role="group" aria-label={tr('Verifiche', 'Checks')}>
@@ -266,8 +264,8 @@ export function App() {
             <SyncView ctx={ctx} />
           ) : !inventory ? (
             <div className="empty">{status.running ? tr('Prima scansione in corso…', 'First scan in progress…') : tr('Nessuna scansione ancora disponibile. Avvia la prima con «Scansiona ora».', 'No scan available yet. Start the first one with “Scan now”.')}</div>
-          ) : dashboard ? (
-            <Dashboard ctx={ctx} inv={inventory} step={step} setStep={setStep} signal={signal} />
+          ) : tab === 'agents' ? (
+            <AgentsView ctx={ctx} inv={inventory} />
           ) : tab === 'inventory' ? (
             <InventoryView ctx={ctx} inv={inventory} />
           ) : tab === 'mcp' ? (

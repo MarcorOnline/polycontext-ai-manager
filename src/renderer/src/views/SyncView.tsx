@@ -651,9 +651,9 @@ export function RiskConfirm({ items, onCancel, onConfirm }: { items: PlanItemInf
           ))}
         </ul>
         <p className="small muted">
-          {hooks ? tr('Verifica tutti gli script e le loro dipendenze prima di confermare. OpenCode carica il plugin automaticamente. Puoi ripristinare il backup da Inventario → Archivio e backup.', 'Inspect all scripts and dependencies before confirming. OpenCode loads the plugin automatically. Restore the backup from Inventory → Library and backups.') : tr(
-            'Una skill può far eseguire comandi all’agente con i tuoi permessi. Installala solo se hai letto i file segnalati e ti fidi di chi l’ha scritta. Si toglie ripristinando il backup dalla vista Inventario → Archivio e backup.',
-            'A skill can make the agent run commands with your permissions. Install it only if you have read the flagged files and trust its author. You can remove it by restoring the backup from Inventory → Library and backups.'
+          {hooks ? tr('Verifica tutti gli script e le loro dipendenze prima di confermare. OpenCode carica il plugin automaticamente. Puoi ripristinare il backup da Elementi → Archivio e backup.', 'Inspect all scripts and dependencies before confirming. OpenCode loads the plugin automatically. Restore the backup from Items → Library and backups.') : tr(
+            'Una skill può far eseguire comandi all’agente con i tuoi permessi. Installala solo se hai letto i file segnalati e ti fidi di chi l’ha scritta. Si toglie ripristinando il backup dalla vista Elementi → Archivio e backup.',
+            'A skill can make the agent run commands with your permissions. Install it only if you have read the flagged files and trust its author. You can remove it by restoring the backup from Items → Library and backups.'
           )}
         </p>
         <div className="row end">
@@ -848,7 +848,7 @@ export function PlanModal({ plan, busy, onCancel, onApply, moveToLibrary }: { pl
           <>
             <p className="small muted">
               {plan.targetChange ? tr('Queste operazioni si applicano insieme.', 'These operations apply together.') : checkHint(plan)}
-              {plan.referenceRepo && tr(' Puoi ripristinare i collegamenti da Inventario → Archivio e backup.', ' You can restore links from Inventory → Library and backups.')}
+              {plan.referenceRepo && tr(' Puoi ripristinare i collegamenti da Elementi → Archivio e backup.', ' You can restore links from Items → Library and backups.')}
               {!plan.referenceRepo && backups > 0 &&
                 (backups === 1
                   ? tr(' 1 sposta qualcosa nel backup prima di scrivere.', ' 1 moves something to the backup before writing.')

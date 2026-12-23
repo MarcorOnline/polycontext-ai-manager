@@ -47,7 +47,7 @@ export function orcaWarnings(notes: OrcaNote[]): string[] {
     const how = list[0].claude
       ? tr('Orca copia ~/.claude/settings.json nel suo profilo', 'Orca copies ~/.claude/settings.json into its profile')
       : tr("Orca copia ~/.codex/config.toml quando usi quell'account", 'Orca copies ~/.codex/config.toml when you use that account')
-    return tr(`${copy}: non ha ancora il nuovo valore per ${what}. ${how}: se resta diverso compare in Dashboard`, `${copy}: does not have the new value for ${what} yet. ${how}: if it stays different it shows up in the Dashboard`)
+    return tr(`${copy}: non ha ancora il nuovo valore per ${what}. ${how}: se resta diverso compare nelle segnalazioni di Poly`, `${copy}: does not have the new value for ${what} yet. ${how}: if it stays different it shows up in Poly’s notifications`)
   })
 }
 

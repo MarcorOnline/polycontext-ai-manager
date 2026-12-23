@@ -299,7 +299,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
         </div></div>}
       </section>
       <div className="inv-agent-bar">
-        <h2>{tr('Agenti', 'Agents')}</h2>
+        <h2>{tr('Cosa ha ogni agente', 'What each agent has')}</h2>
         <span role="status">{busy ? tr('Preparo le modifiche…', 'Preparing changes…') : tr('Pacchetti specifici e token stimati a inizio sessione', 'Agent-specific packages and estimated tokens at session start')}</span>
         {(scroll.left || scroll.right) && <div className="row">
           <button className="btn small" disabled={!scroll.left} aria-label={tr('Agenti precedenti', 'Previous agents')} onClick={() => move(-1)}><SetIcon icon="prev" /></button>
@@ -346,11 +346,11 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
         <NativeAction ctx={ctx} entity={inv.entities.find(e => e.instanceIds.includes(selected.entries[0]?.inst.id))} />
         {selected.shadow && <p className="warn-text">{tr('Una copia personale può coprire la versione nativa.', 'A user copy can shadow the native version.')}</p>}
         {selected.reason && <p>{selected.reason}</p>}
-        {selected.differs && <p className="warn-text">{tr('Stesso nome, contenuti diversi. Confronta le versioni in Inventario.', 'Same name, different content. Compare versions in Inventory.')}</p>}
+        {selected.differs && <p className="warn-text">{tr('Stesso nome, contenuti diversi. Confronta le versioni in Elementi.', 'Same name, different content. Compare versions in Items.')}</p>}
         {selected.managed && <>
           <button className="pathlink" disabled={selected.managed.ssotMissing} onClick={() => void window.api.reveal(selected.managed!.ssotPath)}>{selected.managed.ssotPath}</button>
           {(selected.managed.ssotMissing || selected.managed.targets.some(t => t.state !== 'ok')) &&
-            <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Verifica in Inventario → Archivio e backup', 'Review in Inventory → Library and backups')}</button>}
+            <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Verifica in Elementi → Archivio e backup', 'Review in Items → Library and backups')}</button>}
           <p>{selected.entries.length ? tr('Attivo in ', 'Active in ') + [...new Set(selected.entries.map(e => label(e.app)))].join(', ') : tr('Nessun agente lo carica qui.', 'No agent loads it here.')}</p>
           {selected.managed.default === 'off' && <p>{tr('Disattivato per impostazione predefinita. Puoi attivarlo per singoli progetti.', 'Off by default. You can enable it for individual projects.')}</p>}
         </>}
@@ -359,7 +359,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
             {inst.imports?.map(path => <div key={path}>{tr('Importa', 'Imports')} · <button className="pathlink" onClick={() => void window.api.reveal(path)}>{path}</button></div>)}
           </div>)}
         {selected.kind === 'instructions' && !selected.managed && selected.entries.some(e => e.loc.level === 'user' && !e.loc.readonly && ['claude', 'codex'].includes(e.app)) &&
-          <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Apri Inventario → Archivio e backup', 'Open Inventory → Library and backups')}</button>}
+          <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Apri Elementi → Archivio e backup', 'Open Items → Library and backups')}</button>}
         {selected.entries[0]?.inst.description && <p>{selected.entries[0].inst.description}</p>}
       </div> : <div className="inv-foot small">
         {kind === 'instructions' ? tr('Seleziona un file per vedere percorso e import.', 'Select a file to see its path and imports.') : project ? tr('Puoi centralizzare le skill locali mantenendole attive solo in questo progetto.', 'Centralize local skills while keeping them enabled only for this project.')

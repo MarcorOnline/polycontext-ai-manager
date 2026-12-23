@@ -233,7 +233,7 @@ export function askStatus({ inv, profiles }: PromptData, status: 'divergent' | '
   return [tr(`PolyContext segnala ${what}:`, `PolyContext reports ${what}:`), bullets(lines), '', ...t.ask].join('\n')
 }
 
-/** Un elemento dell'Inventario: le sue copie, con cartella, stato e hash. */
+/** Un elemento della vista Elementi: le sue copie, con cartella, stato e hash. */
 export function askEntity(inv: Inventory, e: Entity): string {
   const insts = instMap(inv)
   const locs = locMap(inv)
@@ -263,7 +263,7 @@ export function askEntity(inv: Inventory, e: Entity): string {
   return [head, tr('Copie:', 'Copies:'), bullets(copies), '', ask].join('\n')
 }
 
-/** Una differenza di configurazione fra strumenti (Dashboard, «Drift fra strumenti»). */
+/** Una differenza di configurazione fra strumenti (segnalazioni di Poly, «Differenze tra app»). */
 export function askDrift(d: DriftNote): string {
   return [
     tr(`PolyContext segnala una differenza fra strumenti: «${d.title}».`, `PolyContext reports a difference between tools: “${d.title}”.`),

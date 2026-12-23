@@ -662,7 +662,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'proponi_adozione',
       description:
-        "Prepara un piano per portare nell'archivio di PolyContext skill, istruzioni o server MCP fra i candidati all'adozione (vedi candidati_adozione), come il pulsante della vista Inventario → Archivio e backup. Le copie installate diventano collegamenti all'archivio; ciò che si sovrascrive va nel backup. Senza 'sorgente' usa la copia più recente; senza 'destinazioni' quelle proposte; un candidato solo nei progetti resta spento di default e acceso solo lì.",
+        "Prepara un piano per portare nell'archivio di PolyContext skill, istruzioni o server MCP fra i candidati all'adozione (vedi candidati_adozione), come il pulsante della vista Elementi → Archivio e backup. Le copie installate diventano collegamenti all'archivio; ciò che si sovrascrive va nel backup. Senza 'sorgente' usa la copia più recente; senza 'destinazioni' quelle proposte; un candidato solo nei progetti resta spento di default e acceso solo lì.",
       input: {
         ...planFields,
         elementi: z
@@ -714,7 +714,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'proponi_disinstallazione',
       description:
-        "Prepara un piano per disinstallare plugin di Claude Code (solo Claude: per Codex non è possibile). Una operazione per installazione: utente, progetto condiviso (.claude/settings.json) o progetto personale (.claude/settings.local.json). Applicarlo esegue `claude plugin uninstall <id> --scope <scope> --keep-data` dopo aver copiato nel backup i file che cambia; si ripristina dalla vista Inventario → Archivio e backup. Per non caricarlo solo in un progetto o per l'utente basta spegnerlo (proponi_interruttori): proponi la disinstallazione quando il plugin non serve più.",
+        "Prepara un piano per disinstallare plugin di Claude Code (solo Claude: per Codex non è possibile). Una operazione per installazione: utente, progetto condiviso (.claude/settings.json) o progetto personale (.claude/settings.local.json). Applicarlo esegue `claude plugin uninstall <id> --scope <scope> --keep-data` dopo aver copiato nel backup i file che cambia; si ripristina dalla vista Elementi → Archivio e backup. Per non caricarlo solo in un progetto o per l'utente basta spegnerlo (proponi_interruttori): proponi la disinstallazione quando il plugin non serve più.",
       input: {
         ...planFields,
         plugin: z
@@ -743,7 +743,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         "Prepara un piano per modificare ~/polycontext/rules.yaml, le regole con cui PolyContext calcola i suggerimenti per progetto (accendere o spegnere elementi). Le regole non scrivono nulla: producono suggerimenti, che l'utente applica dalla vista Progetti. Le regole attuali sono in suggerimenti.regole; se il file manca vale la predefinita «Skill mai usate».",
         'Formato di una regola: name (unico, identifica la regola); when e unless con files (glob dalla radice del repo, es. "artisan", "**/*.csproj"), extensions (es. "php", fino a 4 livelli), keywords (testo in README, AGENTS.md, CLAUDE.md e nei manifest dei pacchetti), path (glob sul percorso del repo); on e off con skill:<nome>, mcp:<nome>, plugin:<id>, anche con *; unused (giorni da 1 a 30, solo con off: non usata nel repo) e minSessions (solo con unused); except. Chiavi diverse valgono insieme, i valori di una lista sono alternative.',
         "Sullo stesso elemento vince la prima regola: le nuove vanno in fondo, usa ordine per cambiarlo. Un'eccezione già scritta nel repo vince sulle regole su file, estensioni, parole chiave e percorso.",
-        "Il piano scrive il file intero, dopo averne messo la versione attuale nel backup, e si ripristina dalla vista Inventario → Archivio e backup. Nell'anteprima c'è il testo del file e quanti suggerimenti darebbero le regole proposte: se una regola non ne dà nessuno, dillo all'utente."
+        "Il piano scrive il file intero, dopo averne messo la versione attuale nel backup, e si ripristina dalla vista Elementi → Archivio e backup. Nell'anteprima c'è il testo del file e quanti suggerimenti darebbero le regole proposte: se una regola non ne dà nessuno, dillo all'utente."
       ].join(' '),
       input: {
         ...planFields,
@@ -944,7 +944,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         "Prepara un piano che modifica file di configurazione, per quello che gli altri proponi_* non coprono (impostazioni, permessi, hook, istruzioni, server MCP di un progetto…): se esiste uno strumento specifico (interruttori, adozione, fine gestione, rimozione, regole, disinstallazione, installazione, riallineamento) usa quello.",
         "Stessi percorsi di leggi_file, tranne i profili di Orca, che si leggono soltanto. JSON, TOML, YAML e Markdown (chiavi nel frontmatter). Nei progetti autorizzati anche script, hook, sorgenti e altri testi UTF-8 con scrivi_file o elimina_file, sempre con conferma del piano. Leggi prima con leggi_file.",
         "Operazioni: imposta (chiave = valore, crea le chiavi che mancano), togli_chiave, aggiungi_a_lista (se non c'è già), togli_da_lista, scrivi_file (il testo intero: file nuovi o da riscrivere, mai ~/.claude.json né file con segreti), elimina_file. Chiave: 'permissions.allow', o una lista se un nome contiene un punto (['projects', 'C:/x', 'allowedTools']).",
-        "Le operazioni su chiavi cambiano solo quei valori: il resto del file, commenti e formattazione restano com'erano. Applicandolo si mettono prima nel backup le chiavi toccate o il file intero; si ripristina dalla vista Inventario → Archivio e backup. L'anteprima mostra il diff.",
+        "Le operazioni su chiavi cambiano solo quei valori: il resto del file, commenti e formattazione restano com'erano. Applicandolo si mettono prima nel backup le chiavi toccate o il file intero; si ripristina dalla vista Elementi → Archivio e backup. L'anteprima mostra il diff.",
         "I segreti li vedi come ***: non metterli mai nei valori. Raggruppa modifiche compatibili. Per ogni file scegli o operazioni su chiavi o una sola fra scrivi_file ed elimina_file."
       ].join(' '),
       input: {
@@ -970,7 +970,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'proponi_riallineamento',
       description:
-        "Prepara un piano per rimettere in ordine le destinazioni degli elementi gestiti (collegamenti mancanti o sbagliati, copie al posto dei collegamenti, conflitti), come \"Riallinea\" nella vista Inventario → Archivio e backup.",
+        "Prepara un piano per rimettere in ordine le destinazioni degli elementi gestiti (collegamenti mancanti o sbagliati, copie al posto dei collegamenti, conflitti), come \"Riallinea\" nella vista Elementi → Archivio e backup.",
       input: { ...planFields },
       async run(a) {
         return planReply(await propose(a, { kind: 'realign' }))

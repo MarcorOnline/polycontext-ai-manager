@@ -1110,7 +1110,7 @@ export function createCopilot(deps: CopilotDeps): Copilot {
     },
     async undoPlan(itemId) {
       const it = planItem(itemId)
-      if (!canUndo(it)) throw new CopilotError(tr('Questo piano non si può annullare da qui: usa i backup nella vista Inventario → Archivio e backup.', 'This plan can’t be undone from here: use the backups in Inventory → Library and backups.'))
+      if (!canUndo(it)) throw new CopilotError(tr('Questo piano non si può annullare da qui: usa i backup nella vista Elementi → Archivio e backup.', 'This plan can’t be undone from here: use the backups in Items → Library and backups.'))
       if (!deps.undoPlan) throw new CopilotError(tr('Annullamento non disponibile.', 'Undo not available.'))
       try {
         const result = await deps.undoPlan(it.result!.backupId!)

@@ -575,8 +575,8 @@ function UserDefaults({ ctx, inv, sugg, reload }: { ctx: Ctx; inv: Inventory; su
           <UserOffSkills inv={inv} busy={busy} preview={preview} />
           <div className="muted small">
             {tr(
-              'Orca · Claude e Orca · Codex hanno copie proprie di questi file, che PolyContext non scrive: Orca le aggiorna da sé (le voci nuove arrivano in pochi minuti); quello che resta diverso compare in Dashboard.',
-              'Orca · Claude and Orca · Codex have their own copies of these files, which PolyContext does not write: Orca updates them itself (new entries arrive within a few minutes); anything still different shows up in Dashboard.'
+              'Orca · Claude e Orca · Codex hanno copie proprie di questi file, che PolyContext non scrive: Orca le aggiorna da sé (le voci nuove arrivano in pochi minuti); quello che resta diverso compare nelle segnalazioni di Poly.',
+              'Orca · Claude and Orca · Codex have their own copies of these files, which PolyContext does not write: Orca updates them itself (new entries arrive within a few minutes); anything still different shows up in Poly’s notifications.'
             )}
           </div>
           {ui}
@@ -1054,8 +1054,8 @@ function RepoSwitches({ repo }: { repo: string }) {
       ) : (
         <p className="muted small">
           {tr(
-            "Nessuna skill o server MCP nell'archivio: adottali da Inventario → Archivio e backup per accenderli o spegnerli repo per repo.",
-            'No skills or MCP servers in the library: adopt them from Inventory → Library and backups to turn them on or off repo by repo.'
+            "Nessuna skill o server MCP nell'archivio: adottali da Elementi → Archivio e backup per accenderli o spegnerli repo per repo.",
+            'No skills or MCP servers in the library: adopt them from Items → Library and backups to turn them on or off repo by repo.'
           )}
         </p>
       )}

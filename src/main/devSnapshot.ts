@@ -87,8 +87,6 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
         await click('.modal .btn', tr('Annulla', 'Cancel'))
         await wait(250)
       }
-      await click('.guide-return', '')
-      await wait(250)
     }
     for (const step of ['mcp', 'tips']) {
       await click('.guide .primary', '')
@@ -97,14 +95,11 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       if (step === 'mcp' && await click('.guide-item', '')) {
         await wait(700)
         await shot('00d-mcp-detail')
-        await click('.guide-return', '')
-        await wait(250)
       }
     }
     await click('.guide .primary', '')
   }
-  await click('.disclosure[aria-expanded="false"]', '')
-  const tabs = ['Dashboard', tr('Inventario', 'Inventory'), tr('Verifiche', 'Checks'), tr('Progetti', 'Projects'), tr('Archivio e backup', 'Library and backups'), tr('Impostazioni', 'Settings')]
+  const tabs = [tr('Agenti', 'Agents'), tr('Elementi', 'Items'), tr('Verifiche', 'Checks'), tr('Progetti', 'Projects'), tr('Archivio e backup', 'Library and backups'), tr('Impostazioni', 'Settings')]
   for (const [i, t] of tabs.entries()) {
     if (i === 4) await click('.nav', tabs[1])
     await click(i === 4 ? '.check-tabs button' : '.nav', t)
@@ -119,7 +114,11 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       win.setSize(960, height)
       await wait(300)
       await shot('02a-small')
-      await click('.inventory-overview summary', '')
+      if (await click('.heaviest-more', '')) {
+        await wait(200)
+        await shot('02a-heaviest')
+        await click('.heaviest-more', '')
+      }
       if (await click('.inventory-overview .stat:nth-child(3)', '')) {
         await wait(250)
         await shot('02a-status')
@@ -243,8 +242,8 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await shot('06c-aggiornamento-' + name)
   }
   win.webContents.send('ev:updates', { state: 'idle' } satisfies UpdateStatus)
-  // Dettaglio: prima riga espansa in Inventario e Progetti.
-  await click('.nav', tr('Inventario', 'Inventory'))
+  // Dettaglio: prima riga espansa in Elementi e Progetti.
+  await click('.nav', tr('Elementi', 'Items'))
   await wait(250)
   await wait(300)
   await win.webContents.executeJavaScript(`document.querySelector('tr.trow')?.click()`)
@@ -354,7 +353,7 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       await wait(400)
     }
     await autoApply(false)
-    await click('.nav', 'Dashboard')
+    await click('.nav', tr('Agenti', 'Agents'))
     // Il segnale locale arriva dopo suggerimenti e candidati.
     await win.webContents.executeJavaScript(`new Promise((r) => { const t = Date.now(); const f = () => (document.querySelector('.cp-signal.worth') || Date.now() - t > 15000 ? r(null) : setTimeout(f, 200)); f() })`)
     await wait(600)
@@ -366,15 +365,15 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await win.webContents.executeJavaScript(`document.querySelector('.cp-examples .cp-starter')?.click()`)
     await wait(300)
     await shot('19a2-valutatore-esempio-scelto')
-    await click('.nav', 'Dashboard')
+    await click('.nav', tr('Agenti', 'Agents'))
     await click('.poly-bell', '')
     await wait(300)
-    // «Chiedi a Poly» dalla Dashboard: la richiesta finisce nella casella, non parte.
+    // «Chiedi a Poly» dalle segnalazioni: la richiesta finisce nella casella, non parte.
     if (await click('.ask-btn', '✦')) {
       await wait(500)
       await shot('19b-assistente-chiedi-dashboard')
     }
-    await click('.nav', tr('Inventario', 'Inventory'))
+    await click('.nav', tr('Elementi', 'Items'))
     await wait(300)
     await win.webContents.executeJavaScript(`(() => { document.querySelector('tr.trow.open')?.click(); const r = [...document.querySelectorAll('tr.trow')].find((x) => x.querySelector('.status.divergent')); r?.click(); r?.scrollIntoView({ block: 'start' }) })()`)
     await wait(400)
@@ -382,7 +381,7 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       await wait(500)
       await shot('19c-assistente-chiedi-inventario')
     }
-    await click('.nav', 'Dashboard')
+    await click('.nav', tr('Agenti', 'Agents'))
     await win.webContents.executeJavaScript(`(() => { const t = document.querySelector('.cp-input textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })) })()`)
     await wait(300)
     await win.webContents.executeJavaScript(`document.querySelector('.cp-starter')?.click()`)
@@ -496,7 +495,7 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     // L'applicazione automatica, riaccesa da Impostazioni: il piano dopo è già applicato, con Annulla.
     await autoApply(true)
     await shot('20o-impostazione-applica-senza-chiedere')
-    await click('.nav', 'Dashboard')
+    await click('.nav', tr('Agenti', 'Agents'))
     await wait(400)
     await say(tr('Tieni le conversazioni di Claude Code per 90 giorni', 'Keep Claude Code conversations for 90 days'))
     await win.webContents.executeJavaScript(`[...document.querySelectorAll('.cp-plan')].at(-1)?.scrollIntoView({ block: 'start' })`)
@@ -508,7 +507,7 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await wait(300)
     await shot('20q-annullato')
     await autoApply(false)
-    await click('.nav', 'Dashboard')
+    await click('.nav', tr('Agenti', 'Agents'))
     await wait(400)
     // Uno screenshot incollato con Ctrl+V: miniatura sopra la casella, poi nel messaggio inviato.
     await click('.cp-head .btn', tr('Nuova', 'New'))

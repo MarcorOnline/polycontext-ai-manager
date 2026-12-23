@@ -125,8 +125,8 @@ describe('default per l’utente su home finta', () => {
       ['user', 'plugin:cx@m', 'config.toml']
     ])
     expect(plan.warnings).toEqual([
-      'Orca·Claude (profilo p1): non ha ancora il nuovo valore per pl@m. Orca copia ~/.claude/settings.json nel suo profilo: se resta diverso compare in Dashboard',
-      "Orca·Codex (account a1): non ha ancora il nuovo valore per cx@m. Orca copia ~/.codex/config.toml quando usi quell'account: se resta diverso compare in Dashboard"
+      'Orca·Claude (profilo p1): non ha ancora il nuovo valore per pl@m. Orca copia ~/.claude/settings.json nel suo profilo: se resta diverso compare nelle segnalazioni di Poly',
+      "Orca·Codex (account a1): non ha ancora il nuovo valore per cx@m. Orca copia ~/.codex/config.toml quando usi quell'account: se resta diverso compare nelle segnalazioni di Poly"
     ])
     const res = await engine.apply(plan.id, ids(plan))
     expect(res.failed).toEqual([])
@@ -167,7 +167,7 @@ describe('default per l’utente su home finta', () => {
       { name: 'both-c', enabled: false }
     ])
 
-    // Lo scanner le vede spente; Dashboard segnala che Orca non ha ancora le stesse voci.
+    // Lo scanner le vede spente; Poly segnala che Orca non ha ancora le stesse voci.
     const { inventory } = await scan({ roots: [path.join(home, 'repos')], excludeDirs: [], maxDepth: 2 }, paths)
     const off = inventory.instances.filter((i) => i.kind === 'skill' && !i.enabled).map((i) => `${i.name}|${i.disabledReason}`)
     expect(off).toEqual(expect.arrayContaining([`both-c|${USER_SKILL_OFF}`, `idle-c|${USER_SKILL_OFF}`, `pdf|${USER_SKILL_OFF}`, `both-c|${CODEX_SKILL_OFF}`]))
@@ -232,7 +232,7 @@ describe('default per l’utente su home finta', () => {
     expect(t.skills.config).toEqual((parseToml(before) as Record<string, any>).skills.config)
     expect(await fs.readdir(path.join(home, '.codex', 'skills', '.system'))).toEqual(['sys-a', 'sys-b'])
 
-    // Lo scanner le vede spente, e Dashboard dice che Orca·Codex le ha ancora accese.
+    // Lo scanner le vede spente, e Poly segnala che Orca·Codex le ha ancora accese.
     const { inventory } = await scan({ roots: [path.join(home, 'repos')], excludeDirs: [], maxDepth: 2 }, paths)
     const sys = inventory.instances.filter((i) => i.source === 'system').map((i) => `${i.name}|${i.enabled}|${i.disabledReason}`)
     expect(sys.sort()).toEqual([`sys-a|false|${CODEX_BUNDLED_OFF}`, `sys-b|false|${CODEX_BUNDLED_OFF}`])

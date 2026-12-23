@@ -1068,7 +1068,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   planShare(inv: Inventory | null, app: string, id: string, repo?: string): Promise<SyncPlan> {
     return this.exclusive(async () => {
       const stale = tr('La sorgente o il progetto sono cambiati. Ripeti la scansione.', 'The source or project changed. Scan again.')
-      const conflict = tr('Ci sono copie o destinazioni da verificare. Confrontale in Inventario → Archivio e backup.', 'Review the copies and targets in Inventory → Library and backups.')
+      const conflict = tr('Ci sono copie o destinazioni da verificare. Confrontale in Elementi → Archivio e backup.', 'Review the copies and targets in Items → Library and backups.')
       if (!inv || (app !== 'claude' && app !== 'codex') || (repo !== undefined && (!repo || !inv.projects.some(p => p.path === repo)))) throw new Error(stale)
       const entry = appBudget(inv, new Map(), app, repo).items.find(e => e.inst.id === id)
       if (!entry || !['skill', 'mcp'].includes(entry.inst.kind)) throw new Error(stale)
@@ -2920,7 +2920,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           if (res.failed.length) this.notice('warn', tr('Riallineamento non completo', 'Realignment incomplete'), res.failed.map((f) => f.error).join('\n'))
           st = this.last ?? (await this.computeStatus())
         } else if (autos.length) {
-          this.notice('warn', tr(`${autos.length} collegamenti da riallineare`, `${autos.length} links to realign`), tr('Il riallineamento automatico è spento: apri Inventario → Archivio e backup.', 'Automatic realignment is off: open Inventory → Library and backups.'), autos.map((a) => a.id).join())
+          this.notice('warn', tr(`${autos.length} collegamenti da riallineare`, `${autos.length} links to realign`), tr('Il riallineamento automatico è spento: apri Elementi → Archivio e backup.', 'Automatic realignment is off: open Items → Library and backups.'), autos.map((a) => a.id).join())
         }
         const conflicts = st.items.flatMap((i) => i.targets.filter((t) => t.state === 'conflict').map((t) => `${i.name}: ${this.tilde(t.path, paths.home)}`))
         if (conflicts.length) this.notice('warn', tr('Conflitto da risolvere', 'Conflict to resolve'), conflicts.join('\n'), conflicts.join())

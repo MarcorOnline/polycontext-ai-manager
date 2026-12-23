@@ -160,8 +160,8 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
         {s.hiddenTools.includes('opencode') && (
           <p className="muted small">
             {tr(
-              'I collegamenti e gli hook che Poly Bridge ha già creato per OpenCode restano attivi. Per toglierli, mostra di nuovo OpenCode e usa Scollega in Inventario.',
-              'Links and hooks Poly Bridge already created for OpenCode stay active. To remove them, show OpenCode again and use Unlink in Inventory.'
+              'I collegamenti e gli hook che Poly Bridge ha già creato per OpenCode restano attivi. Per toglierli, mostra di nuovo OpenCode e usa Scollega in Agenti.',
+              'Links and hooks Poly Bridge already created for OpenCode stay active. To remove them, show OpenCode again and use Unlink in Agents.'
             )}
           </p>
         )}
@@ -232,8 +232,8 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
         <h2>{tr('Poly · Assistente AI', 'Poly · AI Assistant')}</h2>
         <p className="muted small">
           {tr(
-            'Poly usa Claude Code o Codex con il tuo abbonamento, senza chiavi API. Lavora in isolamento, legge i dati di PolyContext e i file di configurazione con i segreti mascherati e può cercare sul web. Per leggere altri file di un progetto ti chiede il permesso, valido solo per quel progetto e per la chat aperta. Per modificarli ti mostra le differenze e aspetta che tu prema Applica. Puoi ripristinare il backup da Inventario → Archivio e backup.',
-            'Poly uses Claude Code or Codex with your subscription, without API keys. It works in isolation, reads PolyContext data and configuration files with secrets masked, and can search the web. For other project files, Poly asks for access to that project for the open chat only. It shows you the changes and waits for you to click Apply. You can restore the backup from Inventory → Library and backups.'
+            'Poly usa Claude Code o Codex con il tuo abbonamento, senza chiavi API. Lavora in isolamento, legge i dati di PolyContext e i file di configurazione con i segreti mascherati e può cercare sul web. Per leggere altri file di un progetto ti chiede il permesso, valido solo per quel progetto e per la chat aperta. Per modificarli ti mostra le differenze e aspetta che tu prema Applica. Puoi ripristinare il backup da Elementi → Archivio e backup.',
+            'Poly uses Claude Code or Codex with your subscription, without API keys. It works in isolation, reads PolyContext data and configuration files with secrets masked, and can search the web. For other project files, Poly asks for access to that project for the open chat only. It shows you the changes and waits for you to click Apply. You can restore the backup from Items → Library and backups.'
           )}
         </p>
         <div className="form">

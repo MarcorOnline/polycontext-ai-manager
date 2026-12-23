@@ -22,7 +22,7 @@ export function adoptionBlock({ inst, loc }: Entry, app: AppId, repo?: string) {
   if (inst.synced || isBlueprints(inst.origin)) return tr('Per condividerla seleziona la repo e usa Poly Bridge.', 'To share it, select a repo and use Poly Bridge.')
   if (inst.native) return tr('Elemento nativo', 'Native item')
   if (inst.kind === 'instructions') return loc.level === 'user' && !loc.readonly && (app === 'claude' || app === 'codex')
-    ? tr('Puoi confrontare e centralizzare le istruzioni globali in Inventario → Archivio e backup.', 'Compare and centralize global instructions in Inventory → Library and backups.')
+    ? tr('Puoi confrontare e centralizzare le istruzioni globali in Elementi → Archivio e backup.', 'Compare and centralize global instructions in Items → Library and backups.')
     : tr('File di istruzioni in sola lettura.', 'Read-only instruction file.')
   if (inst.source?.startsWith('plugin:')) return tr('Questo pacchetto è gestito dal suo plugin.', 'This package is managed by its plugin.')
   if ((app !== 'claude' && app !== 'codex') || inst.source === 'system' || inst.source === 'claude.ai' || loc.readonly || loc.level === 'machine')
@@ -30,7 +30,7 @@ export function adoptionBlock({ inst, loc }: Entry, app: AppId, repo?: string) {
   if (repo && loc.level !== 'project')
     return tr('Pacchetto generale. Seleziona «Nuovo progetto» per centralizzarlo.', 'User package. Choose “New project” to centralize it.')
   if (repo && inst.kind === 'mcp')
-    return tr('Per i server locali controlla le copie in Inventario → Archivio e backup.', 'Review local server copies in Inventory → Library and backups.')
+    return tr('Per i server locali controlla le copie in Elementi → Archivio e backup.', 'Review local server copies in Items → Library and backups.')
 }
 
 export function syncedWarnings(inv: Inventory, query: string) {
@@ -132,7 +132,7 @@ export function inventorySets(inv: Inventory, profiles: ProfileMap, status: Sync
       }
       if (!owner || inst.native) {
         const reason = adoptionBlock(entry, app, repo) ?? (names.has(id)
-          ? tr('Poly ha già un pacchetto con questo nome. Confronta le copie in Inventario → Archivio e backup.', 'A package in Poly has this name. Review the copies in Inventory → Library and backups.') : undefined)
+          ? tr('Poly ha già un pacchetto con questo nome. Confronta le copie in Elementi → Archivio e backup.', 'A package in Poly has this name. Review the copies in Items → Library and backups.') : undefined)
         packages.push({ key: app + ':' + inst.id, kind, name, entries: [{ ...entry, app }], reason })
       }
     }

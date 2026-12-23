@@ -70,10 +70,10 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const total = natives.reduce((sum, e) => sum + (e.kind === 'plugin' ? 0 : entityWeight(e, inv, ctx.profiles)?.openai ?? 0), 0)
   return (
     <div className="inventory">
-      <InventoryOverview ctx={ctx} inv={inv} filterByStatus={value => {
+      <InventoryOverview ctx={ctx} inv={inv} status={status} filterByStatus={value => {
         setStatus(value)
         setApp('')
-        setLevel('')
+        setLevel(value ? '' : 'user')
         setKind('')
         setQ('')
         setSpreadOnly(false)
@@ -265,7 +265,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       {item && <div className="row"><button className="pathlink" onClick={() => void window.api.reveal(item.ssotPath)}>{shortPath(item.ssotPath)}</button>
                         <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Archivio e backup', 'Library and backups')}</button></div>}
                       {exceptText && <p>{exceptText}</p>}
-                      {skills.length > 0 && <p>{tr('Poly Bridge collega al progetto solo le skill selezionate. Per gli hook usa la Dashboard.', 'Poly Bridge links only selected skills to the project. Use Dashboard for hooks.')}</p>}
+                      {skills.length > 0 && <p>{tr('Poly Bridge collega al progetto solo le skill selezionate. Per gli hook usa Agenti.', 'Poly Bridge links only selected skills to the project. Use Agents for hooks.')}</p>}
                       {!!copies.length && <NativeAction ctx={ctx} entity={e} />}
                       {!!copies.length && <table className="table inner">
                         <thead>
@@ -349,81 +349,82 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
       {!rows.length && <div className="empty">{tr('Nessun elemento con questi filtri.', 'No items match these filters.')}</div>}
       </div>
       {regular.length > 500 && <div className="muted small">{tr('Mostrati i primi 500: restringi i filtri.', 'Showing the first 500: narrow the filters.')}</div>}
-      <p className="muted small">{tr('Colonna Token: o200k (Codex); per Claude vedi la Dashboard e Verifiche → Server MCP.', 'Tokens column: o200k (Codex); for Claude see the Dashboard and Checks → MCP servers.')}</p>
+      <p className="muted small">{tr('Colonna Token: o200k (Codex); per Claude vedi Agenti e Verifiche → Server MCP.', 'Tokens column: o200k (Codex); for Claude see Agents and Checks → MCP servers.')}</p>
     </div>
   )
 }
 
-function InventoryOverview({ ctx, inv, filterByStatus }: { ctx: Ctx; inv: Inventory; filterByStatus: (value: string) => void }) {
-  const [expanded, setExpanded] = useState(false)
-  const count = (pred: (s: string) => boolean) => inv.entities.filter((e) => pred(e.status)).length
-  const divergent = count((s) => s === 'divergent')
-  const duplicate = count((s) => s === 'duplicate')
+/** Scorciatoie sempre in vista: gli stati filtrano la lista sotto, dei più pesanti se ne vedono tre. */
+function InventoryOverview({ ctx, inv, status, filterByStatus }: { ctx: Ctx; inv: Inventory; status: string; filterByStatus: (value: string) => void }) {
+  const [all, setAll] = useState(false)
+  const count = (s: string) => inv.entities.filter((e) => e.status === s).length
+  const divergent = count('divergent')
+  const duplicate = count('duplicate')
   const heaviest = inv.entities
     .filter((e) => !e.native && e.kind !== 'plugin' && e.kind !== 'instructions')
     .map((e) => ({ e, w: entityWeight(e, inv, ctx.profiles) }))
     .filter((x) => x.w)
     .sort((a, b) => b.w!.openai - a.w!.openai)
     .slice(0, 10)
+  const more = heaviest.length - 3
+  const stat = (value: 'divergent' | 'duplicate' | 'linked', n: number, text: string, meaning: string) => (
+    <button className="stat" aria-pressed={status === value} onClick={() => filterByStatus(status === value ? '' : value)}
+      title={meaning + '\n' + (status === value ? tr('Premi per togliere il filtro.', 'Click to clear the filter.') : tr('Premi per vederli nella lista.', 'Click to see them in the list.'))}>
+      <b className={value}>{n}</b>
+      <span>{text}</span>
+    </button>
+  )
 
   return (
-    <details className="inventory-overview" open={expanded} onToggle={e => setExpanded(e.currentTarget.open)}>
-      <summary>{tr('Stato dell’inventario e consumo per elemento', 'Inventory status and context by item')}</summary>
-      <div className="grid2">
-        <div>
-          <h2>{tr('Stato', 'Status')}</h2>
-          <div className="stats">
-            <button className="stat" onClick={() => { filterByStatus('divergent'); setExpanded(false) }}>
-              <b className="divergent">{divergent}</b>
-              <span>{tr('divergenti', 'diverged')}</span>
-            </button>
-            <button className="stat" onClick={() => { filterByStatus('duplicate'); setExpanded(false) }}>
-              <b className="duplicate">{duplicate}</b>
-              <span>{tr('duplicati', 'duplicates')}</span>
-            </button>
-            <button className="stat" onClick={() => { filterByStatus('linked'); setExpanded(false) }}>
-              <b className="linked">{count((s) => s === 'linked')}</b>
-              <span>{tr('collegati', 'linked')}</span>
-            </button>
-            <button className="stat" onClick={() => ctx.goto('projects')}>
-              <b>{inv.projects.length}</b>
-              <span>{tr('progetti', 'projects')}</span>
-            </button>
+    <div className="inventory-overview">
+      <section aria-labelledby="inv-status">
+        <h2 id="inv-status">{tr('Stato', 'Status')}</h2>
+        <div className="stats">
+          {stat('divergent', divergent, tr(divergent === 1 ? 'divergente' : 'divergenti', 'diverged'), tr('Stesso nome, contenuti diversi.', 'Same name, different content.'))}
+          {stat('duplicate', duplicate, tr(duplicate === 1 ? 'duplicato' : 'duplicati', duplicate === 1 ? 'duplicate' : 'duplicates'), tr('Copie identiche che la stessa app potrebbe caricare insieme. I file da soli non confermano un doppio caricamento.', 'Identical copies that the same app could load together. Files alone cannot confirm a double load.'))}
+          {stat('linked', count('linked'), tr('collegati', 'linked'), tr('Puntano alla stessa sorgente tramite junction o symlink.', 'They point to the same source through a junction or symlink.'))}
+          <button className="stat" title={tr('Apri Progetti', 'Open Projects')} onClick={() => ctx.goto('projects')}>
+            <b>{inv.projects.length}</b>
+            <span>{tr('progetti', 'projects')}</span>
+          </button>
+        </div>
+        {(divergent > 0 || duplicate > 0) && (
+          <div className="row ask-row">
+            {divergent > 0 && <AskButton onAsk={() => ctx.ask(askStatus({ inv, profiles: ctx.profiles }, 'divergent'))} label={tr(`Chiedi a Poly di risolvere ${divergent === 1 ? 'il divergente' : `i ${divergent} divergenti`}`, `Ask Poly to fix the ${divergent} diverged ${divergent === 1 ? 'item' : 'items'}`)} />}
+            {duplicate > 0 && <AskButton onAsk={() => ctx.ask(askStatus({ inv, profiles: ctx.profiles }, 'duplicate'))} label={tr(`Chiedi a Poly cosa fare ${duplicate === 1 ? 'del duplicato' : `dei ${duplicate} duplicati`}`, `Ask Poly what to do with the ${duplicate} ${duplicate === 1 ? 'duplicate' : 'duplicates'}`)} />}
           </div>
-          {(divergent > 0 || duplicate > 0) && (
-            <div className="row ask-row">
-              {divergent > 0 && <AskButton onAsk={() => ctx.ask(askStatus({ inv, profiles: ctx.profiles }, 'divergent'))} label={tr(`Chiedi a Poly di risolvere i ${divergent} divergenti`, `Ask Poly to fix the ${divergent} diverged ${divergent === 1 ? 'item' : 'items'}`)} />}
-              {duplicate > 0 && <AskButton onAsk={() => ctx.ask(askStatus({ inv, profiles: ctx.profiles }, 'duplicate'))} label={tr(`Chiedi a Poly cosa fare dei ${duplicate} duplicati`, `Ask Poly what to do with the ${duplicate} ${duplicate === 1 ? 'duplicate' : 'duplicates'}`)} />}
-            </div>
-          )}
-          <p className="muted small">
-            {tr(
-              'Gli elementi divergenti hanno lo stesso nome e contenuti diversi. I duplicati sono copie identiche che la stessa app potrebbe caricare insieme. I file da soli non confermano un doppio caricamento. Gli elementi collegati puntano alla stessa sorgente tramite junction o symlink.',
-              'Diverged items share a name but differ in content. Duplicates are identical copies that the same app could load together. Files alone cannot confirm a double load. Linked items point to the same source through a junction or symlink.'
+        )}
+      </section>
+      {heaviest.length > 0 && (
+        <section aria-labelledby="inv-heaviest">
+          <h2 id="inv-heaviest">{tr('Più pesanti, in token', 'Heaviest, in tokens')}</h2>
+          <div className="heaviest">
+            <table className="table compact" id="inv-heaviest-list">
+              <tbody>
+                {heaviest.slice(0, all ? undefined : 3).map(({ e, w }) => (
+                  <tr key={e.key}>
+                    <td>
+                      <span className={`tag ${e.kind}`}>{KIND_LABEL[e.kind]}</span> {e.name}
+                    </td>
+                    <td className="num">{fmtTokens(w!.openai)}</td>
+                    <td>
+                      <span className={`status ${e.status}`}>{STATUS_LABEL[e.status]}</span>
+                      {(e.status === 'divergent' || e.status === 'duplicate') && <AskButton compact onAsk={() => ctx.ask(askEntity(inv, e))} label={tr(`Chiedi a Poly di esaminare «${e.name}»`, `Ask Poly to review “${e.name}”`)} />}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {more > 0 && (
+              <button className="heaviest-more" aria-expanded={all} aria-controls="inv-heaviest-list" onClick={() => setAll(!all)}>
+                {all ? tr('Mostra solo i primi 3', 'Show only the top 3') : tr(`Mostra ${more === 1 ? 'un altro' : `altri ${more}`}`, `Show ${more} more`)}
+                <SetIcon icon="down" />
+              </button>
             )}
-          </p>
-        </div>
-        <div>
-          <h2>{tr('Più pesanti', 'Heaviest')}</h2>
-          <table className="table compact">
-            <tbody>
-              {heaviest.map(({ e, w }) => (
-                <tr key={e.key}>
-                  <td>
-                    <span className={`tag ${e.kind}`}>{KIND_LABEL[e.kind]}</span> {e.name}
-                  </td>
-                  <td className="num">{fmtTokens(w!.openai)}</td>
-                  <td>
-                    <span className={`status ${e.status}`}>{STATUS_LABEL[e.status]}</span>
-                    {(e.status === 'divergent' || e.status === 'duplicate') && <AskButton compact onAsk={() => ctx.ask(askEntity(inv, e))} label={tr(`Chiedi a Poly di esaminare «${e.name}»`, `Ask Poly to review “${e.name}”`)} />}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </details>
+          </div>
+        </section>
+      )}
+    </div>
   )
 }
 
@@ -443,7 +444,7 @@ function presentIn(e: Entity, insts: Map<string, Instance>, locs: Map<string, Lo
 
 /**
  * Portata: generale (utente, macchina, plugin) o locale (solo in alcuni progetti), con chi l'ha installata e se è in git.
- * Locale in più progetti, o generale con copie locali: è il caso da portare fuori (Inventario → Archivio e backup → Da adottare).
+ * Locale in più progetti, o generale con copie locali: è il caso da portare fuori (Elementi → Archivio e backup → Da adottare).
  */
 function ScopeTags({ e, insts, locs }: { e: Entity; insts: Map<string, Instance>; locs: Map<string, Location> }) {
   if (e.native) return <span className="muted">{tr('Nativo', 'Native')}</span>
