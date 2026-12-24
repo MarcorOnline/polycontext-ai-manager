@@ -306,7 +306,8 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); overflow: hidden; over
 .cp-options { display: flex; gap: 6px; flex-wrap: wrap; }
 .cp-options select { flex: 1; min-width: 0; }
 .cp-options select.cp-engine { flex-basis: 100%; }
-.cp-error { margin-right: auto; }
+.cp-actions { flex-wrap: wrap; }
+.cp-error { flex-basis: 100%; }
 .cp-signal { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 12px; }
 .cp-signal .row { justify-content: space-between; align-items: center; gap: 8px; }
 .cp-signal ul { margin: 0; padding-left: 18px; color: var(--muted); }
@@ -363,7 +364,9 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); overflow: hidden; over
 .scout-tools .no { color: var(--muted); }
 .nav .signal-dot { margin-left: 8px; }
 .agent-offer p { line-height: 1.5; }
-.cp-attach-btn { margin-right: auto; }
+.cp-attach { display: flex; align-items: center; gap: 6px; margin-right: auto; }
+.cp-attach .btn, .cp-attach-label { display: inline-flex; align-items: center; gap: 4px; }
+.cp-attach svg { width: 14px; height: 14px; }
 /* Screenshot incollati: miniature sopra la casella, e nei messaggi inviati (un clic le ingrandisce). */
 .cp-shots { display: flex; flex-wrap: wrap; gap: 6px; }
 .cp-shot { position: relative; display: inline-block; }
@@ -461,3 +464,4 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); overflow: hidden; over
 .mcp-view .callout, .mcp-view .callout .row { flex-wrap: wrap; }
 .mcp-view summary { cursor: pointer; margin-top: 6px; }
 .mcp-view .table-wrap { overflow-x: auto; }
+.mcp-view .trow .ask-btn { display: block; margin: 6px 0 0 auto; }

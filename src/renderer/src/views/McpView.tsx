@@ -2,6 +2,8 @@ import { Fragment, useMemo, useState } from 'react'
 import { tr } from '@shared/i18n'
 import { APP_LABELS, type AppId, type Instance, type Inventory, type McpProfileResult } from '@shared/types'
 import type { Ctx } from '../App'
+import { AskButton } from '../copilot/AskButton'
+import { askMcpError } from '../copilot/prompts'
 import { fmtTokens, locMap, relTime } from '../lib/model'
 import { shortPath } from './InventoryView'
 
@@ -182,6 +184,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       >
                         {p ? tr('Rimisura', 'Remeasure') : tr('Misura', 'Measure')}
                       </button>
+                      {p && !p.ok && !running && <AskButton onAsk={() => ctx.ask(askMcpError(inv, p))} />}
                     </td>
                   </tr>
                   {isOpen && (

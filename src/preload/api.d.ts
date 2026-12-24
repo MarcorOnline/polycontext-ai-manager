@@ -77,6 +77,8 @@ export interface PolyApi {
   copilotSay(text: string, context?: string, images?: CopilotImageInput[]): Promise<CopilotState | { error: string }>
   /** Uno screenshot salvato di un messaggio, come data URL; null se non c'è più. */
   copilotImage(name: string): Promise<string | null>
+  /** La finestra di PolyContext com'è adesso, in PNG: la chat ne ritaglia la parte accanto al pannello. */
+  copilotCapture(): Promise<Uint8Array<ArrayBuffer>>
   /** Analizza: un messaggio preparato al copilota, a partire dal segnale locale; il segnale riparte da zero. */
   copilotAnalyze(context?: string): Promise<CopilotState | { error: string }>
   /** Segnale locale, senza agente: quando vale la pena chiedere un'analisi. */

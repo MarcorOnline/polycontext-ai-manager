@@ -21,7 +21,10 @@ const paths = {
   warning: 'M12 3 2 21h20ZM12 10v4m0 3v.2',
   prev: 'M15 5l-7 7 7 7',
   next: 'M9 5l7 7-7 7',
-  lock: 'M5 10h14v11H5ZM8 10V7a4 4 0 1 1 8 0v3'
+  lock: 'M5 10h14v11H5ZM8 10V7a4 4 0 1 1 8 0v3',
+  clip: 'M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7L9.3 17a1.7 1.7 0 0 1-2.4-2.4L14 7.5',
+  image: 'M3 4h18v16H3ZM3 17l5-5 4 4 3-3 6 5M16 8.5h.2',
+  screenshot: 'M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0'
 }
 
 export function SetIcon({ icon }: { icon: keyof typeof paths }) {

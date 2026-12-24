@@ -35,6 +35,7 @@ const api: PolyApi = {
   copilotSetOptions: (model, effort, engine) => ipcRenderer.invoke('copilot:options', model, effort, engine),
   copilotSay: (text, context, images) => ipcRenderer.invoke('copilot:say', text, context, images),
   copilotImage: (name) => ipcRenderer.invoke('copilot:image', name),
+  copilotCapture: () => ipcRenderer.invoke('copilot:capture'),
   copilotAnalyze: (context) => ipcRenderer.invoke('copilot:analyze', context),
   copilotSignal: () => ipcRenderer.invoke('copilot:signal'),
   copilotStop: () => ipcRenderer.invoke('copilot:stop'),

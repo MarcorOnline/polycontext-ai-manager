@@ -386,6 +386,16 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       await wait(500)
       await shot('19c-assistente-chiedi-inventario')
     }
+    // Un server MCP in errore, se la cache dei profili ne ha: il pulsante accanto a Rimisura.
+    await click('.nav', tr('Sonda', 'Probe'))
+    await click('.check-tabs button', tr('Server MCP', 'MCP servers'))
+    await wait(300)
+    await selectOption('.mcp-view .filters select', 'failed')
+    await wait(300)
+    if (await click('.mcp-view .ask-btn', '✦')) {
+      await wait(500)
+      await shot('19d-assistente-chiedi-mcp')
+    }
     await click('.nav', tr('Agenti', 'Agents'))
     await win.webContents.executeJavaScript(`(() => { const t = document.querySelector('.cp-input textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })) })()`)
     await wait(300)
@@ -514,6 +524,14 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await autoApply(false)
     await click('.nav', tr('Agenti', 'Agents'))
     await wait(400)
+    // Allega › Schermata: la vista accanto alla chat, senza la chat. Si salva anche l'immagine allegata.
+    if (await click('.cp-attach .btn', tr('Schermata', 'Screenshot'))) {
+      await wait(1000)
+      await shot('20r-allega-schermata')
+      const url = (await win.webContents.executeJavaScript(`document.querySelector('.cp-shot img')?.src ?? ''`)) as string
+      await fs.writeFile(path.join(dir, '20r-allegato.png'), Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'))
+      await win.webContents.executeJavaScript(`document.querySelector('.cp-shot-x')?.click()`)
+    }
     // Uno screenshot incollato con Ctrl+V: miniatura sopra la casella, poi nel messaggio inviato.
     await click('.cp-head .btn', tr('Nuova', 'New'))
     await wait(400)

@@ -419,6 +419,8 @@ function registerIpc(): void {
     guard(() => service.copilot.say(String(text ?? ''), typeof context === 'string' ? context : undefined, images as CopilotImageInput[] | undefined))
   )
   ipcMain.handle('copilot:image', (_e, name: unknown) => service.copilot.image(String(name ?? '')))
+  // Allega › Schermata: solo la finestra di chi chiama, mai lo schermo o altre finestre.
+  ipcMain.handle('copilot:capture', async (e) => (await e.sender.capturePage()).toPNG())
   ipcMain.handle('copilot:analyze', (_e, context: unknown) => guard(() => service.copilotAnalyze(typeof context === 'string' ? context : undefined)))
   ipcMain.handle('copilot:signal', () => service.copilotSignal())
   ipcMain.handle('copilot:stop', () => guard(() => service.copilot.stop()))

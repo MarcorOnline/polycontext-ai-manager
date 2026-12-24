@@ -4,6 +4,7 @@ import { locale, tr } from '@shared/i18n'
 import { PLACEHOLDER } from './prompts'
 import { checkGroup, defaultChecks, DiffView, PlanChecklist, RiskConfirm, riskyChecked, toggleCheck, type PlanChecks } from '../views/SyncView'
 import { applyLabel, canUndo, checkedItems, checkHint, planLabel } from '@shared/plans'
+import { SetIcon } from '../views/InventorySets'
 import { Markdown } from './Markdown'
 import { hasExternalContent } from '@shared/script'
 
@@ -31,13 +32,15 @@ const fixedChecks = (plan: SyncPlan): PlanChecks => ({ checked: defaultChecks(pl
 /** Uno screenshot pronto da mandare: ridotto a 1568 px sul lato lungo (oltre, Claude lo riduce comunque), PNG o, se pesa troppo, JPEG. */
 type Shot = CopilotImageInput & { url: string }
 const MAX_SIDE = 1568
-async function toShot(file: Blob): Promise<Shot> {
+/** keep: la parte sinistra da tenere, da 0 a 1 (in proporzione, così zoom e densità dello schermo non contano). */
+async function toShot(file: Blob, keep = 1): Promise<Shot> {
   const bmp = await createImageBitmap(file)
-  const k = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height))
+  const w = Math.max(1, Math.round(bmp.width * keep))
+  const k = Math.min(1, MAX_SIDE / Math.max(w, bmp.height))
   const c = document.createElement('canvas')
-  c.width = Math.max(1, Math.round(bmp.width * k))
+  c.width = Math.max(1, Math.round(w * k))
   c.height = Math.max(1, Math.round(bmp.height * k))
-  c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height)
+  c.getContext('2d')!.drawImage(bmp, 0, 0, w, bmp.height, 0, 0, c.width, c.height)
   bmp.close()
   let url = c.toDataURL('image/png')
   if (url.length > 3_500_000) url = c.toDataURL('image/jpeg', 0.85)
@@ -128,6 +131,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
   const [reading, setReading] = useState<(CopilotArchived & { items: CopilotItem[] }) | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  const panel = useRef<HTMLElement>(null)
   const stick = useRef(true)
   // Le spunte dei piani stanno qui, non nelle schede: la scheda nella chat e il riepilogo in fondo ne condividono una sola.
   // Per id del piano: un piano rigenerato riparte dalle spunte predefinite.
@@ -154,6 +158,19 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
       }
     }
     if (ready.length) setShots((prev) => [...prev, ...ready].slice(0, COPILOT_MAX_IMAGES))
+  }
+
+  // Allega › Schermata: quello che si vede accanto alla chat, senza la chat. Resta nella casella come uno screenshot incollato.
+  const captureView = async () => {
+    setShotError(null)
+    try {
+      const keep = panel.current!.getBoundingClientRect().left / window.innerWidth
+      const shot = await toShot(new Blob([await window.api.copilotCapture()], { type: 'image/png' }), keep)
+      setShots((prev) => [...prev, shot].slice(0, COPILOT_MAX_IMAGES))
+      input.current?.focus()
+    } catch {
+      setShotError(tr('Non riesco a catturare la schermata.', 'Can’t capture the view.'))
+    }
   }
 
   // Testo nella casella, che non parte: cursore in fondo, o selezionato il segnaposto [ … ] di un esempio, per incollarci sopra.
@@ -209,6 +226,8 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
   const chosen = models?.find((m) => m.value === state.options.model)
   const effort = chosen && state.options.effort && chosen.efforts.includes(state.options.effort) ? state.options.effort : null
   const canSend = state.status === 'idle' && (!!text.trim() || shots.length > 0) && (!fresh || (!!chosen && !!effort))
+
+  const noShots = state.status === 'unavailable' || state.status === 'checking' || shots.length >= COPILOT_MAX_IMAGES
 
   const canAnalyze = state.status === 'idle' && (!fresh || (!!chosen && !!effort))
   const analyze = async () => {
@@ -270,7 +289,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
   }
 
   return (
-    <aside className="copilot">
+    <aside className="copilot" ref={panel}>
       <header className="cp-head">
         <div className="cp-title">
           <b>{tr('Poly · Assistente AI', 'Poly · AI Assistant')}</b>
@@ -505,7 +524,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
               }
             }}
           />
-          <div className="row end">
+          <div className="row end cp-actions">
             {(error || shotError) && <span className="warn-text small cp-error">{error ?? shotError}</span>}
             <input
               ref={picker}
@@ -518,15 +537,32 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
                 e.target.value = ''
               }}
             />
-            <button
-              className="btn small ghost cp-attach-btn"
-              disabled={state.status === 'unavailable' || state.status === 'checking' || shots.length >= COPILOT_MAX_IMAGES}
-              onClick={() => picker.current?.click()}
-              title={tr('Allega uno screenshot (o incollalo nella casella con Ctrl+V, o trascinalo)', 'Attach a screenshot (or paste it in the box with Ctrl+V, or drag it)')}
-              aria-label={tr('Allega uno screenshot', 'Attach a screenshot')}
-            >
-              {tr('Immagine…', 'Image…')}
-            </button>
+            <div className="cp-attach">
+              <span className="cp-attach-label muted small">
+                <SetIcon icon="clip" />
+                {tr('Allega', 'Attach')}
+              </span>
+              <button
+                className="btn small ghost"
+                disabled={noShots}
+                onClick={() => picker.current?.click()}
+                title={tr('Scegli un’immagine dal computer (o incollala nella casella con Ctrl+V, o trascinala)', 'Choose an image from your computer (or paste it in the box with Ctrl+V, or drag it)')}
+                aria-label={tr('Allega immagine', 'Attach image')}
+              >
+                <SetIcon icon="image" />
+                {tr('Immagine', 'Image')}
+              </button>
+              <button
+                className="btn small ghost"
+                disabled={noShots}
+                onClick={() => void captureView()}
+                title={tr('Allega quello che vedi accanto alla chat. Parte solo quando premi Invia.', 'Attach what you see next to the chat. It’s sent only when you press Send.')}
+                aria-label={tr('Allega schermata', 'Attach screenshot')}
+              >
+                <SetIcon icon="screenshot" />
+                {tr('Schermata', 'Screenshot')}
+              </button>
+            </div>
             {running ? (
               <button className="btn" onClick={() => void call(window.api.copilotStop())}>
                 {tr('Interrompi', 'Stop')}
