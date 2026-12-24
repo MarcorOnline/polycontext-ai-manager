@@ -3,7 +3,7 @@ import { DEFAULT_NATIVE } from './native'
 import os from 'node:os'
 import path from 'node:path'
 import { LANG_SETTINGS } from '@shared/i18n'
-import { isProbeEngine, COPILOT_EFFORTS, COPILOT_ENGINES, DEFAULT_EXCLUDES, TOOL_CHOICES, VIDEO_COOKIE_BROWSERS, type CopilotEffort, type CopilotEngine, type Settings } from '@shared/types'
+import { isProbeEngine, COPILOT_EFFORTS, COPILOT_ENGINES, DEFAULT_EXCLUDES, TOOL_APPS, TOOL_CHOICES, VIDEO_COOKIE_BROWSERS, type CopilotEffort, type CopilotEngine, type Settings } from '@shared/types'
 
 export const DEFAULT_SETTINGS: Settings = {
   native: DEFAULT_NATIVE,
@@ -30,7 +30,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoCheckUpdates: true,
   language: 'auto',
   scout: { videoCookies: '', agentSkill: true, agentSkillOffered: false },
-  skillProbe: { engine: 'all', claude: '', codex: '' }
+  skillProbe: { engine: 'all', claude: [], codex: [] }
 }
 
 const clamp = (v: number, lo: number, hi: number, d: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d)
@@ -39,7 +39,9 @@ function sanitize(raw: Settings): Settings {
   // `ai` (provider e modelli con chiave API) è delle versioni prima del copilota con il Claude Code installato.
   const { ai: _old, ...s } = raw as Settings & { ai?: unknown }
   const effort = COPILOT_EFFORTS.includes(s.copilot.effort as CopilotEffort) ? s.copilot.effort : null
-  const text = (v: unknown) => (typeof v === 'string' ? v : '')
+  const accounts = (v: unknown): string[] => Array.isArray(v)
+    ? [...new Set(v.filter(x => typeof x === 'string' && !x.includes('@')))]
+    : typeof v === 'string' && v && !v.includes('@') ? [v] : []
   const uniq = (xs: string[]) => [...new Map(xs.filter(Boolean).map((x) => [process.platform === 'win32' ? x.toLowerCase() : x, x.trim()])).values()]
   const hiddenTools = Array.isArray(s.hiddenTools) ? TOOL_CHOICES.filter((t) => s.hiddenTools.includes(t)) : []
   return {
@@ -73,8 +75,12 @@ function sanitize(raw: Settings): Settings {
     openCodeProbe: s.openCodeProbe === true && !hiddenTools.includes('opencode'),
     skillProbe: {
       engine: isProbeEngine(s.skillProbe?.engine) ? s.skillProbe.engine : 'all',
-      claude: text(s.skillProbe?.claude),
-      codex: text(s.skillProbe?.codex)
+      claude: accounts(s.skillProbe?.claude),
+      codex: accounts(s.skillProbe?.codex),
+      ...Object.fromEntries(TOOL_APPS.flatMap(f => {
+        const ids = accounts(s.skillProbe?.[f])
+        return ids.length ? [[f, ids]] : []
+      }))
     },
     language: LANG_SETTINGS.includes(s.language) ? s.language : 'auto'
   }

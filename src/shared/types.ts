@@ -385,11 +385,19 @@ export interface Settings {
   skillProbe: SkillProbeView
 }
 
-export interface SkillProbeView {
+export interface ProbeProfile {
+  family: SkillProbeResult['family']
+  id: string
+  label?: string
+  /** Solo per gli strumenti con una cartella di skill specifica del profilo. */
+  catalog?: Pick<Inventory, 'locations' | 'instances'>
+}
+
+export interface SkillProbeView extends Partial<Record<ToolAppId, string[]>> {
   engine: 'all' | SkillProbeResult['family']
-  /** Profilo Orca scelto per l'inventario: vuoto, l'app Desktop. */
-  claude: string
-  codex: string
+  /** Lista vuota per tutti i profili, stringa vuota per Desktop. */
+  claude: string[]
+  codex: string[]
 }
 
 /** Browser da cui yt-dlp legge i cookie, per i video che chiedono l'accesso (Instagram): vuoto, nessuno. */

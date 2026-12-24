@@ -10,6 +10,7 @@ import { applyAutostart, launchedAtLogin } from './autostart'
 import { exists } from './core/fsutil'
 import { Diagnostics } from './core/diagnostics'
 import { withToolDirs } from './core/toolPath'
+import { probeProfiles } from './profiler/orcaProfiles'
 import { resolvePaths, suggestProjectRoots } from './paths/resolver'
 import { CopilotError } from './copilot/chat'
 import { AppService } from './service'
@@ -344,6 +345,7 @@ function registerIpc(): void {
   ipcMain.handle('scan:status', () => service.getStatus())
   ipcMain.handle('scan:now', () => service.scanNow())
   ipcMain.handle('profiles:get', () => service.getProfiles())
+  ipcMain.handle('probe:profiles', async () => probeProfiles(await resolvePaths(), service.settings.get().hiddenTools))
   ipcMain.handle('probe:get', () => service.skillProbes.results())
   ipcMain.handle('probe:run', (_e, project: unknown, family: unknown) => {
     const { hiddenTools, openCodeProbe, copilotProbe, cursorProbe, antigravityProbe } = service.settings.get()

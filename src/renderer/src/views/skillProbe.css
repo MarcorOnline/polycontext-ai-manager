@@ -3,13 +3,26 @@
 .skill-probe .probe-key > div { padding: 10px 12px; color: var(--muted); font-size: 12px; }
 .skill-probe .probe-key > div + div { border-left: 1px solid var(--line); }
 .skill-probe .probe-key b { display: block; color: var(--text); font-size: 14px; margin-bottom: 2px; }
-.skill-probe .probe-profiles { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; border: 0; min-width: 0; }
-.skill-probe .probe-profiles legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
-.skill-probe .probe-profiles label { display: inline-flex; align-items: center; gap: 6px; }
-.skill-probe .probe-profiles .claude { --tone: var(--claude); }
-.skill-probe .probe-profiles .codex { --tone: var(--codex); }
-.skill-probe .probe-profiles .dot { background: var(--tone); }
-.skill-probe .probe-profiles select { min-width: 150px; border-color: color-mix(in srgb, var(--tone) 45%, var(--line)); }
+.probe-profiles { margin: 0; padding: 0; border: 0; min-width: 0; }
+.probe-profiles legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.probe-profiles > div { display: grid; grid-template-columns: 96px 1fr; gap: 8px; padding-block: 6px; border-bottom: 1px solid var(--line); }
+.probe-profiles strong, .probe-profiles label { display: flex; align-items: center; gap: 6px; min-height: 28px; overflow-wrap: anywhere; }
+.probe-profiles strong { align-self: start; }
+.probe-profiles input { margin: 0; flex-shrink: 0; accent-color: var(--accent); }
+.probe-profiles > div > div, .probe-switch { display: flex; flex-wrap: wrap; gap: 4px 20px; min-width: 0; }
+.probe-profiles label { cursor: pointer; }
+.probe-switch { gap: 6px; }
+.probe-switch .btn { white-space: normal; overflow-wrap: anywhere; }
+.probe-switch [aria-pressed=true] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+.probe-account { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; }
+.probe-account span { color: var(--ink-soft); }
+.probe-table-wrap { overflow-x: auto; }
+.probe-overview { min-width: 580px; }
+.probe-overview > thead th:nth-child(2) { width: 32%; }
+.probe-diff-count { color: var(--ink-soft); padding-left: 16px; }
+.probe-expand .dot { flex-shrink: 0; }
+.probe-comparison th { overflow-wrap: anywhere; }
+.probe-comparison td { vertical-align: middle; }
 .skill-probe .filters .btn.primary { margin-left: auto; }
 .skill-probe .probe-progress { position: sticky; top: 0; z-index: 2; box-shadow: var(--shadow); }
 .skill-probe .table { table-layout: fixed; font-variant-numeric: tabular-nums; }
@@ -22,7 +35,7 @@
 .skill-probe .probe-row td { vertical-align: middle; }
 .skill-probe .probe-expand { display: flex; align-items: center; gap: 6px; border: 0; background: none; font: inherit; color: var(--text); cursor: pointer; padding: 0; }
 .skill-probe .probe-time { margin-left: 6px; }
-.skill-probe .probe-detail > td { background: var(--bg); padding: 12px; border-left: 3px solid var(--accent); }
+.skill-probe .probe-detail > td { background: var(--bg); padding: 12px; }
 .skill-probe .probe-sources, .skill-probe .probe-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .skill-probe .probe-sources { margin-bottom: 10px; }
 .skill-probe .probe-legend { color: var(--muted); }
@@ -37,6 +50,9 @@
 .skill-probe .probe-yes { color: color-mix(in srgb, var(--link) 75%, var(--text)); }
 .skill-probe .probe-repeat { color: var(--dup); font-weight: 600; }
 @container (max-width: 690px) {
+  .probe-profiles > div { grid-template-columns: 1fr; gap: 2px; }
+  .probe-profiles > div > div { padding-left: 15px; }
+  .probe-overview > thead th:nth-child(2) { width: 38%; }
   .skill-probe .probe-time { display: block; margin-left: 0; }
   .skill-probe .probe-key > div { padding: 8px; }
   .skill-probe .probe-project .row > div { display: block; }

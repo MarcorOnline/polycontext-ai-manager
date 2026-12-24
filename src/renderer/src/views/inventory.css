@@ -163,7 +163,6 @@ button.dist-dot:hover, .default-switch:hover { background: color-mix(in srgb, va
   padding-bottom: 5px;
 }
 .inv-agent {
-  --tone: var(--tool);
   scroll-snap-align: start;
   display: flex;
   flex-direction: column;
@@ -175,6 +174,10 @@ button.dist-dot:hover, .default-switch:hover { background: color-mix(in srgb, va
 }
 .inv-agent.claude { --tone: var(--claude); }
 .inv-agent.codex { --tone: var(--codex); }
+.inv-agent.opencode { --tone: var(--opencode); }
+.inv-agent.cursor { --tone: var(--cursor); }
+.inv-agent.copilot { --tone: var(--copilot); }
+.inv-agent.antigravity { --tone: var(--antigravity); }
 .inv-agent:is(.orca-claude, .orca-codex) { --tone: var(--orca); }
 .inv-agent header { padding-inline: 5px; gap: 6px; }
 .inv-agent header::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }

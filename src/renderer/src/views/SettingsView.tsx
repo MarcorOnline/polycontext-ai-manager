@@ -33,6 +33,25 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
   }
   const num = (k: keyof Settings) => (e: React.ChangeEvent<HTMLInputElement>) => void save({ [k]: Number(e.target.value) } as Partial<Settings>)
 
+  const probes = {
+    opencode: { key: 'openCodeProbe', warning: tr(
+      'Anche solo per elencare le skill, OpenCode può eseguire i plugin globali e del progetto con i tuoi permessi. Il contatore Sonda può avviarlo in tutti i progetti senza altre conferme. Abilitalo solo se ti fidi di queste cartelle.',
+      'Even when listing skills, OpenCode can run global and project plugins with your permissions. The Probe counter can start it in every project without further confirmation. Enable it only if you trust these folders.'
+    ) },
+    cursor: { key: 'cursorProbe', warning: tr(
+      'Serve una CLI autenticata. Anche il contatore Sonda può aprire sessioni senza altre conferme nei progetti già autorizzati in Cursor. La CLI può leggere configurazioni e usare la rete. Il confronto per nome con i comandi è parziale.',
+      'Requires a signed-in CLI. The Probe counter can also open sessions without further confirmation in projects already trusted by Cursor. The CLI may read settings and use the network. Matching skills to commands by name gives partial results.'
+    ) },
+    copilot: { key: 'copilotProbe', warning: tr(
+      'Il contatore Sonda può avviare GitHub Copilot CLI in tutti i progetti senza altre conferme. La CLI legge la configurazione locale e può usare la rete. Abilitala solo per progetti di cui ti fidi.',
+      'The Probe counter can start GitHub Copilot CLI in all projects without further confirmation. The CLI reads local configuration and may use the network. Enable it only for projects you trust.'
+    ) },
+    antigravity: { key: 'antigravityProbe', warning: tr(
+      'Il contatore Sonda può aprire una sessione locale di Antigravity in ogni progetto senza altre conferme. La CLI può leggere le configurazioni e usare la rete. Abilitala solo per progetti di cui ti fidi. Il confronto per nome con i comandi è parziale.',
+      'The Probe counter can open a local Antigravity session in every project without further confirmation. The CLI may read settings and use the network. Enable it only for projects you trust. Matching skills to commands by name gives partial results.'
+    ) },
+  } as const
+
   return (
     <div className="stack settings">
       {saved && <div className="toast">{saved}</div>}
@@ -144,63 +163,35 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
             'Clear the tools you don’t want to manage, even if they are installed: they disappear from inventory, projects, context estimates and Poly Bridge. Their files stay as they are. Orca includes both profiles. Poly’s engine is selected separately.'
           )}
         </p>
-        <div className="form">
-          {TOOL_CHOICES.map((t) => (
-            <label key={t} className="check wide">
-              <input
-                type="checkbox"
-                checked={!s.hiddenTools.includes(t)}
-                onChange={(e) => void save({ hiddenTools: e.target.checked ? s.hiddenTools.filter((x) => x !== t) : [...s.hiddenTools, t] })}
-              />
-              {t === 'orca' ? 'Orca' : t === 'claude' ? 'Claude' : t === 'codex' ? 'Codex' : APP_LABELS[t]}
-              {t !== 'orca' && t !== 'claude' && t !== 'codex' && !ctx.info.installedTools.includes(t) && <span className="muted small">{tr('non rilevato su questo computer', 'not detected on this computer')}</span>}
-            </label>
-          ))}
+        <div className="form tool-choices">
+          {TOOL_CHOICES.map((t) => {
+            const visible = !s.hiddenTools.includes(t)
+            const extra = t !== 'orca' && t !== 'claude' && t !== 'codex'
+            const name = extra ? APP_LABELS[t] : t === 'orca' ? 'Orca' : t === 'claude' ? 'Claude' : 'Codex'
+            const probe = extra && visible && probes[t]
+            return (
+              <div key={t}>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={visible}
+                    onChange={(e) => void save({ hiddenTools: e.target.checked ? s.hiddenTools.filter((x) => x !== t) : [...s.hiddenTools, t] })}
+                  />
+                  {name}
+                  {extra && !ctx.info.installedTools.includes(t) && <span className="muted small">{tr('non rilevato su questo computer', 'not detected on this computer')}</span>}
+                </label>
+                {probe && <div className="tool-probe">
+                  <label className="check">
+                    <input type="checkbox" checked={s[probe.key]} aria-describedby={`${t}-warning`}
+                      onChange={(e) => void save({ [probe.key]: e.target.checked })} />
+                    {tr(`Abilita la sonda delle skill di ${name}`, `Enable the ${name} skill probe`)}
+                  </label>
+                  <p id={`${t}-warning`} className="small">{probe.warning}</p>
+                </div>}
+              </div>
+            )
+          })}
         </div>
-        {!s.hiddenTools.includes('opencode') && <div className="form">
-          <label className="check wide">
-            <input type="checkbox" checked={s.openCodeProbe} aria-describedby="opencode-warning"
-              onChange={(e) => void save({ openCodeProbe: e.target.checked })} />
-            {tr('Abilita la sonda delle skill di OpenCode', 'Enable the OpenCode skill probe')}
-          </label>
-          <p id="opencode-warning" className="wide small">{tr(
-            'Anche solo per elencare le skill, OpenCode può eseguire i plugin globali e del progetto con i tuoi permessi. Il contatore Sonda può avviarlo in tutti i progetti senza altre conferme. Abilitalo solo se ti fidi di queste cartelle.',
-            'Even when listing skills, OpenCode can run global and project plugins with your permissions. The Probe counter can start it in every project without further confirmation. Enable it only if you trust these folders.'
-          )}</p>
-        </div>}
-        {!s.hiddenTools.includes('copilot') && <div className="form">
-          <label className="check wide">
-            <input type="checkbox" checked={s.copilotProbe} aria-describedby="copilot-warning"
-              onChange={(e) => void save({ copilotProbe: e.target.checked })} />
-            {tr('Abilita la sonda delle skill di GitHub Copilot', 'Enable the GitHub Copilot skill probe')}
-          </label>
-          <p id="copilot-warning" className="wide small">{tr(
-            'Il contatore Sonda può avviare GitHub Copilot CLI in tutti i progetti senza altre conferme. La CLI legge la configurazione locale e può usare la rete. Abilitala solo per progetti di cui ti fidi.',
-            'The Probe counter can start GitHub Copilot CLI in all projects without further confirmation. The CLI reads local configuration and may use the network. Enable it only for projects you trust.'
-          )}</p>
-        </div>}
-        {!s.hiddenTools.includes('cursor') && <div className="form">
-          <label className="check wide">
-            <input type="checkbox" checked={s.cursorProbe} aria-describedby="cursor-warning"
-              onChange={(e) => void save({ cursorProbe: e.target.checked })} />
-            {tr('Abilita la sonda delle skill di Cursor', 'Enable the Cursor skill probe')}
-          </label>
-          <p id="cursor-warning" className="wide small">{tr(
-            'Serve una CLI autenticata. Anche il contatore Sonda può aprire sessioni senza altre conferme nei progetti già autorizzati in Cursor. La CLI può leggere configurazioni e usare la rete. Il confronto per nome con i comandi è parziale.',
-            'Requires a signed-in CLI. The Probe counter can also open sessions without further confirmation in projects already trusted by Cursor. The CLI may read settings and use the network. Matching skills to commands by name gives partial results.'
-          )}</p>
-        </div>}
-        {!s.hiddenTools.includes('antigravity') && <div className="form">
-          <label className="check wide">
-            <input type="checkbox" checked={s.antigravityProbe} aria-describedby="antigravity-warning"
-              onChange={(e) => void save({ antigravityProbe: e.target.checked })} />
-            {tr('Abilita la sonda delle skill di Antigravity', 'Enable the Antigravity skill probe')}
-          </label>
-          <p id="antigravity-warning" className="wide small">{tr(
-            'Il contatore Sonda può aprire una sessione locale di Antigravity in ogni progetto senza altre conferme. La CLI può leggere le configurazioni e usare la rete. Abilitala solo per progetti di cui ti fidi. Il confronto per nome con i comandi è parziale.',
-            'The Probe counter can open a local Antigravity session in every project without further confirmation. The CLI may read settings and use the network. Enable it only for projects you trust. Matching skills to commands by name gives partial results.'
-          )}</p>
-        </div>}
         {s.hiddenTools.some(t => t === 'opencode' || t === 'claude' || t === 'codex') && (
           <p className="muted small">
             {tr(

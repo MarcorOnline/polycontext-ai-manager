@@ -2,6 +2,7 @@ import type {
   AdoptCandidate,
   AdoptRequest,
   AppInfo,
+  ProbeProfile,
   UpdateStatus,
   BackupInfo,
   BridgeTarget,
@@ -36,6 +37,7 @@ import type { ScriptRunResult } from '../shared/script'
 
 /** API esposta al renderer come `window.api`. Unica dichiarazione: preload e renderer la condividono. */
 export interface PolyApi {
+  probeProfiles(): Promise<ProbeProfile[]>
   getAppInfo(): Promise<AppInfo>
   getUpdateStatus(): Promise<UpdateStatus>
   checkForUpdates(): Promise<void>

@@ -4,7 +4,8 @@ import path from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import type { Inventory } from '../src/shared/types'
 import { appBudget } from '../src/shared/budget'
-import { skillMatrix } from '../src/shared/skillProbe'
+import { profileInventory, skillMatrix } from '../src/shared/skillProbe'
+import { probeProfiles } from '../src/main/profiler/orcaProfiles'
 import type { ResolvedPaths } from '../src/main/paths/resolver'
 import { scan } from '../src/main/scanner'
 
@@ -20,6 +21,58 @@ describe('account e profili di Orca', () => {
     await fs.mkdir(path.join(dir, name), { recursive: true })
     await fs.writeFile(path.join(dir, name, 'SKILL.md'), `---\nname: ${name}\ndescription: skill ${name} di prova\n---\n${body}\n`)
   }
+  it('legge solo le email degli account con home locale dal profilo attivo', async () => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const root = path.join(home, 'metadata')
+    const dir = path.join(root, 'profiles', 'active')
+    const orca = { root, claudeHomes: [], codexHomes: [codexAcc('a')] }
+    expect(await probeProfiles({ home, orca }, [])).toEqual([{ family: 'codex', id: 'a' }])
+    await fs.mkdir(dir, { recursive: true })
+    await fs.writeFile(path.join(root, 'orca-profile-index.json'), JSON.stringify({ activeProfileId: 'active' }))
+    const db = new DatabaseSync(path.join(dir, 'profile-state.db'))
+    db.exec('CREATE TABLE profile_state_documents(domain TEXT, payload TEXT)')
+    db.prepare('INSERT INTO profile_state_documents VALUES (?, ?)').run('settings', JSON.stringify({
+      codexManagedAccounts: [{ id: 'a', email: 'work@example.org' }, { id: 'b', email: 'other@example.org' }],
+      claudeManagedAccounts: [{ id: 'a', email: 'wrong@example.org' }]
+    }))
+    db.close()
+    expect(await probeProfiles({ home, orca }, [])).toEqual([{ family: 'codex', id: 'a', label: 'work@example.org' }])
+  })
+
+  it.each(['antigravity', 'cursor', 'opencode', 'copilot'] as const)('rileva nuovi profili %s e distingue le skill condivise', async family => {
+    const root = path.join(home, 'profiles-test-' + family)
+    const paths = { home, orca: { root, claudeHomes: [], codexHomes: [] } }
+    const profiles = () => probeProfiles(paths, [])
+    expect(await profiles()).toEqual([])
+    const dir = path.join(root, 'managed-data-accounts', family)
+    await fs.mkdir(dir, { recursive: true })
+    const file = path.join(dir, 'accounts.json')
+    await fs.writeFile(file, JSON.stringify({ accounts: [{ id: 'work', label: 'Team' }, { id: '../bad' }, null] }))
+    const [shared] = await profiles()
+    expect(shared).toEqual({ family, id: 'work', label: 'Team' })
+    expect(profileInventory(inv, shared)).toBe(inv)
+    const profile = path.join(root, family + '-profiles', 'other', family === 'antigravity' ? 'antigravity-cli' : 'home')
+    await skill(path.join(profile, 'skills'), 'only-other')
+    const all = await profiles()
+    expect(all).toHaveLength(2)
+    expect(skillMatrix(profileInventory(inv, all[1]), family, home).rows.map(r => r.name)).toEqual(['only-other'])
+    expect(await probeProfiles(paths, ['orca'])).toEqual([])
+    expect(await probeProfiles(paths, [family])).toEqual([])
+    await fs.writeFile(file, '{"accounts":[]}')
+    expect((await profiles()).map(p => p.id)).toEqual(['other'])
+  })
+
+  it('rileva insieme le home di Claude e Codex e segue le rimozioni', async () => {
+    const orca = { root: path.join(home, 'orca'), claudeHomes: [claudeProf('p-a1')], codexHomes: [codexAcc('a1')] }
+    const ids = async () => (await probeProfiles({ home, orca }, [])).map(p => p.id)
+    expect(await ids()).toEqual(['p-a1', 'a1'])
+    orca.codexHomes.push(codexAcc('a2'))
+    orca.claudeHomes.push(claudeProf('p-a2'))
+    expect(await ids()).toEqual(['p-a1', 'p-a2', 'a1', 'a2'])
+    orca.codexHomes.shift()
+    expect(await ids()).toEqual(['p-a1', 'p-a2', 'a2'])
+  })
+
   const status = (name: string) => inv.entities.find((e) => e.kind === 'skill' && e.name === name)?.status
 
   beforeAll(async () => {

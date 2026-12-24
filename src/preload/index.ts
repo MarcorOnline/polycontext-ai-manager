@@ -8,6 +8,7 @@ function on<T>(channel: string, cb: (v: T) => void): () => void {
 }
 
 const api: PolyApi = {
+  probeProfiles: () => ipcRenderer.invoke('probe:profiles'),
   getAppInfo: () => ipcRenderer.invoke('app:info'),
   getUpdateStatus: () => ipcRenderer.invoke('updates:status'),
   checkForUpdates: () => ipcRenderer.invoke('updates:check'),

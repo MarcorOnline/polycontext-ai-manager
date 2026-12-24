@@ -1,5 +1,5 @@
 import { appBudget } from './budget'
-import type { Instance, Inventory, SkillObservation, SkillProbeResult } from './types'
+import type { Instance, Inventory, ProbeProfile, SkillObservation, SkillProbeResult } from './types'
 
 type ProbeApp = SkillProbeResult['family'] | 'orca-claude' | 'orca-codex'
 
@@ -119,4 +119,30 @@ export function skillMatrix(
     injected: session && (session.names.length || !session.partial) ? count('injected') : null,
     rows: list
   }
+}
+
+export function profileInventory(inv: Inventory, { family, catalog }: ProbeProfile): Inventory {
+  if (!catalog) return inv
+  // Cambiano solo le skill proprie dello strumento. Progetto e sorgenti condivise restano visibili.
+  const locations = inv.locations.filter(l => !l.id.startsWith(`user:${family}:skills:`) && !l.id.startsWith(`user:${family}:skill:`))
+  return { ...inv, locations: locations.concat(catalog.locations), instances: inv.instances.concat(catalog.instances) }
+}
+
+/** Confronta solo gli inventari, senza attribuire la CLI o la cronologia a un account. */
+export function profileDifferences(matrices: SkillMatrix[]) {
+  const names = new Map<string, string>()
+  const profiles = matrices.map(matrix => {
+    const states = new Map<string, 'active' | 'installed'>()
+    for (const row of matrix.rows) {
+      if (!row.installed) continue
+      const key = row.name.toLowerCase()
+      names.set(key, row.name)
+      states.set(key, row.expected ? 'active' : 'installed')
+    }
+    return states
+  })
+  return [...names].flatMap(([key, name]) => {
+    const states = profiles.map(p => p.get(key) ?? 'missing')
+    return states.some(s => s !== states[0]) ? [{ name, states }] : []
+  }).sort((a, b) => a.name.localeCompare(b.name))
 }

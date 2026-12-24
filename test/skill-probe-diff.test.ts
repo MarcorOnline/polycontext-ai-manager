@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { skillMatrix } from '@shared/skillProbe'
+import { profileDifferences, skillMatrix } from '@shared/skillProbe'
 import type { Instance, Inventory, Location } from '@shared/types'
 
 function inventory(): Inventory {
@@ -25,6 +25,18 @@ function listing(names: string[], family: 'claude' | 'codex' = 'claude', cwd = '
 }
 
 describe('installazione, catalogo CLI e contesto di sessione', () => {
+  it('confronta installazione e previsione per account anche a parità di conteggio', () => {
+    const inv = inventory()
+    inv.instances.push(skill('only-a', { locationId: 'a' }), skill('only-b', { locationId: 'b' }),
+      skill('shared', { locationId: 'a' }), skill('SHARED', { locationId: 'b', enabled: false }))
+    const profiles = ['a', 'b'].map(id => skillMatrix(inv, 'orca-codex', '/repo', listing(['cli'], 'codex'), undefined, id))
+    expect(profileDifferences(profiles)).toEqual([
+      { name: 'only-a', states: ['active', 'missing'] },
+      { name: 'only-b', states: ['missing', 'active'] },
+      { name: 'SHARED', states: ['active', 'installed'] }
+    ])
+  })
+
   it('qualifica le skill di claude.ai senza confonderle con le locali', () => {
     const inv = inventory()
     inv.instances.push(skill('pdf', { source: 'claude.ai' }))

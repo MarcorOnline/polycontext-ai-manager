@@ -1,7 +1,84 @@
+import { PROBE_ENGINES, TOOL_APPS, type ProbeProfile, type ToolChoice } from '@shared/types'
 import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { exists, isDir, listDirs } from '../core/fsutil'
+import { exists, isDir, listDirs, readJson } from '../core/fsutil'
+
+// Solo per la UI della sonda. Gli indirizzi non entrano nell'inventario, nei log o nel copilota.
+async function orcaProfileEmails(orca: ResolvedPaths['orca']): Promise<Record<string, string>> {
+  if (!orca.root) return {}
+  const index = await readJson<{ activeProfileId?: string }>(path.join(orca.root, 'orca-profile-index.json'))
+  const id = index?.activeProfileId
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(id)) return {}
+  const emails: Record<string, string> = {}
+  try {
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(path.join(orca.root, 'profiles', id, 'profile-state.db'), { readOnly: true })
+    try {
+      const query = db.prepare(`SELECT a.value ->> 'id' AS id, a.value ->> 'email' AS email
+        FROM profile_state_documents d, json_each(d.payload, ?) a WHERE d.domain = 'settings'`)
+      for (const family of PROBE_ENGINES) {
+        for (const row of query.all(`$.${family}ManagedAccounts`)) {
+          if (profileId(row.id) && typeof row.email === 'string' &&
+            row.email.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(row.email)) emails[`${family}:${row.id}`] = row.email
+        }
+      }
+    } finally {
+      db.close()
+    }
+  } catch {
+    // Versione di Orca diversa o database occupato. Restano disponibili i profili numerati.
+  }
+  return emails
+}
+
+const profileId = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id) && id !== 'selected-host'
+
+export async function orcaProfilePaths(orca: ResolvedPaths['orca'], hidden: ToolChoice[]) {
+  const profiles = new Map<string, ProbeProfile & { dirs?: string[] }>()
+  if (!orca.root || hidden.includes('orca')) return []
+  const emails = await orcaProfileEmails(orca)
+  for (const family of ['claude', 'codex'] as const) {
+    if (hidden.includes(family)) continue
+    for (const home of orca[`${family}Homes`]) {
+      const id = path.basename(path.dirname(home))
+      const key = `${family}:${id}`
+      profiles.set(key, { family, id, label: emails[key] })
+    }
+  }
+  for (const family of TOOL_APPS) {
+    if (hidden.includes(family)) continue
+    const add = (id: string, label?: string, dirs?: string[]) => {
+      const key = `${family}:${id}`
+      profiles.set(key, { family, id, label: emails[key] || label || profiles.get(key)?.label, dirs })
+    }
+    // Gli account dati di Orca separano stato e dati, ma usano le skill della configurazione locale.
+    const file = path.join(orca.root, 'managed-data-accounts', family, 'accounts.json')
+    const data = await readJson<{ accounts?: { id: string; label?: string }[] }>(file)
+    if (Array.isArray(data?.accounts)) for (const a of data.accounts) {
+      if (profileId(a?.id)) add(a.id, typeof a.label === 'string' ? a.label.trim().slice(0, 120) : undefined)
+    }
+    for (const key of Object.keys(emails)) if (key.startsWith(family + ':')) add(key.slice(family.length + 1))
+    for (const suffix of ['profiles', 'accounts']) {
+      for (const dir of await listDirs(path.join(orca.root, `${family}-${suffix}`))) {
+        const id = path.basename(dir)
+        if (!profileId(id) || id === 'vault') continue
+        const home = path.join(dir, 'home')
+        const agy = family === 'antigravity' && suffix === 'profiles' && await isDir(path.join(dir, 'antigravity-cli'))
+        if (!agy && !await isDir(home)) continue
+        const names = agy ? ['skills', 'config/skills', 'antigravity-cli/skills']
+          : family === 'opencode' ? ['skills', 'skill'] : family === 'antigravity' ? ['skills', 'config/skills'] : ['skills']
+        const dirs: string[] = []
+        for (const name of names) {
+          const p = path.join(agy ? dir : home, name)
+          if (await isDir(p)) dirs.push(p)
+        }
+        add(id, undefined, dirs.length ? dirs : undefined)
+      }
+    }
+  }
+  return [...profiles.values()]
+}
 
 export function cursorAcpCommand(env: NodeJS.ProcessEnv): [string, string[]] | undefined {
   const dirs = (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(d => path.isAbsolute(d))
