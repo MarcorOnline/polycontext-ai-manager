@@ -1,3 +1,4 @@
+import type { ToolChoice } from '@shared/types'
 import path from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { parse as parseYaml } from 'yaml'
@@ -49,7 +50,7 @@ async function safeProject(repo: string, app: BridgeTarget) {
     throw new Error(tr('Seleziona la radice di una repo Git con .git locale.', 'Select a repository root with a local .git directory.'))
 }
 
-export async function references(paths: ResolvedPaths, data: string, repo: string, app: BridgeTarget, probes: SkillProbeResult[], managed: string[], only?: string[], remove = false, profiles: McpProfileResult[] = [], nativeRules?: string[], sourceIds?: string[]) {
+export async function references(paths: ResolvedPaths, data: string, repo: string, app: BridgeTarget, probes: SkillProbeResult[], managed: string[], only?: string[], remove = false, profiles: McpProfileResult[] = [], nativeRules?: string[], sourceIds?: string[], hidden: ToolChoice[] = []) {
   await safeProject(repo, app)
   const folder = skills(repo, app)
   const openCode = paths.tools?.opencode
@@ -60,7 +61,7 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
   const cli = (family: string) => probes.find(p => p.family === family && samePath(repo, p.cwd))
   const probe = cli(app)
   const reported = probe && (!probe.error || probe.error === 'partial') ? probe.names : []
-  const sources = (['claude', 'codex'] as const).filter(a => a !== app)
+  const sources = (['claude', 'codex'] as const).filter(a => a !== app && !hidden.includes(a))
   const observed = new Map(sources.map(a => {
     const p = cli(a)
     return [a, p && !p.error ? new Set(skillMatrix(inv, a, repo, p).rows.filter(r => r.available).map(r => r.name.toLowerCase())) : undefined]

@@ -1,6 +1,52 @@
+import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { exists, isDir, listDirs } from '../core/fsutil'
+
+export function cursorAcpCommand(env: NodeJS.ProcessEnv): [string, string[]] | undefined {
+  const dirs = (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(d => path.isAbsolute(d))
+  if (process.platform !== 'win32') {
+    dirs.push(path.join(os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin')
+    const bin = dirs.map(d => path.join(d, 'cursor-agent')).find(existsSync)
+    return bin ? [bin, ['acp']] : undefined
+  }
+  if (env.LOCALAPPDATA && path.isAbsolute(env.LOCALAPPDATA)) dirs.push(path.join(env.LOCALAPPDATA, 'cursor-agent'))
+  const script = dirs.map(d => path.join(d, 'cursor-agent.ps1')).find(existsSync)
+  const root = process.env.SystemRoot
+  if (!script || !root || !path.isAbsolute(root)) return
+  return [path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-File', script, 'acp']]
+}
+
+export function findAntigravity(env: NodeJS.ProcessEnv): string | undefined {
+  const dirs = (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(d => path.isAbsolute(d))
+  const win = process.platform === 'win32'
+  if (win && env.LOCALAPPDATA && path.isAbsolute(env.LOCALAPPDATA)) dirs.push(path.join(env.LOCALAPPDATA, 'agy', 'bin'))
+  if (!win) dirs.push(path.join(os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin')
+  return dirs.map(d => path.join(d, win ? 'agy.exe' : 'agy')).find(existsSync)
+}
+
+export function findCopilot(env: NodeJS.ProcessEnv): string | undefined {
+  const dirs = (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(d => path.isAbsolute(d))
+  dirs.push(path.join(os.homedir(), '.local', 'bin'))
+  if (process.platform !== 'win32') {
+    return [...dirs, '/opt/homebrew/bin', '/usr/local/bin'].map(d => path.join(d, 'copilot')).find(existsSync)
+  }
+  // Il launcher di VS Code può proporre l’installazione al posto di elencare le skill.
+  return dirs.filter(d => path.basename(d).toLowerCase() !== 'copilot-shim').flatMap(d => [
+    path.join(d, 'copilot.exe'),
+    path.join(d, 'node_modules', '@github', 'copilot-win32-' + process.arch, 'copilot.exe'),
+    path.join(d, 'node_modules', '@github', 'copilot', 'npm-loader.js')
+  ]).find(existsSync)
+}
+
+export function findOpenCode(env: NodeJS.ProcessEnv): string | undefined {
+  const win = process.platform === 'win32'
+  const dirs = (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(d => path.isAbsolute(d))
+  if (!win) dirs.push(path.join(os.homedir(), '.opencode', 'bin'), '/opt/homebrew/bin', '/usr/local/bin')
+  return dirs.flatMap(d => win
+    ? [path.join(d, 'opencode.exe'), path.join(d, 'node_modules', '@opencode', 'cli', 'bin', 'opencode.exe')]
+    : [path.join(d, 'opencode')]).find(existsSync)
+}
 
 /**
  * Unico punto che conosce i percorsi reali per sistema operativo.

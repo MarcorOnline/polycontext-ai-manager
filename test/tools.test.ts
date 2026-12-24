@@ -66,6 +66,27 @@ describe('parser degli altri strumenti', () => {
 })
 
 describe('altri strumenti di coding, in sola lettura', () => {
+  it('separa Orca dalle app standard e rimuove anche i server esclusi dalla sonda', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    const paths = fakePaths(home, {})
+    const profile = path.join(home, 'profiles', 'one', 'home')
+    paths.orca.claudeHomes.push(profile)
+    await fs.mkdir(paths.claude.home)
+    await skill(path.join(profile, 'skills', 'personal'), 'personal', 'Orca')
+    await write(paths.claude.stateJson, JSON.stringify({ mcpServers: { local: { command: 'node' } } }))
+    const opts = { roots: [], excludeDirs: [], maxDepth: 0 }
+    const orca = await scan({ ...opts, hiddenTools: ['claude', 'codex'] }, paths)
+    expect(presentApps(orca.inventory)).toEqual(['orca-claude', 'orca-codex'])
+    expect(orca.inventory.instances.map(i => i.name)).toEqual(['personal'])
+    expect(orca.inventory.drift).toEqual([])
+    expect(orca.mcpDefs.size).toBe(0)
+    const standard = await scan({ ...opts, hiddenTools: ['orca'] }, paths)
+    expect(standard.inventory.instances.map(i => i.name)).toEqual(['local'])
+    const empty = await scan({ ...opts, hiddenTools: ['claude', 'codex', 'orca'] }, paths)
+    expect(presentApps(empty.inventory)).toEqual([])
+    expect(empty.inventory.instances).toEqual([])
+  })
+
   it('senza strumenti installati non cambia nulla', async () => {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
     await skill(path.join(home, '.agents', 'skills', 'a'), 'a', 'A')
@@ -89,6 +110,11 @@ describe('altri strumenti di coding, in sola lettura', () => {
     expect(some.locations.find((l) => l.id === 'user:agents:skills')?.consumers).toEqual(['codex', 'orca-codex', 'copilot'])
     expect(some.instances.map((i) => i.name).sort()).toEqual(['a', 'cop'])
     expect(some.projects).toEqual([])
+
+    const { inventory: solo } = await scan({ ...opts, hiddenTools: ['claude', 'codex', 'orca', 'cursor', 'opencode', 'antigravity'] }, paths)
+    expect(presentApps(solo)).toEqual(['copilot'])
+    expect(solo.instances.map(i => i.name).sort()).toEqual(['a', 'cop'])
+    expect(solo.locations.every(l => l.consumers.join() === 'copilot')).toBe(true)
 
     // Tutti nascosti: lo stesso inventario di un computer senza strumenti.
     const { inventory: none } = await scan({ ...opts, hiddenTools: ['opencode', 'cursor', 'copilot', 'antigravity'] }, paths)

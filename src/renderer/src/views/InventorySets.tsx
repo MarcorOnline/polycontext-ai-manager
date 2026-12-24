@@ -1,7 +1,7 @@
 import { NativeAction } from './NativeAction'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { tr } from '@shared/i18n'
-import { APP_LABELS, BRIDGE_ROUTES, type BridgeTarget, type SyncStatus, type AppId, type Inventory, type ProjectInfo, type SyncPlan } from '@shared/types'
+import { APP_LABELS, bridgeAvailable, BRIDGE_ROUTES, type BridgeTarget, type SyncStatus, type AppId, type Inventory, type ProjectInfo, type SyncPlan } from '@shared/types'
 import { inventorySets, syncedWarnings, type Package } from '@shared/inventorySets'
 import { AskButton } from '../copilot/AskButton'
 import { askDoubleLoaded } from '../copilot/prompts'
@@ -144,7 +144,9 @@ export function useSyncStatus(inv: Inventory) {
 export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props) {
   const project = inv.projects.find(p => p.path === repo)
   const [query, setQuery] = useState('')
-  const [bridge, setBridge] = useState<BridgeTarget>('codex')
+  const [selectedBridge, setBridge] = useState<BridgeTarget>('codex')
+  const routes = (Object.keys(BRIDGE_ROUTES) as BridgeTarget[]).filter(t => bridgeAvailable(t, ctx.settings.hiddenTools))
+  const bridge = routes.includes(selectedBridge) ? selectedBridge : routes[0]
   const stale = project?.staleByTarget
   const [kind, setKind] = useState('')
   const [active, setActive] = useState<string>()
@@ -240,9 +242,9 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
   return <section className="inv-sets">
     <div className="inv-tools">
       <ProjectPicker projects={inv.projects} selected={project} choose={setRepo} />
-      {project?.isGit && <div className="row">
+      {project?.isGit && bridge && <div className="row">
         <select aria-label={tr('Direzione di Poly Bridge', 'Poly Bridge direction')} value={bridge} onChange={e => setBridge(e.target.value as BridgeTarget)}>
-          {Object.entries(BRIDGE_ROUTES).filter(([id]) => id !== 'opencode' || !ctx.settings.hiddenTools.includes(id)).map(([id, label]) => <option key={id} value={id}>{label}{stale?.[id as BridgeTarget] ? ' · ' + stale[id as BridgeTarget] + tr(' da verificare', ' to review') : ''}</option>)}
+          {routes.map(id => <option key={id} value={id}>{BRIDGE_ROUTES[id]}{stale?.[id] ? ' · ' + stale[id] + tr(' da verificare', ' to review') : ''}</option>)}
         </select>
         <button className="btn small" disabled={busy || status?.busy}
           title={tr('Scegli quali skill collegare in questa repo.', 'Choose skills to link in this repository.')}

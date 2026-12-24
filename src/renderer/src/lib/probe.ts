@@ -1,11 +1,20 @@
 import { projectKey } from '@shared/skillProbe'
-import type { Inventory, ProjectInfo, Settings, SkillObservation, SkillProbeResult } from '@shared/types'
+import { PROBE_ENGINES, presentApps, type Inventory, type ProjectInfo, type Settings, type SkillProbeResult } from '@shared/types'
 import type { ProfileMap } from './model'
 
-export type Family = SkillObservation['family']
+export type Family = SkillProbeResult['family']
 export type Job = { project: ProjectInfo; family: Family }
 export type ProbeResults = Map<string, SkillProbeResult>
-export const engines: Family[] = ['claude', 'codex']
+export const engines = PROBE_ENGINES
+type ProbeOptions = Partial<Pick<Settings, 'openCodeProbe' | 'copilotProbe' | 'cursorProbe' | 'antigravityProbe'>>
+
+export function probeEngines(inv: Inventory, engine: Settings['skillProbe']['engine'] = 'all', options?: ProbeOptions) {
+  const apps = presentApps(inv)
+  const available = engines.filter(f => apps.includes(f) &&
+    (f !== 'opencode' || options?.openCodeProbe) && (f !== 'copilot' || options?.copilotProbe) &&
+    (f !== 'cursor' || options?.cursorProbe) && (f !== 'antigravity' || options?.antigravityProbe))
+  return engine === 'all' || !available.includes(engine) ? available : [engine]
+}
 
 export const probeKey = (cwd: string, family: Family, platform: string): string => family + '|' + projectKey(cwd, platform)
 
@@ -25,8 +34,8 @@ export interface PendingProbes {
 }
 
 /** Cosa manca alla Sonda: progetti mai letti dai motori scelti e server attivi mai misurati. Gli errori contano come letti. */
-export function pendingProbes(inv: Inventory, profiles: ProfileMap, running: Set<string>, results: ProbeResults, engine: Settings['skillProbe']['engine']): PendingProbes {
-  const families = engines.filter((f) => engine === 'all' || f === engine)
+export function pendingProbes(inv: Inventory, profiles: ProfileMap, running: Set<string>, results: ProbeResults, engine: Settings['skillProbe']['engine'], options?: ProbeOptions): PendingProbes {
+  const families = probeEngines(inv, engine, options)
   return {
     jobs: inv.projects.flatMap((project) =>
       families.filter((f) => !results.has(probeKey(project.path, f, inv.platform))).map((family) => ({ project, family }))),

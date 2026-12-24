@@ -30,7 +30,7 @@ import { normalize, readJson, readText } from '../core/fsutil'
 import { maskSecrets } from '../core/secrets'
 import { ConfigPathError, configRoots, readConfig, type ConfigScope } from '../sync/configFiles'
 import { DocEditError } from '../sync/docEdit'
-import type { EditOp } from '@shared/types'
+import { isProbeEngine, PROBE_ENGINES, type EditOp } from '@shared/types'
 import { mcpUseCounts } from '@shared/budget'
 import { projectKey, skillMatrix } from '@shared/skillProbe'
 import { validSkillName } from '../usage/skillListings'
@@ -447,14 +447,14 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         'Per la cartella esatta di un progetto confronta skill installate secondo l’inventario Desktop (anche spente), previste attive, disponibili nel catalogo CLI standard e iniettate nel contesto registrato. Legge solo dati già raccolti. Per le invocazioni usa uso_skill.',
       input: {
         progetto: z.string().min(1).describe('percorso del progetto da panoramica'),
-        motore: z.enum(['claude', 'codex']),
+        motore: z.enum(PROBE_ENGINES),
         cerca: z.string().max(160).optional().describe('testo nel nome, anche plugin:skill. Filtra i gruppi, i totali restano globali per il progetto')
       },
       async run(a) {
         const inv = needInventory(src)
         const project = findProject(inv, String(a.progetto)).path
         const family = a.motore
-        if (family !== 'claude' && family !== 'codex') throw new ToolError(tr('Scegli claude o codex.', 'Choose claude or codex.'))
+        if (!isProbeEngine(family)) throw new ToolError(tr('Scegli Claude, Codex, OpenCode, Cursor, GitHub Copilot o Antigravity.', 'Choose Claude, Codex, OpenCode, Cursor, GitHub Copilot or Antigravity.'))
         const cwd = projectKey(project, inv.platform)
         const matches = (x: { family: string; cwd: string }) => x.family === family && projectKey(x.cwd, inv.platform) === cwd
         const usage = await src.skillUsage()
@@ -489,7 +489,9 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           totali: { installate: matrix.installed, previste: matrix.expected, disponibili: matrix.available, iniettate: matrix.injected },
           gruppi: [...groups.values()],
           ...(omitted ? { nomiOmessi: omitted } : {}),
-          nota: 'Nomi distinti. null indica un dato ignoto, false indica assenza dalla fonte. Le liste parziali danno solo un minimo. Ultima sonda e ultimo elenco osservato possono riferirsi ad app, account e date diversi. Un nome nel contesto non dimostra l’uso della skill o il caricamento del testo completo.'
+          nota: family === 'antigravity' || family === 'cursor'
+            ? 'Solo corrispondenze tra skill installate e comandi ACP. Un comando omonimo può dare un falso positivo. null indica un dato ignoto.'
+            : 'Nomi distinti. null indica un dato ignoto, false indica assenza dalla fonte. Le liste parziali danno solo un minimo. Ultima sonda e ultimo elenco osservato possono riferirsi ad app, account e date diversi. Un nome nel contesto non dimostra l’uso della skill o il caricamento del testo completo.'
         }
       }
     },

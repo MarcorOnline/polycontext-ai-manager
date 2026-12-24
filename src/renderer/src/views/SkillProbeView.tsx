@@ -4,17 +4,19 @@ import { skillMatrix, type SkillMatrix, type SkillRow } from '@shared/skillProbe
 import type { Inventory, ProjectInfo, Settings, SkillObservation, SkillProbeResult } from '@shared/types'
 import type { Ctx } from '../App'
 import { relTime } from '../lib/model'
-import { engines, jobProjects, probeKey as key, type Family, type Job } from '../lib/probe'
+import { probeEngines, jobProjects, probeKey as key, type Family, type Job } from '../lib/probe'
 import { shortPath } from './InventoryView'
 import './skillProbe.css'
 
-const label = { claude: 'Claude', codex: 'Codex' }
+const label = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', copilot: 'GitHub Copilot', cursor: 'Cursor', antigravity: 'Antigravity' }
+const hasProfiles = (f: Family): f is SkillObservation['family'] => f === 'claude' || f === 'codex'
 const installed = tr('Installate', 'Installed')
 const available = tr('Disponibili', 'Available')
 const injected = tr('Iniettate', 'Injected')
 const expected = tr('Previste', 'Expected')
 const errors = {
   missing: tr('CLI assente', 'CLI missing'),
+  untrusted: tr('Progetto non autorizzato in Cursor', 'Project not trusted in Cursor'),
   failed: tr('Lettura fallita', 'Read failed'),
   timeout: tr('Tempo scaduto', 'Timed out'),
   cancelled: tr('Interrotta', 'Stopped'),
@@ -25,7 +27,8 @@ export function SkillProbeView({ ctx }: { ctx: Ctx }) {
   const inv = ctx.inventory!
   const [query, setQuery] = useState(ctx.filter ?? '')
   const [view, setView] = useState(ctx.settings.skillProbe)
-  const { engine } = view
+  const engines = probeEngines(inv, 'all', ctx.settings)
+  const engine = view.engine !== 'all' && engines.includes(view.engine) ? view.engine : 'all'
   const [detail, setDetail] = useState<string>()
   const [confirm, setConfirm] = useState<Job[]>()
   const [unsaved, setUnsaved] = useState('')
@@ -48,7 +51,7 @@ export function SkillProbeView({ ctx }: { ctx: Ctx }) {
   }
 
   const history = useMemo(() => new Map(ctx.usage?.observations?.map((o) => [key(o.cwd, o.family, platform), o])), [ctx.usage, platform])
-  const families = useMemo(() => engines.filter((f) => engine === 'all' || f === engine), [engine])
+  const families = useMemo(() => probeEngines(inv, engine, ctx.settings), [inv, engine, ctx.settings])
   const projects = useMemo(() => {
     const needle = query.trim().toLowerCase()
     const shown = inv.projects.filter((p) => query && query === ctx.filter ? p.path === query : p.path.toLowerCase().includes(needle))
@@ -58,10 +61,15 @@ export function SkillProbeView({ ctx }: { ctx: Ctx }) {
   const jobsFor = (project: ProjectInfo) => families.map((family) => ({ project, family }))
   const jobs = projects.flatMap(jobsFor)
   const profiles = useMemo(() => {
-    const ids = (f: Family) => [...new Set(inv.locations.flatMap((l) => l.account && l.consumers.includes(`orca-${f}`) ? [l.account] : []))]
+    const ids = (f: SkillObservation['family']) => [...new Set(inv.locations.flatMap((l) => l.account && l.consumers.includes(`orca-${f}`) ? [l.account] : []))]
     return { claude: ids('claude'), codex: ids('codex') }
   }, [inv])
-  const account = (f: Family) => profiles[f].includes(view[f]) ? view[f] : ''
+  const account = (f: Family) => hasProfiles(f) && profiles[f].includes(view[f]) ? view[f] : ''
+
+  if (!engines.length) return <p className="muted">{tr(
+    'Per sondare le skill, mostra Claude o Codex oppure abilita la sonda di OpenCode, Cursor, GitHub Copilot o Antigravity in Impostazioni. Puoi comunque misurare i server MCP degli altri strumenti.',
+    'Show Claude or Codex or enable the OpenCode, Cursor, GitHub Copilot or Antigravity probe in Settings to probe skills. You can still measure MCP servers from other tools.'
+  )}</p>
 
   return (
     <div className="stack-sm skill-probe">
@@ -71,31 +79,33 @@ export function SkillProbeView({ ctx }: { ctx: Ctx }) {
           <div><b>{available}</b>{tr('Attive nel catalogo della CLI standard.', 'Enabled in the standard CLI catalog.')}</div>
           <div><b>{injected}</b>{tr('Nomi nel contesto della sessione, anche se mai usati.', 'Names in the session context, even if never used.')}</div>
         </div>
-        <fieldset className="probe-profiles">
-          <legend>{tr('Profili per l’inventario', 'Inventory profiles')}</legend>
-          {families.map((f) => (
-            <label key={f} className={f}>
-              <i className="dot" />
-              {label[f]}
-              <select value={account(f)} onChange={(e) => choose({ [f]: e.target.value })}>
-                <option value="">Desktop</option>
-                {profiles[f].map((id) => <option key={id} value={id} title={id}>Orca · {id.slice(0, 8)}</option>)}
-              </select>
-            </label>
-          ))}
-        </fieldset>
-        <div className="small muted">
-          {tr(
-            'Il profilo cambia solo l’inventario e le previsioni. L’ultima lista registrata per cartella può provenire da un altro account o da Orca. La sonda aggiorna solo il catalogo CLI, senza inviare prompt.',
-            'The profile only changes inventory and estimates. The latest list recorded for a folder may come from another account or Orca. The probe only refreshes the CLI catalog, without sending a prompt.'
-          )}
-        </div>
+        {families.some(hasProfiles) && <>
+          <fieldset className="probe-profiles">
+            <legend>{tr('Profili per l’inventario', 'Inventory profiles')}</legend>
+            {families.filter(hasProfiles).map((f) => (
+              <label key={f} className={f}>
+                <i className="dot" />
+                {label[f]}
+                <select value={account(f)} onChange={(e) => choose({ [f]: e.target.value })}>
+                  <option value="">Desktop</option>
+                  {profiles[f].map((id) => <option key={id} value={id} title={id}>Orca · {id.slice(0, 8)}</option>)}
+                </select>
+              </label>
+            ))}
+          </fieldset>
+          <div className="small muted">
+            {tr(
+              'Il profilo cambia solo l’inventario e le previsioni. L’ultima lista registrata per cartella può provenire da un altro account o da Orca. La sonda aggiorna solo il catalogo CLI, senza inviare prompt.',
+              'The profile only changes inventory and estimates. The latest list recorded for a folder may come from another account or Orca. The probe only refreshes the CLI catalog, without sending a prompt.'
+            )}
+          </div>
+        </>}
       </section>
       <div className="stack-sm">
         <div className="filters">
           <input placeholder={tr('Filtra per percorso…', 'Filter by path…')} value={query} onChange={(e) => setQuery(e.target.value)} />
-          <select aria-label={tr('Motore', 'Engine')} value={engine} onChange={(e) => choose({ engine: e.target.value as typeof engine })}>
-            <option value="all">{tr('Entrambi i motori', 'Both engines')}</option>
+          <select hidden={engines.length < 2} aria-label={tr('Motore', 'Engine')} value={engine} onChange={(e) => choose({ engine: e.target.value as typeof engine })}>
+            <option value="all">{tr('Tutti i motori', 'All engines')}</option>
             {engines.map((f) => <option key={f} value={f}>{label[f]}</option>)}
           </select>
           <button className="btn primary" disabled={!jobs.length || busy} onClick={() => setConfirm(jobs)}>
@@ -160,6 +170,18 @@ export function SkillProbeView({ ctx }: { ctx: Ctx }) {
               'PolyContext avvia le CLI una alla volta con il profilo utente standard, senza aprire una chat. Possono leggere le impostazioni del progetto, usare la rete e aggiornare le cache. Procedi solo per progetti di cui ti fidi.',
               'PolyContext starts each CLI in turn with the standard user profile, without opening a chat. They may read project settings, use the network and update caches. Only continue for projects you trust.'
             )}</p>
+            {confirm.some(j => j.family === 'opencode') && <p><strong>{tr(
+              'OpenCode può eseguire i plugin globali e del progetto con i tuoi permessi.',
+              'OpenCode can run global and project plugins with your permissions.'
+            )}</strong></p>}
+            {confirm.some(j => j.family === 'cursor') && <p>{tr(
+              'Cursor apre una sessione ACP senza prompt solo nei progetti già autorizzati. La sonda confronta i nomi dei comandi con le skill installate.',
+              'Cursor opens a prompt-free ACP session only in trusted projects. The probe matches command names against installed skills.'
+            )}</p>}
+            {confirm.some(j => j.family === 'antigravity') && <p>{tr(
+              'Antigravity apre una sessione ACP senza inviare prompt. La sonda confronta i nomi dei comandi con le skill installate.',
+              'Antigravity opens an ACP session without sending prompts. The probe matches command names against installed skills.'
+            )}</p>}
             <ul className="confirm-list mono">
               {confirm.map(({ project, family }) => <li key={family + project.path}>{label[family]} · {project.path}</li>)}
             </ul>
@@ -191,17 +213,17 @@ const stamp = (t: string) => new Date(t).toLocaleString(locale(), { dateStyle: '
 
 const EngineRow = memo(function EngineRow({ inv, project, family, account, session, cli, days, probing, open, setDetail }: EngineProps) {
   const toggle = () => setDetail(open ? undefined : key(project.path, family, inv.platform))
-  const matrix = useMemo(() => skillMatrix(inv, account ? `orca-${family}` : family, project.path, cli, session, account || undefined),
+  const matrix = useMemo(() => skillMatrix(inv, account && hasProfiles(family) ? `orca-${family}` : family, project.path, cli, session, account || undefined),
     [inv, account, family, project, cli, session])
-  const profile = account ? `Orca · ${label[family]} · ${account.slice(0, 8)}` : `${label[family]} Desktop`
-  const noSession = days ? tr(`Nessuna lista in ${days} gg`, `No list in ${days} days`) : tr('Lettura…', 'Reading…')
+  const profile = !hasProfiles(family) ? label[family] : account ? `Orca · ${label[family]} · ${account.slice(0, 8)}` : `${label[family]} Desktop`
+  const noSession = !hasProfiles(family) ? tr('Non rilevate', 'Not tracked') : days ? tr(`Nessuna lista in ${days} gg`, `No list in ${days} days`) : tr('Lettura…', 'Reading…')
   return (
     <>
       <tr className={`trow probe-row${open ? ' open' : ''}`} data-session={session ? 'yes' : undefined} onClick={toggle}>
         <td>
           <button className="probe-expand" aria-expanded={open} aria-label={`${project.name} · ${label[family]}`}>
             <span className="caret">{open ? '▾' : '▸'}</span>
-            <i className="dot" style={{ background: `var(--${family})` }} />
+            <i className="dot" style={{ background: `var(--${family}, var(--text))` }} />
             {label[family]}
           </button>
         </td>
@@ -220,6 +242,10 @@ const EngineRow = memo(function EngineRow({ inv, project, family, account, sessi
               {cli && <span>CLI · {stamp(cli.t)}{cli.error && ` · ${errors[cli.error]}`}</span>}
               {session && <span>{tr('Sessione', 'Session')} · {stamp(session.t)}{session.partial && ` · ${errors.partial}`}</span>}
             </div>
+            {(family === 'antigravity' || family === 'cursor') && <p className="small">{tr(
+              'La sonda confronta le skill installate con i comandi ACP. Un comando omonimo può dare un falso positivo. Se il nome manca, la disponibilità resta sconosciuta.',
+              'The probe matches installed skills against ACP commands. A command with the same name can give a false positive. Missing names have unknown availability.'
+            )}</p>}
             <Matrix matrix={matrix} />
           </td>
         </tr>

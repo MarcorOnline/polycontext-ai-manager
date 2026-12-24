@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { tr, type LangSetting } from '@shared/i18n'
-import { APP_LABELS, TOOL_APPS, VIDEO_COOKIE_BROWSERS, type CopilotState, type Settings, type UpdateStatus, type VideoCookieBrowser } from '@shared/types'
+import { APP_LABELS, TOOL_CHOICES, VIDEO_COOKIE_BROWSERS, type CopilotState, type Settings, type UpdateStatus, type VideoCookieBrowser } from '@shared/types'
 import { agentSkillLabel, useAgentSkill } from './AgentSkill'
 import type { Ctx } from '../App'
 
@@ -140,28 +140,72 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
         <h2>{tr('Strumenti da mostrare', 'Tools to show')}</h2>
         <p className="muted small">
           {tr(
-            'Togli la spunta agli strumenti che non vuoi gestire, anche se sono installati: spariscono da inventario, progetti, conto del contesto e Poly Bridge. I loro file restano come sono. Claude, Codex e Orca ci sono sempre.',
-            'Clear the tools you don’t want to manage, even if they are installed: they disappear from inventory, projects, context estimates and Poly Bridge. Their files stay as they are. Claude, Codex and Orca are always shown.'
+            'Togli la spunta agli strumenti che non vuoi gestire, anche se sono installati: spariscono da inventario, progetti, conto del contesto e Poly Bridge. I loro file restano come sono. Orca comprende entrambi i profili. La scelta del motore di Poly è indipendente.',
+            'Clear the tools you don’t want to manage, even if they are installed: they disappear from inventory, projects, context estimates and Poly Bridge. Their files stay as they are. Orca includes both profiles. Poly’s engine is selected separately.'
           )}
         </p>
         <div className="form">
-          {TOOL_APPS.map((t) => (
+          {TOOL_CHOICES.map((t) => (
             <label key={t} className="check wide">
               <input
                 type="checkbox"
                 checked={!s.hiddenTools.includes(t)}
                 onChange={(e) => void save({ hiddenTools: e.target.checked ? s.hiddenTools.filter((x) => x !== t) : [...s.hiddenTools, t] })}
               />
-              {APP_LABELS[t]}
-              {!ctx.info.installedTools.includes(t) && <span className="muted small">{tr('non rilevato su questo computer', 'not detected on this computer')}</span>}
+              {t === 'orca' ? 'Orca' : t === 'claude' ? 'Claude' : t === 'codex' ? 'Codex' : APP_LABELS[t]}
+              {t !== 'orca' && t !== 'claude' && t !== 'codex' && !ctx.info.installedTools.includes(t) && <span className="muted small">{tr('non rilevato su questo computer', 'not detected on this computer')}</span>}
             </label>
           ))}
         </div>
-        {s.hiddenTools.includes('opencode') && (
+        {!s.hiddenTools.includes('opencode') && <div className="form">
+          <label className="check wide">
+            <input type="checkbox" checked={s.openCodeProbe} aria-describedby="opencode-warning"
+              onChange={(e) => void save({ openCodeProbe: e.target.checked })} />
+            {tr('Abilita la sonda delle skill di OpenCode', 'Enable the OpenCode skill probe')}
+          </label>
+          <p id="opencode-warning" className="wide small">{tr(
+            'Anche solo per elencare le skill, OpenCode può eseguire i plugin globali e del progetto con i tuoi permessi. Il contatore Sonda può avviarlo in tutti i progetti senza altre conferme. Abilitalo solo se ti fidi di queste cartelle.',
+            'Even when listing skills, OpenCode can run global and project plugins with your permissions. The Probe counter can start it in every project without further confirmation. Enable it only if you trust these folders.'
+          )}</p>
+        </div>}
+        {!s.hiddenTools.includes('copilot') && <div className="form">
+          <label className="check wide">
+            <input type="checkbox" checked={s.copilotProbe} aria-describedby="copilot-warning"
+              onChange={(e) => void save({ copilotProbe: e.target.checked })} />
+            {tr('Abilita la sonda delle skill di GitHub Copilot', 'Enable the GitHub Copilot skill probe')}
+          </label>
+          <p id="copilot-warning" className="wide small">{tr(
+            'Il contatore Sonda può avviare GitHub Copilot CLI in tutti i progetti senza altre conferme. La CLI legge la configurazione locale e può usare la rete. Abilitala solo per progetti di cui ti fidi.',
+            'The Probe counter can start GitHub Copilot CLI in all projects without further confirmation. The CLI reads local configuration and may use the network. Enable it only for projects you trust.'
+          )}</p>
+        </div>}
+        {!s.hiddenTools.includes('cursor') && <div className="form">
+          <label className="check wide">
+            <input type="checkbox" checked={s.cursorProbe} aria-describedby="cursor-warning"
+              onChange={(e) => void save({ cursorProbe: e.target.checked })} />
+            {tr('Abilita la sonda delle skill di Cursor', 'Enable the Cursor skill probe')}
+          </label>
+          <p id="cursor-warning" className="wide small">{tr(
+            'Serve una CLI autenticata. Anche il contatore Sonda può aprire sessioni senza altre conferme nei progetti già autorizzati in Cursor. La CLI può leggere configurazioni e usare la rete. Il confronto per nome con i comandi è parziale.',
+            'Requires a signed-in CLI. The Probe counter can also open sessions without further confirmation in projects already trusted by Cursor. The CLI may read settings and use the network. Matching skills to commands by name gives partial results.'
+          )}</p>
+        </div>}
+        {!s.hiddenTools.includes('antigravity') && <div className="form">
+          <label className="check wide">
+            <input type="checkbox" checked={s.antigravityProbe} aria-describedby="antigravity-warning"
+              onChange={(e) => void save({ antigravityProbe: e.target.checked })} />
+            {tr('Abilita la sonda delle skill di Antigravity', 'Enable the Antigravity skill probe')}
+          </label>
+          <p id="antigravity-warning" className="wide small">{tr(
+            'Il contatore Sonda può aprire una sessione locale di Antigravity in ogni progetto senza altre conferme. La CLI può leggere le configurazioni e usare la rete. Abilitala solo per progetti di cui ti fidi. Il confronto per nome con i comandi è parziale.',
+            'The Probe counter can open a local Antigravity session in every project without further confirmation. The CLI may read settings and use the network. Enable it only for projects you trust. Matching skills to commands by name gives partial results.'
+          )}</p>
+        </div>}
+        {s.hiddenTools.some(t => t === 'opencode' || t === 'claude' || t === 'codex') && (
           <p className="muted small">
             {tr(
-              'I collegamenti e gli hook che Poly Bridge ha già creato per OpenCode restano attivi. Per toglierli, mostra di nuovo OpenCode e usa Scollega in Agenti.',
-              'Links and hooks Poly Bridge already created for OpenCode stay active. To remove them, show OpenCode again and use Unlink in Agents.'
+              'I collegamenti e gli hook che Poly Bridge ha già creato restano attivi. Per toglierli, mostra di nuovo gli strumenti coinvolti e usa Scollega in Agenti.',
+              'Links and hooks Poly Bridge already created stay active. To remove them, show the tools involved again and use Unlink in Agents.'
             )}
           </p>
         )}

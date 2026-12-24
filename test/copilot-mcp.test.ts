@@ -95,6 +95,7 @@ beforeAll(async () => {
     inventory: () => inv,
     skillUsage: async () => usage,
     skillProbes: () => [
+      { family: 'opencode', cwd: repoA(), names: ['demo'], t: '2026-12-10T09:00:00Z' },
       { family: 'claude', cwd: path.join(repoA(), 'sub'), names: ['altra-cartella'], t: '2026-12-10T09:30:00Z' },
       { family: 'claude', cwd: repoA(), names: ['pdf', 'pdf', 'lunga'], t: '2026-12-10T09:00:00Z' },
       { family: 'codex', cwd: repoA(), names: ['solo-cli', 'testo libero', SECRET], error: 'partial', t: '2026-12-10T08:00:00Z' },
@@ -212,7 +213,9 @@ describe('strumenti di lettura del copilota', () => {
     expect(filtered.totali).toEqual(all.totali)
     expect(filtered.gruppi).toMatchObject([{ nomi: ['orca:extra'] }])
     await expect(run('stato_skill', { ...args, progetto: path.join(repoA(), 'sub') })).rejects.toThrow(/panoramica/)
-    await expect(run('stato_skill', { ...args, motore: 'other' })).rejects.toThrow(/codex/)
+    await expect(run('stato_skill', { ...args, motore: 'other' })).rejects.toThrow(/Codex.*OpenCode/)
+    const oc = await run('stato_skill', { ...args, motore: 'opencode' })
+    expect(oc.totali).toMatchObject({ disponibili: 1, iniettate: null })
   })
 
   it('stato_skill segnala fonti mancanti, parziali o con errori senza inventare assenze', async () => {

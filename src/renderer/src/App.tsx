@@ -142,8 +142,8 @@ export function App() {
   const probes = useProbes(info?.platform ?? '', measure)
   const engine = settings?.skillProbe.engine
   const pending = useMemo(
-    () => (inventory && engine && probes.results ? pendingProbes(inventory, profiles, running, probes.results, engine) : undefined),
-    [inventory, profiles, running, probes.results, engine]
+    () => (inventory && engine && probes.results ? pendingProbes(inventory, profiles, running, probes.results, engine, settings) : undefined),
+    [inventory, profiles, running, probes.results, engine, settings]
   )
   const atStart = info?.assistantAtStart ?? false
   const goto = useCallback((t: Tab, f?: string) => {
@@ -355,7 +355,7 @@ function ProbeButton({ probes, pending, onRun }: { probes: Probes; pending?: Pen
   let title = probes.stopping ? tr('Interruzione in corso…', 'Stopping…') : tr(`Interrompi la sonda (ne mancano ${n})`, `Stop the probe (${n} left)`)
   if (!running && pending) {
     const names = [...new Set(pending.servers.values())]
-    const clis = engines.filter((f) => pending.jobs.some((j) => j.family === f)).map((f) => (f === 'claude' ? 'Claude Code' : 'Codex'))
+    const clis = engines.filter((f) => pending.jobs.some((j) => j.family === f)).map((f) => (f === 'claude' ? 'Claude Code' : f === 'opencode' ? 'OpenCode' : f === 'copilot' ? 'GitHub Copilot' : f === 'cursor' ? 'Cursor' : f === 'antigravity' ? 'Antigravity' : 'Codex'))
     const starts = [...clis, ...(names.length ? [tr('i server MCP', 'the MCP servers')] : [])]
     title = tr('Sonda tutti: ', 'Probe all: ') + probeCount(pending.jobs, pending.servers.size) + '.\n' +
       tr(`Avvia subito ${starts.join(' e ')}. Usalo solo se ti fidi di queste cartelle.`, `Immediately starts ${starts.join(' and ')}. Only use it if you trust these folders.`) +

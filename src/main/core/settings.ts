@@ -3,7 +3,7 @@ import { DEFAULT_NATIVE } from './native'
 import os from 'node:os'
 import path from 'node:path'
 import { LANG_SETTINGS } from '@shared/i18n'
-import { COPILOT_EFFORTS, COPILOT_ENGINES, DEFAULT_EXCLUDES, TOOL_APPS, VIDEO_COOKIE_BROWSERS, type CopilotEffort, type CopilotEngine, type Settings } from '@shared/types'
+import { isProbeEngine, COPILOT_EFFORTS, COPILOT_ENGINES, DEFAULT_EXCLUDES, TOOL_CHOICES, VIDEO_COOKIE_BROWSERS, type CopilotEffort, type CopilotEngine, type Settings } from '@shared/types'
 
 export const DEFAULT_SETTINGS: Settings = {
   native: DEFAULT_NATIVE,
@@ -11,6 +11,10 @@ export const DEFAULT_SETTINGS: Settings = {
   projectRoots: [],
   excludeDirs: DEFAULT_EXCLUDES,
   hiddenTools: [],
+  openCodeProbe: false,
+  copilotProbe: false,
+  cursorProbe: false,
+  antigravityProbe: false,
   maxDepth: 6,
   scanIntervalMin: 30,
   autostart: true,
@@ -37,6 +41,7 @@ function sanitize(raw: Settings): Settings {
   const effort = COPILOT_EFFORTS.includes(s.copilot.effort as CopilotEffort) ? s.copilot.effort : null
   const text = (v: unknown) => (typeof v === 'string' ? v : '')
   const uniq = (xs: string[]) => [...new Map(xs.filter(Boolean).map((x) => [process.platform === 'win32' ? x.toLowerCase() : x, x.trim()])).values()]
+  const hiddenTools = Array.isArray(s.hiddenTools) ? TOOL_CHOICES.filter((t) => s.hiddenTools.includes(t)) : []
   return {
     ...s,
     native: Array.isArray(s.native) ? s.native.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()) : DEFAULT_NATIVE,
@@ -49,7 +54,7 @@ function sanitize(raw: Settings): Settings {
     ssotPath: path.resolve(s.ssotPath || DEFAULT_SETTINGS.ssotPath),
     projectRoots: uniq(s.projectRoots.map((r) => path.resolve(r))),
     excludeDirs: uniq(s.excludeDirs),
-    hiddenTools: Array.isArray(s.hiddenTools) ? TOOL_APPS.filter((t) => s.hiddenTools.includes(t)) : [],
+    hiddenTools,
     maxDepth: clamp(s.maxDepth, 1, 12, DEFAULT_SETTINGS.maxDepth),
     scanIntervalMin: clamp(s.scanIntervalMin, 5, 1440, DEFAULT_SETTINGS.scanIntervalMin),
     autostartDelaySec: clamp(s.autostartDelaySec, 0, 1800, DEFAULT_SETTINGS.autostartDelaySec),
@@ -62,8 +67,12 @@ function sanitize(raw: Settings): Settings {
       agentSkill: s.scout?.agentSkill !== false,
       agentSkillOffered: s.scout?.agentSkillOffered === true
     },
+    cursorProbe: s.cursorProbe === true && !hiddenTools.includes('cursor'),
+    antigravityProbe: s.antigravityProbe === true && !hiddenTools.includes('antigravity'),
+    copilotProbe: s.copilotProbe === true && !hiddenTools.includes('copilot'),
+    openCodeProbe: s.openCodeProbe === true && !hiddenTools.includes('opencode'),
     skillProbe: {
-      engine: s.skillProbe?.engine === 'claude' || s.skillProbe?.engine === 'codex' ? s.skillProbe.engine : 'all',
+      engine: isProbeEngine(s.skillProbe?.engine) ? s.skillProbe.engine : 'all',
       claude: text(s.skillProbe?.claude),
       codex: text(s.skillProbe?.codex)
     },

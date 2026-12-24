@@ -24,11 +24,17 @@ export const APP_LABELS: Record<AppId, string> = {
   antigravity: 'Antigravity'
 }
 export const TOOL_APPS: ToolAppId[] = ['opencode', 'cursor', 'copilot', 'antigravity']
+export type ToolChoice = 'claude' | 'codex' | 'orca' | ToolAppId
+export const TOOL_CHOICES: ToolChoice[] = ['claude', 'codex', 'orca', ...TOOL_APPS]
+export const toolChoice = (a: AppId): ToolChoice => a === 'orca-claude' || a === 'orca-codex' ? 'orca' : a
+export function bridgeAvailable(target: BridgeTarget, hidden: ToolChoice[]) {
+  return !hidden.includes(target) && (['claude', 'codex'] as const).some(a => a !== target && !hidden.includes(a))
+}
 export const ALL_APPS: AppId[] = ['claude', 'codex', 'orca-claude', 'orca-codex', ...TOOL_APPS]
 export const isToolApp = (a: AppId): a is ToolAppId => (TOOL_APPS as AppId[]).includes(a)
-/** Le app da mostrare: le quattro di sempre, più gli strumenti installati (con almeno una location nell'inventario). */
-export const presentApps = (inv: { locations: { consumers: AppId[] }[] }): AppId[] =>
-  ALL_APPS.filter((a) => !isToolApp(a) || inv.locations.some((l) => l.consumers.includes(a)))
+/** Le app da mostrare: quelle selezionate, con rilevamento delle integrazioni aggiuntive. */
+export const presentApps = (inv: { hiddenTools?: ToolChoice[]; locations: { consumers: AppId[] }[] }): AppId[] =>
+  ALL_APPS.filter((a) => !inv.hiddenTools?.includes(toolChoice(a)) && (!isToolApp(a) || inv.locations.some((l) => l.consumers.includes(a))))
 
 export type Level = 'machine' | 'user' | 'project'
 export type ItemKind = 'skill' | 'mcp' | 'instructions' | 'plugin'
@@ -177,7 +183,6 @@ export interface McpUse {
 
 /** Una lista di nomi per motore e cartella. Una voce non implica l'invocazione della skill. */
 interface SkillList {
-  family: SkillUse['family']
   cwd: string
   t: string
   names: string[]
@@ -185,13 +190,18 @@ interface SkillList {
 
 /** Elenco registrato nel contesto della sessione, senza testo o percorsi delle skill. */
 export interface SkillObservation extends SkillList {
+  family: SkillUse['family']
   origins?: Partial<Record<string, 'curated' | 'orca'>>
   partial?: boolean
 }
 
+export const PROBE_ENGINES = ['claude', 'codex', 'opencode', 'copilot', 'antigravity', 'cursor'] as const
+export const isProbeEngine = (value: unknown): value is SkillProbeResult['family'] => PROBE_ENGINES.some(f => f === value)
+
 /** Catalogo CLI, rilevato senza un turno del modello. */
 export interface SkillProbeResult extends SkillList {
-  error?: 'missing' | 'timeout' | 'failed' | 'cancelled' | 'partial'
+  family: typeof PROBE_ENGINES[number]
+  error?: 'untrusted' | 'missing' | 'timeout' | 'failed' | 'cancelled' | 'partial'
 }
 
 export interface SkillUsage {
@@ -300,6 +310,7 @@ export interface ScanIssue {
 }
 
 export interface Inventory {
+  hiddenTools?: ToolChoice[]
   scannedAt: string
   durationMs: number
   platform: string
@@ -347,7 +358,7 @@ export interface Settings {
   projectRoots: string[]
   excludeDirs: string[]
   /** Strumenti installati ma nascosti: la scansione li tratta come non installati. Le loro cartelle restano protette dalle scritture. */
-  hiddenTools: ToolAppId[]
+  hiddenTools: ToolChoice[]
   maxDepth: number
   scanIntervalMin: number
   autostart: boolean
@@ -366,12 +377,16 @@ export interface Settings {
   language: LangSetting
   /** Valutatore di skill. */
   scout: ScoutSettings
+  openCodeProbe: boolean
+  copilotProbe: boolean
+  cursorProbe: boolean
+  antigravityProbe: boolean
   /** Le tendine di Sonda → Skill, come le ha lasciate l'utente. */
   skillProbe: SkillProbeView
 }
 
 export interface SkillProbeView {
-  engine: 'all' | 'claude' | 'codex'
+  engine: 'all' | SkillProbeResult['family']
   /** Profilo Orca scelto per l'inventario: vuoto, l'app Desktop. */
   claude: string
   codex: string

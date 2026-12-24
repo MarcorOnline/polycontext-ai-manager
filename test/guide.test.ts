@@ -57,7 +57,33 @@ describe('contatore della Sonda', () => {
   const read = (cwd: string, family: 'claude' | 'codex', error?: SkillProbeResult['error']): [string, SkillProbeResult] =>
     [probeKey(cwd, family, 'win32'), { cwd, family, names: [], t: '', error }]
 
+  it('include OpenCode e Copilot solo se rilevati, visibili e autorizzati', () => {
+    const oc: Inventory = { ...full, hiddenTools: ['claude', 'codex'], locations: [{ consumers: ['opencode'] } as Inventory['locations'][number]] }
+    const jobs = (i: Inventory, enabled = false) => pendingProbes(i, profiles, new Set(), new Map(), 'all', { openCodeProbe: enabled, copilotProbe: false }).jobs.map(j => j.family)
+    const gh: Inventory = { ...oc, locations: [{ consumers: ['copilot'] } as Inventory['locations'][number]] }
+    expect(jobs(gh, true)).toEqual([])
+    const options = { openCodeProbe: false, copilotProbe: true }
+    expect(pendingProbes(gh, profiles, new Set(), new Map(), 'all', options).jobs.map(j => j.family)).toEqual(['copilot', 'copilot'])
+    const cursor: Inventory = { ...oc, locations: [{ consumers: ['cursor'] } as Inventory['locations'][number]] }
+    const cursorJobs = (i: Inventory, cursorProbe = false) => pendingProbes(i, profiles, new Set(), new Map(), 'all', { cursorProbe }).jobs
+    expect(cursorJobs(cursor)).toEqual([])
+    expect(cursorJobs(cursor, true).map(j => j.family)).toEqual(['cursor', 'cursor'])
+    expect(cursorJobs({ ...cursor, hiddenTools: ['claude', 'codex', 'cursor'] }, true)).toEqual([])
+    const agy: Inventory = { ...oc, locations: [{ consumers: ['antigravity'] } as Inventory['locations'][number]] }
+    const agyJobs = (i: Inventory, antigravityProbe = false) => pendingProbes(i, profiles, new Set(), new Map(), 'all', { antigravityProbe }).jobs
+    expect(agyJobs(agy)).toEqual([])
+    expect(agyJobs(agy, true).map(j => j.family)).toEqual(['antigravity', 'antigravity'])
+    expect(agyJobs({ ...agy, hiddenTools: ['claude', 'codex', 'antigravity'] }, true)).toEqual([])
+    expect(jobs(oc)).toEqual([])
+    expect(jobs(oc, true)).toEqual(['opencode', 'opencode'])
+    expect(jobs({ ...oc, locations: [] }, true)).toEqual([])
+    expect(jobs({ ...oc, hiddenTools: ['claude', 'codex', 'opencode'] }, true)).toEqual([])
+  })
+
   it('conta un progetto una volta e lascia fuori server spenti, misurati, falliti, in corso e override', () => {
+    const filtered = { ...full, hiddenTools: ['claude' as const] }
+    expect(pendingProbes(filtered, profiles, new Set(), new Map(), 'claude').jobs.map(j => j.family)).toEqual(['codex', 'codex'])
+    expect(pendingProbes({ ...full, hiddenTools: ['claude', 'codex'] }, profiles, new Set(), new Map(), 'all').jobs).toEqual([])
     const p = pendingProbes(full, profiles, new Set(['busy']), new Map(), 'all')
     expect([...p.servers.keys()]).toEqual(['wait'])
     expect(p.jobs).toHaveLength(4)

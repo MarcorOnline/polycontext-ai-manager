@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { USER_SKILL_OFF, type AppId, type ToolAppId, type DriftNote, type Instance, type Inventory, type Location, type McpServerDef, type ProjectInfo, type ProjectOverride, type ScanPhase } from '@shared/types'
+import { toolChoice, type ToolChoice, USER_SKILL_OFF, type AppId, type ToolAppId, type DriftNote, type Instance, type Inventory, type Location, type McpServerDef, type ProjectInfo, type ProjectOverride, type ScanPhase } from '@shared/types'
 import { exists, isDir, listDirs, normalize, readJson, readJsonc, readText, realPath } from '../core/fsutil'
 import { resolvePaths, type ResolvedPaths } from '../paths/resolver'
 import { appBudget, pluginOffReason } from '@shared/budget'
@@ -16,7 +16,7 @@ export interface ScanOptions {
   excludeDirs: string[]
   maxDepth: number
   /** Strumenti da trattare come non installati, solo per l'inventario: i percorsi risolti (e le cartelle protette) non cambiano. */
-  hiddenTools?: ToolAppId[]
+  hiddenTools?: ToolChoice[]
   /** Limite di sicurezza sul numero di cartelle visitate. */
   maxDirs?: number
   /** Avvisa a ogni fase (per Poly, la mascotte): solo nomi di fase e cartelle root. */
@@ -51,7 +51,11 @@ type OrcaState = { file: string; state: ClaudeStateJson }
 
 export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<ScanResult> {
   const t0 = Date.now()
-  const P = paths ?? (await resolvePaths())
+  const hidden = opts.hiddenTools ?? []
+  const resolved = paths ?? (await resolvePaths())
+  const P = hidden.includes('orca') ? { ...resolved, orca: { claudeHomes: [], codexHomes: [] } } : resolved
+  const claude = !hidden.includes('claude')
+  const codex = !hidden.includes('codex')
   const c = new Collector(P.home)
   const drift: DriftNote[] = []
   const phase = (p: ScanPhase) => {
@@ -63,7 +67,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
   }
 
   // ---------------- Livello macchina ----------------
-  phase({ step: 'claude' })
+  if (claude) phase({ step: 'claude' })
   for (const dir of P.machine.claudeManaged) {
     const loc = c.location(`machine:claude:${dir}`, tr('Claude Code · policy gestite', 'Claude Code · managed policies'), 'machine', dir, ['claude', 'orca-claude'], true)
     c.mcp(parseClaudeMcpMap(await readJson(path.join(dir, 'managed-mcp.json'))), loc)
@@ -82,15 +86,15 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
 
   // ---------------- Livello utente ----------------
   // Claude Desktop (chat): mcpServers ed estensioni installate
-  for (const cfg of P.claude.desktopConfigs) {
+  for (const cfg of claude ? P.claude.desktopConfigs : []) {
     const variant = /claude-3p/i.test(cfg) ? ' (3p)' : ''
     const loc = c.location(`user:claude-desktop:${cfg}`, `Claude Desktop${variant} · claude_desktop_config.json`, 'user', cfg, ['claude'])
     c.mcp(parseClaudeMcpMap(await readJson(cfg)), loc)
   }
-  for (const dataDir of P.claude.desktopDataDirs) await scanDesktopExtensions(c, dataDir)
+  for (const dataDir of claude ? P.claude.desktopDataDirs : []) await scanDesktopExtensions(c, dataDir)
 
   // Claude Code (~/.claude) e le home Claude gestite da Orca: stessa struttura, consumatori diversi.
-  const claudeState = (await readJson<ClaudeStateJson>(P.claude.stateJson)) ?? {}
+  const claudeState = claude ? (await readJson<ClaudeStateJson>(P.claude.stateJson)) ?? {} : {}
   // Il .claude.json di ogni profilo Orca: lì finiscono i server spenti dal pannello /mcp della chat di Orca.
   const orcaStates: OrcaState[] = []
   for (const h of P.orca.claudeHomes) {
@@ -100,30 +104,32 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
   }
   // Altri strumenti installati che leggono le cartelle di Claude e Codex (sola lettura, vedi scanTools).
   const T: ToolDirs = { ...P.tools }
-  for (const t of opts.hiddenTools ?? []) delete T[t]
+  for (const t of hidden) if (t !== 'claude' && t !== 'codex' && t !== 'orca') delete T[t]
   const tools = (...ids: ToolAppId[]): AppId[] => ids.filter((t) => T[t])
   // OpenCode legge ~/.claude/CLAUDE.md solo se manca il suo AGENTS.md globale (documentazione di OpenCode, non verificato).
   const opencodeAgents = T.opencode ? await exists(path.join(T.opencode, 'AGENTS.md')) : true
-  const mainClaude = await scanClaudeHome(c, P.claude.home, P.claude.stateJson, 'claude', 'Claude', false, undefined, {
-    skills: tools('opencode', 'cursor'),
-    instructions: opencodeAgents ? [] : tools('opencode')
-  })
+  const mainClaude: ClaudeHomeScan = !claude && !T.cursor && !T.opencode
+    ? { home: P.claude.home, userMcp: [], pluginIds: new Map() }
+    : await scanClaudeHome(c, P.claude.home, P.claude.stateJson, 'claude', 'Claude', false, undefined, {
+        skills: tools('opencode', 'cursor'),
+        instructions: opencodeAgents ? [] : tools('opencode')
+      })
   if (P.orca.claudeHomes.length || P.orca.codexHomes.length) phase({ step: 'orca' })
   for (const h of P.orca.claudeHomes) {
     const id = orcaAccount(h)
     const orca = await scanClaudeHome(c, h, path.join(h, '.claude.json'), 'orca-claude', tr(`Orca · Claude (profilo ${id.slice(0, 8)})`, `Orca · Claude (profile ${id.slice(0, 8)})`), true, id)
-    drift.push(...compareClaudeHomes(mainClaude, orca))
+    if (claude) drift.push(...compareClaudeHomes(mainClaude, orca))
   }
 
   // Codex (~/.codex) e le home Codex di Orca (una per account)
-  phase({ step: 'codex' })
-  const mainCodex = await scanCodexHome(c, P.codex.home, 'codex', 'Codex', false, undefined, tools('cursor'))
+  if (codex) phase({ step: 'codex' })
+  const mainCodex: CodexHomeScan = !codex && !T.cursor ? { home: P.codex.home } : await scanCodexHome(c, P.codex.home, 'codex', 'Codex', false, undefined, tools('cursor'))
   const agentsLoc = c.location('user:agents:skills', '~/.agents/skills', 'user', P.codex.agentsSkills, ['codex', 'orca-codex', ...tools('opencode', 'cursor', 'copilot', 'antigravity')])
-  await c.skillsDir(P.codex.agentsSkills, agentsLoc, { toggles: mainCodex.cfg?.skillToggles })
+  if (codex || !hidden.includes('orca') || Object.keys(T).length) await c.skillsDir(P.codex.agentsSkills, agentsLoc, { toggles: codex ? mainCodex.cfg?.skillToggles : undefined })
   for (const h of P.orca.codexHomes) {
     const id = orcaAccount(h)
     const orcaCodex = await scanCodexHome(c, h, 'orca-codex', `Orca · Codex (account ${id.slice(0, 8)})`, true, id)
-    drift.push(...compareCodexHomes(mainCodex, orcaCodex))
+    if (codex) drift.push(...compareCodexHomes(mainCodex, orcaCodex))
   }
 
   if (Object.keys(T).length) {
@@ -184,7 +190,27 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     if (proj) proj.locationIds.push(loc.id)
   }
 
+  // Le cartelle condivise restano visibili per gli altri client che le leggono.
+  if (hidden.length) {
+    const visible = (app: AppId) => !hidden.includes(toolChoice(app))
+    for (const loc of c.locations.values()) {
+      loc.consumers = loc.consumers.filter(visible)
+      if (!loc.consumers.length) c.locations.delete(loc.id)
+    }
+    c.instances = c.instances.filter(i => c.locations.has(i.locationId))
+    const hashes = new Set(c.instances.map(i => i.mcpConfigHash))
+    for (const hash of c.mcpDefs.keys()) if (!hashes.has(hash)) c.mcpDefs.delete(hash)
+    for (const p of projects) {
+      p.locationIds = p.locationIds.filter(id => c.locations.has(id))
+      if (p.overrides) p.overrides = p.overrides.filter(o => {
+        o.apps = o.apps.filter(visible)
+        return o.apps.length
+      })
+    }
+  }
+
   const inventory: Inventory = {
+    hiddenTools: hidden,
     scannedAt: new Date().toISOString(),
     durationMs: Date.now() - t0,
     platform: P.platform,

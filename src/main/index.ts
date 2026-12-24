@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron'
+import { isProbeEngine } from '@shared/types'
 import type { BridgeTarget, AdoptRequest, CopilotImageInput, PluginScope, ScopeChange, Settings, ToolAppId, UninstallRequest } from '@shared/types'
 import trayIconPath from '../../resources/tray.png?asset'
 import appIconPath from '../../resources/icon.png?asset'
@@ -344,7 +345,16 @@ function registerIpc(): void {
   ipcMain.handle('scan:now', () => service.scanNow())
   ipcMain.handle('profiles:get', () => service.getProfiles())
   ipcMain.handle('probe:get', () => service.skillProbes.results())
-  ipcMain.handle('probe:run', (_e, project: unknown, family: unknown) => service.skillProbes.run(project, family))
+  ipcMain.handle('probe:run', (_e, project: unknown, family: unknown) => {
+    const { hiddenTools, openCodeProbe, copilotProbe, cursorProbe, antigravityProbe } = service.settings.get()
+    if (family === 'opencode' && !openCodeProbe) throw new Error('OpenCode probe disabled')
+    if (family === 'copilot' && !copilotProbe) throw new Error('GitHub Copilot probe disabled')
+    if (family === 'cursor' && !cursorProbe) throw new Error('Cursor probe disabled')
+    if (family === 'antigravity' && !antigravityProbe) throw new Error('Antigravity probe disabled')
+    if (isProbeEngine(family) && hiddenTools.includes(family))
+      throw new Error(tr('Motore nascosto nelle impostazioni', 'Engine hidden in settings'))
+    return service.skillProbes.run(project, family)
+  })
   ipcMain.handle('probe:cancel', () => service.skillProbes.cancel())
   ipcMain.handle('usage:skills', () => service.getSkillUsage())
   ipcMain.handle('rules:suggestions', () => service.getSuggestions())

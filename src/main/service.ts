@@ -12,6 +12,7 @@ import { SettingsStore } from './core/settings'
 import type { Diagnostics } from './core/diagnostics'
 import { setClaudeEstimateFactor } from './core/tokens'
 import { ProfileCache } from './profiler/cache'
+import { skillMatrix } from '@shared/skillProbe'
 import { probeCatalog, SkillProbes } from './profiler/skillProbe'
 import { profileServer } from './profiler/mcpProfiler'
 import { resolvePaths, transcriptDirs } from './paths/resolver'
@@ -75,7 +76,12 @@ export class AppService extends EventEmitter<ServiceEvents> {
     super()
     this.settings = new SettingsStore(path.join(userData, 'settings.json'))
     this.profiles = new ProfileCache(path.join(userData, 'mcp-profile-cache.json'))
-    this.skillProbes = new SkillProbes(() => this.inventory?.projects.map((p) => p.path) ?? [], probeCatalog, path.join(userData, 'skill-probe-cache.json'))
+    this.skillProbes = new SkillProbes(() => this.inventory?.projects.map((p) => p.path) ?? [], (cwd, family, signal) => {
+      if ((family !== 'antigravity' && family !== 'cursor') || !this.inventory) return probeCatalog(cwd, family, signal)
+      const { rows } = skillMatrix(this.inventory, family, cwd)
+      const known = new Set(rows.filter(r => r.installed).map(r => r.name.toLowerCase()))
+      return probeCatalog(cwd, family, signal, undefined, undefined, known)
+    }, path.join(userData, 'skill-probe-cache.json'))
     this.sync = new SyncEngine({
       userData,
       diagnostics: opts.diagnostics,
@@ -466,8 +472,6 @@ export class AppService extends EventEmitter<ServiceEvents> {
   private copilotPlan(req: CopilotPlanRequest, refresh = false): Promise<SyncPlan> {
     switch (req.kind) {
       case 'references':
-        if (req.target === 'opencode' && !req.remove && this.settings.get().hiddenTools.includes('opencode'))
-          throw new Error(tr('OpenCode è nascosto in Impostazioni → Strumenti da mostrare.', 'OpenCode is hidden in Settings → Tools to show.'))
         return this.sync.planReferences(req.repo, req.only, req.remove, req.target)
       case 'scope':
         return this.sync.planScope(req.changes)

@@ -41,7 +41,7 @@ import type {
   UninstallRequest,
   EditOp
 } from '@shared/types'
-import { BRIDGE_ROUTES, CODEX_BUNDLED_KEY } from '@shared/types'
+import { bridgeAvailable, BRIDGE_ROUTES, CODEX_BUNDLED_KEY } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { defaultChecks } from '@shared/plans'
 import { exists, expandHome, isDir, normalize, readText } from '../core/fsutil'
@@ -1017,7 +1017,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
 
   private async referenceChanges(c: Ctx, { repo, only, remove, target, sourceIds }: NonNullable<PlanRecord['references']>) {
     await this.checkReferenceRepo(c, repo)
-    return references(c.paths, this.opts.userData, repo, target, this.opts.getProbes?.() ?? [], Object.keys(c.manifest.skills), only, remove, this.opts.getProfiles?.() ?? [], this.opts.getSettings().native, sourceIds)
+    const { native, hiddenTools } = this.opts.getSettings()
+    if (!remove && !bridgeAvailable(target, hiddenTools))
+      throw new Error(tr('Direzione nascosta nelle impostazioni', 'Direction hidden in settings'))
+    return references(c.paths, this.opts.userData, repo, target, this.opts.getProbes?.() ?? [], Object.keys(c.manifest.skills), only, remove, this.opts.getProfiles?.() ?? [], native, sourceIds, hiddenTools)
   }
 
   planReferences(repo: string, only?: string[], remove = false, target: BridgeTarget = 'codex', sourceIds?: string[]): Promise<SyncPlan> {

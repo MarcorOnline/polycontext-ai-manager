@@ -39,13 +39,23 @@ describe('strumenti nascosti', () => {
     expect((await store.load()).hiddenTools).toEqual([])
     await store.update({ hiddenTools: ['cursor', 'opencode', 'cursor'] })
     expect((await new SettingsStore(file).load()).hiddenTools).toEqual(['opencode', 'cursor'])
-    // Claude, Codex e Orca non si nascondono.
-    expect((await new SettingsStore(await fileWith({ hiddenTools: ['claude', 'orca-codex', 'x', 'copilot'] })).load()).hiddenTools).toEqual(['copilot'])
+    // Orca è una scelta unica per entrambi i profili.
+    expect((await new SettingsStore(await fileWith({ hiddenTools: ['claude', 'codex', 'orca', 'orca-codex', 'x', 'copilot'] })).load()).hiddenTools).toEqual(['claude', 'codex', 'orca', 'copilot'])
     expect((await new SettingsStore(await fileWith({ hiddenTools: 'cursor' })).load()).hiddenTools).toEqual([])
   })
 })
 
 describe('tendine di Sonda → Skill', () => {
+  it.each([['opencode', 'openCodeProbe'], ['copilot', 'copilotProbe'], ['cursor', 'cursorProbe'], ['antigravity', 'antigravityProbe']] as const)('richiede il consenso per %s e lo revoca quando viene nascosto', async (tool, key) => {
+    const file = await fileWith({ [key]: 'true' })
+    const store = new SettingsStore(file)
+    expect((await store.load())[key]).toBe(false)
+    await store.update({ [key]: true })
+    expect((await new SettingsStore(file).load())[key]).toBe(true)
+    await store.update({ hiddenTools: [tool] })
+    expect((await store.update({ hiddenTools: [] })).next[key]).toBe(false)
+  })
+
   it('ricordano la scelta e ripartono dai default se il file è vecchio o rovinato', async () => {
     const file = await fileWith({ onboarded: true })
     const store = new SettingsStore(file)

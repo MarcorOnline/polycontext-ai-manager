@@ -227,6 +227,11 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   await shot('01b-valutatore')
   await click('.nav', tr('Impostazioni', 'Settings'))
   await wait(300)
+  await win.webContents.executeJavaScript(
+    `[...document.querySelectorAll('h2')].find(h => h.textContent === ${JSON.stringify(tr('Strumenti da mostrare', 'Tools to show'))})?.scrollIntoView()`
+  )
+  await wait(300)
+  await shot('06a-impostazioni-strumenti')
   // Impostazioni: il riquadro del valutatore di skill, più in basso.
   await win.webContents.executeJavaScript(
     `[...document.querySelectorAll('h2')].find((h) => h.textContent === ${JSON.stringify(tr('Valutatore di skill', 'Skill evaluator'))})?.scrollIntoView({ block: 'start' })`

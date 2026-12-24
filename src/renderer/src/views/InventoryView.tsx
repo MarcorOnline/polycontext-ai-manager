@@ -1,7 +1,7 @@
 import { NativeAction } from './NativeAction'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { tr } from '@shared/i18n'
-import { APP_LABELS, presentApps, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location } from '@shared/types'
+import { APP_LABELS, bridgeAvailable, presentApps, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location } from '@shared/types'
 import type { Ctx } from '../App'
 import { useInventoryPlan } from './useInventoryPlan'
 import { activeText, entityCopies, entityWeight, fmtTokens, instanceWeight, instMap, KIND_LABEL, locMap, mcpUseCounts, mcpUseOf, reasonText, relTime, skillUseCounts, STATUS_LABEL, usageName } from '../lib/model'
@@ -228,7 +228,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       const on = !!item.destinations?.some(t => (t === 'claude' || t === 'mcp-claude' ? 'claude' : 'codex') === a)
                       cell = control(on, on ? tr('Rimuovi destinazione', 'Remove destination') : tr('Aggiungi destinazione', 'Add destination'),
                         () => action.preview(() => window.api.planTarget(item.key, a, !on)))
-                    } else if (skills.length && (a === 'codex' || a === 'opencode')) {
+                    } else if (skills.length && (a === 'codex' || a === 'opencode') && bridgeAvailable(a, ctx.settings.hiddenTools)) {
                       const linked = skills.filter(i => refs.some(r => r.referenceTo === i.id && locs.get(r.locationId)?.consumers[0] === a))
                       const on = linked.length === skills.length
                       const chosen = skills.filter(i => on || !linked.includes(i))

@@ -1,7 +1,7 @@
 import { appBudget } from './budget'
 import type { Instance, Inventory, SkillObservation, SkillProbeResult } from './types'
 
-type ProbeApp = 'claude' | 'codex' | 'orca-claude' | 'orca-codex'
+type ProbeApp = SkillProbeResult['family'] | 'orca-claude' | 'orca-codex'
 
 /** Ogni colonna risponde solo della propria fonte. null = nessuna prova, anche per liste parziali. */
 export interface SkillRow {
@@ -38,7 +38,7 @@ export function projectKey(path: string, platform: string): string {
 export function skillMatrix(
   inv: Inventory, app: ProbeApp, project: string, cli?: SkillProbeResult, session?: SkillObservation, account?: string
 ): SkillMatrix {
-  const family = app.endsWith('claude') ? 'claude' : 'codex'
+  const family = app === 'orca-claude' ? 'claude' : app === 'orca-codex' ? 'codex' : app
   const dir = (path: string) => projectKey(path, inv.platform)
   const cwd = dir(project)
   if (cli && (cli.family !== family || dir(cli.cwd) !== cwd || (cli.error && cli.error !== 'partial'))) cli = undefined
