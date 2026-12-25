@@ -4,6 +4,7 @@ import path from 'node:path'
 import type { ExtraResult, ExtraTool, ScoutTools, AdoptCandidate, CopilotEvent, CopilotPlanRequest, CopilotSignal, InstallRequest, ScoutRisk, ScoutSkill, SyncApplyResult, SyncPlan, Inventory, McpProfileResult, McpServerDef, ProfileProgress, Rule, ScanPhase, ScanStatus, Settings, SkillUsage, SuggestionsResult } from '@shared/types'
 import { copilotWorkDir, createCopilot, type Copilot, type CopilotDeps } from './copilot/chat'
 import { claudeEnv, findClaude, runClaudeCommand } from './copilot/claudeCode'
+import { approvalOps, ClaudeMcp } from './mcp/claudeMcp'
 import { startCopilotMcp, type CopilotMcp } from './copilot/mcpServer'
 import { analysisPrompt, computeSignal, readLastAnalysis, writeLastAnalysis } from './copilot/signal'
 import { copilotTools, type CopilotSource } from './copilot/tools'
@@ -33,6 +34,7 @@ import { SyncEngine, type InstallItem } from './sync/engine'
 import { loadManifest } from './sync/store'
 import { collectSkillUsage, emptyUsageCache, type UsageCache } from './usage/skillUsage'
 import { pickLang, setLang, tr } from '@shared/i18n'
+import { claudeMcpTarget, type ClaudeMcpReport } from '@shared/claudeMcp'
 
 /** Finestra dell'uso delle skill. */
 
@@ -43,6 +45,7 @@ export interface ServiceEvents {
   profileProgress: [ProfileProgress]
   skillUsage: [SkillUsage]
   copilot: [CopilotEvent]
+  claudeMcp: [ClaudeMcpReport]
 }
 
 /** Stato applicativo del main process: settings, ultima scansione, scheduler e coda del profiler. */
@@ -54,6 +57,10 @@ export class AppService extends EventEmitter<ServiceEvents> {
   readonly copilot: Copilot
   /** Valutatore di skill: quarantena delle skill scaricate (userData/scout). */
   readonly scout: Scout
+  /** Stato e accesso dei server MCP in Claude Code. */
+  readonly claudeMcp: ClaudeMcp
+  /** Piani di approvazione in anteprima: applicati, lo stato di quel server si rilegge. */
+  private approvals = new Map<string, string>()
   private mcp?: Promise<CopilotMcp>
   private inventory: Inventory | null = null
   private mcpDefs = new Map<string, McpServerDef>()
@@ -73,7 +80,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
   /** copilot: in sviluppo, motore finto al posto di Claude Code (snapshot della UI). */
   constructor(
     private userData: string,
-    private opts: { version: string; diagnostics?: Diagnostics; copilot?: Partial<CopilotDeps>; systemLanguages?: string[] } = { version: '0.0.0' }
+    private opts: { version: string; diagnostics?: Diagnostics; copilot?: Partial<CopilotDeps>; systemLanguages?: string[]; confirmMcp?: (where: string, commands: string[]) => Promise<boolean>; openUrl?: (url: string) => Promise<void> } = { version: '0.0.0' }
   ) {
     super()
     this.settings = new SettingsStore(path.join(userData, 'settings.json'))
@@ -96,6 +103,17 @@ export class AppService extends EventEmitter<ServiceEvents> {
       runClaude: (args, cwd) => runClaudeCommand(args, cwd)
     })
     this.scout = new Scout(path.join(userData, 'scout'))
+    this.claudeMcp = new ClaudeMcp({
+      inventory: () => this.inventory,
+      def: (hash) => this.mcpDefs.get(hash),
+      confirm: opts.confirmMcp,
+      openUrl: async (url) => {
+        if (!opts.openUrl) throw new Error(tr('Browser non disponibile', 'Browser not available'))
+        await opts.openUrl(url)
+      },
+      onChange: (r) => this.emit('claudeMcp', r),
+      workDir: path.join(userData, 'mcp-login')
+    })
     this.copilot = createCopilot({
       dir: this.copilotDir,
       diagnostics: opts.diagnostics,
@@ -119,6 +137,12 @@ export class AppService extends EventEmitter<ServiceEvents> {
       applyPlan: (id, ids) => this.applyCopilotPlan(id, ids),
       autoApplyBlock: (id) => this.sync.autoApplyBlock(id),
       undoPlan: (backupId) => this.undoCopilotPlan(backupId),
+      mcpLogin: async (id) => {
+        // Dopo l'avvio l'inventario viene dalla cache, senza le definizioni con i valori veri.
+        if (!this.mcpDefs.size) await this.scanNow()
+        return this.claudeMcp.signIn(id)
+      },
+      cancelMcpLogin: () => this.claudeMcp.cancel(),
       installTool: async (tool) => void (tool === 'whisper' ? await installWhisper(claudeEnv()) : await installSpector(claudeEnv())),
       ...opts.copilot
     })
@@ -490,6 +514,14 @@ export class AppService extends EventEmitter<ServiceEvents> {
         if (!plan.actions.length) return { plan }
         return { plan, ...(await this.copilot.addPlan(title, req, plan, requested)) }
       },
+      claudeMcp: {
+        list: (project) => this.claudeMcp.list(project),
+        check: (id) => this.claudeMcp.check(id),
+        askLogin: (id) => {
+          const { inst, target } = this.claudeMcp.target(id)
+          this.copilot.askMcpLogin({ instance: id, server: target.name, project: target.project, where: hostOf(inst.mcp?.url) })
+        }
+      },
       configScope: async () => {
         const access = this.copilot.repoAccess()
         return configScope(await resolvePaths(), this.inventory?.projects.map((p) => p.path) ?? [], this.settings.get().ssotPath, access)
@@ -520,6 +552,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
         return this.planInstall(req.requests)
       case 'edit':
         return this.sync.planEdit(req.ops, this.copilot.repoAccess(refresh))
+      case 'approve-mcp':
+        return this.planMcpApproval(req.instance)
     }
   }
 
@@ -573,9 +607,66 @@ export class AppService extends EventEmitter<ServiceEvents> {
 
   /** Applicato su clic dell'utente nella chat; poi una scansione, perché inventario e conti tornino giusti. */
   private async applyCopilotPlan(planId: string, ids: string[]): Promise<SyncApplyResult> {
-    const r = await this.sync.apply(planId, ids)
+    const r = await this.applyPlan(planId, ids)
     void this.scanNow().catch(() => undefined)
     return r
+  }
+
+  /** Applica un piano approvato, dalla UI o dalla chat. */
+  async applyPlan(planId: string, ids: string[]): Promise<SyncApplyResult> {
+    const r = await this.sync.apply(planId, ids)
+    const approved = this.approvals.get(planId)
+    this.approvals.delete(planId)
+    if (approved && r.applied) {
+      this.claudeMcp.forget(approved)
+      this.recheck(approved)
+    }
+    return r
+  }
+
+  // ---------------- Server MCP in Claude Code ----------------
+
+  /** Rilegge lo stato di un server remoto, senza avviare processi del server. Per uno locale decide l'utente. */
+  private recheck(id: string): void {
+    try {
+      if (this.claudeMcp.target(id).target.remote) void this.claudeMcp.check(id).catch(() => undefined)
+    } catch {
+      // non è più nell'inventario
+    }
+  }
+
+  /**
+   * Approva per l'utente un server del .mcp.json di un progetto, come farebbe la domanda di Claude Code: enabledMcpjsonServers in
+   * .claude/settings.local.json. Passa da planEdit (diff, backup) e quella chiave è fra quelle che non si applicano mai da sole.
+   */
+  async planMcpApproval(id: string): Promise<SyncPlan> {
+    const { inst, target } = this.claudeMcp.target(id)
+    if (!target.needsApproval || !target.project) throw new Error(tr('Solo i server del .mcp.json di un progetto si approvano.', 'Only servers in a project’s .mcp.json need approval.'))
+    const plan = await this.sync.planEdit(await approvalOps(target.project, inst.name, (await resolvePaths()).claude.stateJson))
+    const what = inst.mcp?.url ?? [inst.mcp?.command, ...(inst.mcp?.args ?? [])].join(' ')
+    if (plan.actions.length) {
+      plan.notes = [
+        target.remote
+          ? tr(`Da qui in poi Claude si collega a ${what} quando apri ${path.basename(target.project)}. Approva solo se conosci il server.`, `From now on Claude connects to ${what} when you open ${path.basename(target.project)}. Approve only if you know the server.`)
+          : tr(`Da qui in poi Claude esegue sul tuo PC, quando apri ${path.basename(target.project)}: ${what}. Approva solo se sai cosa fa.`, `From now on Claude runs this on your computer when you open ${path.basename(target.project)}: ${what}. Approve only if you know what it does.`)
+      ]
+      this.approvals.set(plan.id, id)
+    }
+    return plan
+  }
+
+  /** L'accesso dalla vista Server MCP, su clic. */
+  async mcpSignIn(id: string): Promise<ClaudeMcpReport> {
+    if (!this.mcpDefs.size) await this.scanNow()
+    await this.claudeMcp.signIn(id)
+    return this.claudeMcp.report()
+  }
+
+  /** Dopo una sonda ferma all'accesso: come sta quel server in Claude, chiesto a Claude. */
+  private checkMeasured(hash: string): void {
+    const inv = this.inventory
+    const inst = inv?.instances.find((i) => i.mcpConfigHash === hash && i.enabled && claudeMcpTarget(inv, i))
+    if (inst) this.recheck(inst.id)
   }
 
   /** Il pulsante Annulla di un piano nella chat: ripristina tutto il suo backup, poi una scansione. */
@@ -747,6 +838,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
           durationMs: result.durationMs, profileError: result.errorKind, error: result.error
         })
         this.emit('profileProgress', { configHash: hash, serverName: def.name, state: 'done', result })
+        if (result.errorKind === 'login') this.checkMeasured(hash)
       } catch (error) {
         this.opts.diagnostics?.record('profile', 'error', { error })
         throw error
@@ -763,12 +855,21 @@ export class AppService extends EventEmitter<ServiceEvents> {
 
   dispose(): void {
     this.skillProbes.cancel()
+    this.claudeMcp.cancel()
     clearTimeout(this.timer)
     this.copilot.close()
     this.inboxWatch?.close()
     clearTimeout(this.inboxTimer)
     void this.mcp?.then((m) => m.close()).catch(() => undefined)
     this.sync.dispose()
+  }
+}
+
+const hostOf = (url?: string): string => {
+  try {
+    return new URL(url ?? '').host
+  } catch {
+    return url ?? ''
   }
 }
 

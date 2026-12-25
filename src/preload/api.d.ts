@@ -35,6 +35,7 @@ import type {
   SyncStatus,
   UninstallRequest
 } from '../shared/types'
+import type { ClaudeMcpReport } from '../shared/claudeMcp'
 import type { ScriptRunResult } from '../shared/script'
 
 /** API esposta al renderer come `window.api`. Unica dichiarazione: preload e renderer la condividono. */
@@ -60,6 +61,18 @@ export interface PolyApi {
   cancelSkillProbe(): Promise<void>
   /** Avvia i server MCP indicati (hash di configurazione). Solo su azione esplicita dell'utente. */
   profileMcp(hashes: string[], force: boolean): Promise<void>
+  /** Stati dei server MCP riferiti da Claude Code da quando l'app è aperta. */
+  getClaudeMcp(): Promise<ClaudeMcpReport>
+  /** Chiede a Claude Code lo stato di un server (istanza dell'inventario). Per un server locale il main chiede il consenso. */
+  checkClaudeMcp(id: string): Promise<void>
+  /** Chiede a Claude Code lo stato di tutti i server e dei connettori di claude.ai, con il consenso dell'utente. */
+  listClaudeMcp(project?: string): Promise<void>
+  /** Apre nel browser l'accesso a un server remoto e aspetta che l'utente lo completi. Solo su clic. */
+  loginClaudeMcp(id: string): Promise<void>
+  cancelClaudeMcpLogin(): Promise<void>
+  /** Piano che approva in Claude un server del .mcp.json di un progetto (si applica con applyPlan). */
+  planMcpApproval(id: string): Promise<SyncPlan>
+  onClaudeMcp(cb: (r: ClaudeMcpReport) => void): () => void
   /** Uso delle skill negli ultimi USAGE_DAYS giorni, dalle cronologie delle chat (sola lettura: nomi, cartelle, orari e conteggi di token). */
   getSkillUsage(): Promise<SkillUsage>
   /** Suggerimenti per progetto da rules.yaml (o dalla regola predefinita sull'uso). Non scrivono nulla: si applicano con planScope. */
@@ -111,6 +124,8 @@ export interface PolyApi {
   copilotUndoPlan(itemId: string): Promise<CopilotState | { error: string }>
   /** Richiesta di installare un programma del valutatore (SkillSpector): installa o rifiuta, su clic. */
   copilotToolSetup(itemId: string, choice: 'install' | 'skip'): Promise<CopilotState | { error: string }>
+  /** Scheda di accesso a un server MCP nella chat: apre il browser, annulla l'attesa o rifiuta, su clic. */
+  copilotMcpLogin(itemId: string, choice: 'login' | 'cancel' | 'skip'): Promise<CopilotState | { error: string }>
   /** La skill skill-evaluator per Claude e Codex: stato nell'archivio e piano per installarla o aggiornarla (si applica con applyPlan). */
   agentSkillState(): Promise<{ state: 'missing' | 'current' | 'outdated'; enabled: boolean }>
   planAgentSkill(): Promise<SyncPlan>

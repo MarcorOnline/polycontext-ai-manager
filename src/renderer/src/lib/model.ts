@@ -1,4 +1,4 @@
-import { CODEX_BUNDLED_OFF, CODEX_SKILL_OFF, type AppId, type Instance, type TokenWeight } from '@shared/types'
+import { CODEX_BUNDLED_OFF, CODEX_SKILL_OFF, type AppId, type Instance, type McpProfileResult, type TokenWeight } from '@shared/types'
 import { tokensFor } from '@shared/budget'
 import { locale, tr } from '@shared/i18n'
 
@@ -18,6 +18,9 @@ export function activeText(i: Instance): string {
   const value = i.override === 'partial' ? tr('non indicato', 'not set') : i.override === 'on' || (!i.override && i.enabled) ? tr('sì', 'yes') : 'no'
   return !i.enabled && reason ? `${value} — ${reason}` : value
 }
+
+/** Un errore da correggere: un server con OAuth che la sonda non può misurare non lo è. */
+export const isFault = (p: McpProfileResult | undefined): boolean => !!p && !p.ok && p.errorKind !== 'login'
 
 export function fmtTokens(n: number | undefined): string {
   if (n === undefined) return '—'

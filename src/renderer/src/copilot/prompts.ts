@@ -291,6 +291,11 @@ export function askMcpError(inv: Inventory, p: McpProfileResult): string {
     return `${l?.label ?? i.locationId}: ${i.path} (${i.enabled ? tr('acceso', 'on') : tr('spento', 'off')}${l?.readonly ? tr(', sola lettura', ', read-only') : ''})`
   })
   const remote = !!def && def.transport !== 'stdio'
+  if (p.errorKind === 'login')
+    return tr(
+      `Il server MCP «${p.serverName}» (${def?.url ?? ''}) usa un accesso nel browser, quindi la sonda non può misurarlo. Verifica come sta in Claude Code e, se manca l’approvazione o l’accesso, preparami il passaggio qui nella chat.\n\nDefinito in:\n${bullets(files)}`,
+      `The MCP server “${p.serverName}” (${def?.url ?? ''}) uses a browser sign-in, so the probe can’t measure it. Check its status in Claude Code and, if the approval or the sign-in is missing, prepare the step here in the chat.\n\nDefined in:\n${bullets(files)}`
+    )
   const lines = [
     tr(`La sonda di PolyContext non riesce a misurare il server MCP «${p.serverName}».`, `The PolyContext probe can’t measure the MCP server “${p.serverName}”.`),
     `${tr('Errore', 'Error')}: ${p.error ?? p.errorKind ?? tr('sconosciuto', 'unknown')}`

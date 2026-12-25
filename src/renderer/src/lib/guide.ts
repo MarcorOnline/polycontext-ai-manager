@@ -1,5 +1,5 @@
 import type { CopilotSignal, Inventory } from '@shared/types'
-import { serverStart, type ProfileMap } from './model'
+import { isFault, serverStart, type ProfileMap } from './model'
 import { activeServers } from './probe'
 
 /** Solo dati locali. Ogni configurazione MCP attiva conta una volta, anche se condivisa fra app. */
@@ -18,7 +18,9 @@ export function guideFindings(inv: Inventory, profiles: ProfileMap, running: Set
     if (running.has(hash)) continue
     const result = profiles.get(hash)
     if (!result) pending.push(name)
-    else if (!result.ok) failed.push(name)
+    else if (isFault(result)) failed.push(name)
+    // Con OAuth la sonda non può misurare: non è un errore da correggere.
+    else if (!result.ok) continue
     else {
       measured++
       const insts = inv.instances.filter((i) => i.enabled && i.mcpConfigHash === hash)

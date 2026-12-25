@@ -1,4 +1,5 @@
 // Contratto condiviso main <-> renderer. Nessun import da Node o DOM qui.
+import type { ClaudeConnector } from './claudeMcp'
 import type { Lang, LangSetting } from './i18n'
 
 export const BRIDGE_ROUTES = {
@@ -365,6 +366,8 @@ export interface Inventory {
   issues: ScanIssue[]
   /** Divergenze di configurazione rilevate fra Claude e Orca·Claude, ecc. */
   drift: DriftNote[]
+  /** Connettori dell'account claude.ai che Claude Code ha già incontrato. */
+  connectors?: ClaudeConnector[]
   /** Impostazioni di Claude che cambiano quando si caricano gli schemi MCP. Senza, si caricano su richiesta (tool search). */
   toolSearch?: ToolSearchSetting[]
 }
@@ -395,7 +398,8 @@ export interface McpToolCost {
   alwaysLoad?: boolean
 }
 
-export type ProfileErrorKind = 'auth' | 'timeout' | 'spawn' | 'protocol' | 'unsupported'
+/** login: server remoto con OAuth, che la sonda non può misurare. Non è un guasto. */
+export type ProfileErrorKind = 'auth' | 'login' | 'timeout' | 'spawn' | 'protocol' | 'unsupported'
 
 export interface McpProfileResult {
   configHash: string
@@ -990,6 +994,8 @@ export type CopilotItem =
    * ask: da decidere; running: in installazione; done: installato; error: non riuscito (text dice perché); skipped: rifiutato.
    */
   | { id: string; kind: 'setup'; tool: CopilotSetupTool; status: 'ask' | 'running' | 'done' | 'error' | 'skipped'; text?: string; at: string; reported?: boolean }
+  /** Accesso nel browser a un server MCP di Claude: parte solo con il clic dell'utente. where: host del server. */
+  | { id: string; kind: 'mcp-login'; instance: string; server: string; project?: string; where: string; status: 'ask' | 'running' | 'done' | 'error' | 'skipped'; text?: string; at: string; reported?: boolean }
 
 /** I programmi che il copilota chiede di installare: SkillSpector e la trascrizione dei video (whisper-ctranslate2). */
 export type CopilotSetupTool = 'skillspector' | 'whisper'
@@ -1012,6 +1018,8 @@ export type CopilotPlanRequest =
   | { kind: 'rules'; change: RulesChange }
   | { kind: 'install'; requests: InstallRequest[] }
   | { kind: 'edit'; ops: EditOp[] }
+  /** Approva in Claude un server del .mcp.json di un progetto (istanza dell'inventario). */
+  | { kind: 'approve-mcp'; instance: string }
 
 /**
  * Una modifica a un file di configurazione (proponi_modifica): file è il percorso come l'ha scritto il copilota

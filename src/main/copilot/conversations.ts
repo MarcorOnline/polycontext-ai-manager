@@ -32,13 +32,13 @@ export const engineOf = (c: Conversation): CopilotEngine => c.engine ?? 'claude'
 
 /**
  * Una risposta rimasta a metà (app chiusa durante un turno) si chiude. Un piano da decidere è scaduto: le anteprime
- * vivono nella memoria del motore di sincronizzazione e non sopravvivono al riavvio.
+ * vivono nella memoria del motore di sincronizzazione e non sopravvivono al riavvio. Un accesso MCP in corso si rifà.
  */
 function parse(raw: string): Conversation {
   const c = JSON.parse(raw) as Conversation
   if (!Array.isArray(c.items) || !ID.test(c.id)) throw new Error(tr('Formato della conversazione non valido.', 'Invalid conversation format.'))
   const fix = (i: CopilotItem): CopilotItem =>
-    i.kind === 'assistant' && !i.done ? { ...i, done: true } : i.kind === 'plan' && i.status === 'ready' ? { ...i, status: 'expired' } : i
+    i.kind === 'assistant' && !i.done ? { ...i, done: true } : i.kind === 'plan' && i.status === 'ready' ? { ...i, status: 'expired' } : i.kind === 'mcp-login' && i.status === 'running' ? { ...i, status: 'ask' } : i
   return { ...newConversation(), ...c, items: c.items.map(fix) }
 }
 

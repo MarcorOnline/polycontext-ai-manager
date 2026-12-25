@@ -684,6 +684,43 @@ describe('copilota: valutatore di skill', () => {
     expect(made.calls.find((c) => c.options.includePartialMessages)!.sent.at(-1)).toMatch(/^<esito dei piani>\nTrascrizione dei video: l’utente ha scelto di non installarla/)
   })
 
+  it('accesso a un server MCP: parte solo con il clic, si annulla, e l’esito va a Claude col messaggio dopo', async () => {
+    type LoginItem = Extract<CopilotItem, { kind: 'mcp-login' }>
+    let copilot!: ReturnType<typeof make>['copilot']
+    const card = () => copilot.state().items.filter((i): i is LoginItem => i.kind === 'mcp-login')
+    const outcomes: (() => Promise<'connected' | 'pending'>)[] = []
+    let cancelled = () => {}
+    const reply: Reply = () => {
+      for (let i = 0; i < 2; i++) copilot.askMcpLogin({ instance: 'mcp-1', server: 'figma', project: 'C:/sito', where: 'mcp.figma.com' })
+      return [init(), text(`m-${Math.random()}`, 'Ok.'), done()]
+    }
+    const made = make(reply, { mcpLogin: () => outcomes.shift()!(), cancelMcpLogin: () => cancelled() })
+    copilot = made.copilot
+    await ready(copilot)
+    await copilot.setOptions('claude-opus-5-5', 'high')
+    await copilot.say('figma dà errore')
+    await until(() => copilot.state().status === 'idle')
+    expect(card()).toMatchObject([{ status: 'ask', server: 'figma', where: 'mcp.figma.com' }])
+    const id = card()[0].id
+
+    outcomes.push(() => new Promise((_, reject) => (cancelled = () => reject(new Error('Accesso annullato.')))))
+    const run = copilot.runMcpLogin(id, 'login')
+    expect(card()[0].status).toBe('running')
+    await copilot.runMcpLogin(id, 'cancel')
+    await run
+    expect(card()[0]).toMatchObject({ status: 'error', text: 'Accesso annullato.' })
+
+    outcomes.push(async () => 'pending')
+    await copilot.runMcpLogin(id, 'login')
+    expect(card()[0]).toMatchObject({ status: 'error', text: 'da approvare' })
+    outcomes.push(async () => 'connected')
+    await copilot.runMcpLogin(id, 'login')
+    expect(card()[0].status).toBe('done')
+    await copilot.say('fatto')
+    await until(() => copilot.state().status === 'idle')
+    expect(made.calls.find((c) => c.options.includePartialMessages)!.sent.at(-1)).toMatch(/^<esito dei piani>\nAccesso al server MCP «figma» in C:\/sito: fatto dall’utente/)
+  })
+
   it('un piano arrivato da un agente entra nella conversazione anche fuori da un turno', async () => {
     const { copilot } = make()
     await ready(copilot)

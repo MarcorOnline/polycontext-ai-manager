@@ -3,7 +3,7 @@ import { tr } from '@shared/i18n'
 import type { AppInfo, CopilotSignal, Inventory, McpProfileResult, ScanStatus, Settings, SkillUsage, SyncNotice, UpdateStatus } from '@shared/types'
 import { CopilotPanel } from './copilot/CopilotPanel'
 import { scoutExamples, starters } from './copilot/prompts'
-import { relTime, type ProfileMap } from './lib/model'
+import { isFault, relTime, type ProfileMap } from './lib/model'
 import { engines, jobProjects, pendingProbes, type PendingProbes } from './lib/probe'
 import { useProbes, type Probes } from './lib/useProbes'
 import { AgentSkillOffer } from './views/AgentSkill'
@@ -208,7 +208,7 @@ export function App() {
     const hashes = [...servers.keys()]
     const outcome = await probes.run(jobs, hashes)
     if (!outcome || outcome.end === 'stopped') return
-    const bad = new Set((await window.api.getProfiles()).filter((p) => !p.ok).map((p) => p.configHash))
+    const bad = new Set((await window.api.getProfiles()).filter(isFault).map((p) => p.configHash))
     const failed = hashes.filter((h) => bad.has(h)).length
     const errors = outcome.errors + failed
     setNotice({

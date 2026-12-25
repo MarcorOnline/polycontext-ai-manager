@@ -1,3 +1,4 @@
+import { discoverOAuthServerInfo } from '@modelcontextprotocol/sdk/client/auth.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
@@ -69,6 +70,23 @@ function classify(err: unknown, stderr: string): { kind: ProfileErrorKind; messa
     return { kind: 'auth', message: tr(`credenziali mancanti o non valide (API key / OAuth): ${msg}`, `missing or invalid credentials (API key / OAuth): ${msg}`) }
   if (/Connection closed|exited|EPIPE/i.test(msg)) return { kind: 'spawn', message: tr(`il server si è chiuso prima dell'handshake: ${msg}`, `the server closed before the handshake: ${msg}`) }
   return { kind: 'protocol', message: msg }
+}
+
+/**
+ * Il server ha rifiutato una richiesta senza credenziali e pubblica i dati OAuth: serve un accesso nel browser, che la sonda non fa.
+ * Con un header Authorization configurato il problema è quella credenziale.
+ */
+async function wantsLogin(def: McpServerDef, err: unknown): Promise<boolean> {
+  const e = err as { code?: unknown; name?: string }
+  if (def.transport === 'stdio' || !def.url || def.bearerTokenEnvVar || (e?.code !== 401 && e?.name !== 'UnauthorizedError')) return false
+  if (Object.keys(def.headers ?? {}).some((k) => k.toLowerCase() === 'authorization')) return false
+  try {
+    const signal = AbortSignal.timeout(5000)
+    const info = await discoverOAuthServerInfo(def.url, { fetchFn: (url, init) => fetch(url, { ...init, signal }) })
+    return !!(info.resourceMetadata || info.authorizationServerMetadata)
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -182,7 +200,11 @@ export async function profileServer(rawDef: McpServerDef, opts: ProfileOptions):
   try {
     return await Promise.race([work(), deadline])
   } catch (err) {
-    const { kind, message } = classify(err, stderr)
+    let { kind, message } = classify(err, stderr)
+    if (kind === 'auth' && (await wantsLogin(def, err))) {
+      kind = 'login'
+      message = tr('il server chiede un accesso nel browser (OAuth): la sonda non usa gli accessi di Claude o Codex, quindi non può misurarlo. Non è un guasto', 'the server requires a browser sign-in (OAuth): the probe does not use Claude or Codex sign-ins, so it cannot measure it. This is not a fault')
+    }
     return {
       ...base,
       ok: false,

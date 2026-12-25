@@ -39,6 +39,7 @@ import { validSkillName } from '../usage/skillListings'
 import type { Scout } from '../scout/scout'
 import { similarSkills } from '../scout/overlap'
 import { tr } from '@shared/i18n'
+import { claudeMcpTarget, type ClaudeMcpState } from '@shared/claudeMcp'
 
 /**
  * Strumenti del copilota (M4) esposti dal server MCP di PolyContext.
@@ -74,6 +75,11 @@ export interface CopilotSource {
    * è a basso rischio (applied); altrimenti notAuto dice perché no, con l'impostazione accesa.
    */
   propose(title: string, req: CopilotPlanRequest, requested: boolean): Promise<ProposeResult>
+  /**
+   * Server MCP in Claude Code. list chiede sempre il consenso all'utente, check solo per i server locali (possono partire);
+   * askLogin mette nella chat la scheda con il pulsante Accedi, senza aprire nulla.
+   */
+  claudeMcp?: { list(project?: string): Promise<{ name: string; state: ClaudeMcpState }[]>; check(instance: string): Promise<ClaudeMcpState>; askLogin(instance: string): void }
   /** Le cartelle di configurazione che leggi_file e proponi_modifica possono toccare. */
   configScope(): Promise<ConfigScope>
 }
@@ -223,6 +229,25 @@ function findProject(inv: Inventory, p: string) {
   return found
 }
 
+/** Un server MCP di Claude Code per nome: nel progetto indicato vince quello del progetto, poi quello dell'utente. */
+function findClaudeServer(inv: Inventory, server: string, project?: string): Instance {
+  const root = project === undefined ? undefined : findProject(inv, project).path
+  const q = server.toLowerCase()
+  const all = inv.instances.flatMap((inst) => {
+    const t = claudeMcpTarget(inv, inst)
+    return t && (t.name.toLowerCase() === q || inst.name.toLowerCase() === q) ? [{ inst, t }] : []
+  })
+  const found = (root && all.find((x) => x.t.project && normalize(x.t.project) === normalize(root))) || all.find((x) => !x.t.project)
+  if (found) return found.inst
+  const where = [...new Set(all.flatMap((x) => (x.t.project ? [x.t.project] : [])))]
+  if (where.length) throw new ToolError(tr(`"${server}" è definito nei progetti: ${where.slice(0, 10).join(', ')}. Indica progetto.`, `"${server}" is defined in projects: ${where.slice(0, 10).join(', ')}. Set progetto.`))
+  if (q.startsWith('claude.ai ') || inv.connectors?.some((c) => c.name.toLowerCase() === `claude.ai ${q}`))
+    throw new ToolError(tr(`"${server}" è un connettore di claude.ai: si gestisce su claude.ai › Impostazioni › Connettori. Lo stato si legge senza indicare server.`, `"${server}" is a claude.ai connector: it is managed in claude.ai › Settings › Connectors. Read its status without setting server.`))
+  throw new ToolError(tr(`"${server}" non è fra i server MCP di Claude Code: usa elenca_elementi con tipo mcp e app claude.`, `"${server}" is not among Claude Code's MCP servers: use elenca_elementi with tipo mcp and app claude.`))
+}
+
+const MCP_LOGIN_NOTE = 'Stato riferito da Claude Code per ~/.claude. I profili di Orca e Codex hanno accessi separati.'
+
 const inside = (child: string, parent: string) => {
   const c = normalize(child)
   const p = normalize(parent)
@@ -287,6 +312,11 @@ function nativeItems(src: CopilotSource) {
 function needScout(src: CopilotSource) {
   if (!src.scout) throw new ToolError(tr('Il valutatore di skill non è disponibile.', 'The skill evaluator is not available.'))
   return src.scout
+}
+
+function needClaudeMcp(src: CopilotSource) {
+  if (!src.claudeMcp) throw new ToolError(tr('Lo stato dei server MCP in Claude non è disponibile.', 'The status of MCP servers in Claude is not available.'))
+  return src.claudeMcp
 }
 
 const RISK_IT = { low: 'basso', medium: 'medio', high: 'alto' } as const
@@ -376,7 +406,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'elenca_elementi',
       description:
-        "Elenca skill, server MCP, istruzioni e plugin rilevati, con stato (ok, collegato, duplicato, divergente), app che li vedono, livello (macchina, utente, progetto) e peso in token. Filtri facoltativi; 'progetto' tiene solo gli elementi che stanno dentro quel progetto (per ciò che è acceso in un repo usa interruttori_progetto).",
+        "Elenca skill, server MCP (e connettori di claude.ai), istruzioni e plugin rilevati, con stato (ok, collegato, duplicato, divergente), app che li vedono, livello (macchina, utente, progetto) e peso in token. Filtri facoltativi; 'progetto' tiene solo gli elementi che stanno dentro quel progetto (per ciò che è acceso in un repo usa interruttori_progetto).",
       input: {
         tipo: z.enum(KINDS).optional(),
         app: z.enum(APPS).optional().describe('claude, codex, orca-claude, orca-codex; opencode, cursor, copilot, antigravity se installati (in sola lettura: PolyContext non ci scrive)'),
@@ -400,7 +430,19 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           return true
         })
         const limit = typeof a.limite === 'number' ? a.limite : 100
-        return { totale: list.length, ...(list.length > limit ? { mostrati: limit } : {}), elementi: list.slice(0, limit).map((e) => row(inv, e, byId)) }
+        // I connettori non hanno una definizione locale: fuori dall'elenco si crederebbe che non ci siano.
+        const connectors = (!a.tipo || a.tipo === 'mcp') && !project && !a.stato
+          ? (inv.connectors ?? []).filter((c) => (!a.app || c.apps.includes(a.app as AppId)) && (!q || c.name.toLowerCase().includes(q)))
+          : []
+        return {
+          totale: list.length,
+          ...(list.length > limit ? { mostrati: limit } : {}),
+          elementi: list.slice(0, limit).map((e) => row(inv, e, byId)),
+          ...(connectors.length && {
+            connettori: connectors.map((c) => ({ nome: c.name, app: c.apps, stato: c.state === 'seen' ? 'già collegato in passato' : c.state === 'off' ? 'spento nelle impostazioni di Claude' : 'chiede l’accesso' })),
+            notaConnettori: 'Connettori dell’account claude.ai: server MCP senza una definizione locale, si gestiscono su claude.ai. Se sono collegati adesso lo dice stato_mcp_claude.'
+          })
+        }
       }
     },
     {
@@ -652,7 +694,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'profili_mcp',
       description:
-        "I server MCP misurati dal profiler: esito, quanti strumenti espongono, quanti token entrano a ogni sessione (allAvvio: nomi e istruzioni) e quanti ne pesano gli schemi, che Claude e Codex caricano solo quando servono (schemiSuRichiesta). Spegnere un server fa risparmiare a ogni sessione solo allAvvio. Il profiler si avvia solo dalla vista MCP, su richiesta dell'utente: un server non misurato qui non c'è.",
+        "I server MCP misurati dal profiler: esito (errore login: server con OAuth che la sonda non può misurare, non un guasto; il suo stato in Claude lo dà stato_mcp_claude), quanti strumenti espongono, quanti token entrano a ogni sessione (allAvvio: nomi e istruzioni) e quanti ne pesano gli schemi, che Claude e Codex caricano solo quando servono (schemiSuRichiesta). Spegnere un server fa risparmiare a ogni sessione solo allAvvio. Il profiler si avvia solo dalla vista MCP, su richiesta dell'utente: un server non misurato qui non c'è.",
       input: {},
       async run() {
         return src.profiles().map((p) => ({
@@ -663,6 +705,55 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           token: mcpTokens(p),
           misurato: p.profiledAt
         }))
+      }
+    },
+    {
+      name: 'stato_mcp_claude',
+      description:
+        "Lo stato vero dei server MCP in Claude Code (claude mcp list / get): connected, needs-auth, pending (da approvare), rejected, disabled, failed, unchecked (cartella non fidata). Con 'server' ne chiede uno solo; senza, tutti quelli visti nel progetto e i connettori di claude.ai. Può avviare i server locali già approvati, quindi l'app chiede il consenso all'utente: se lo nega non riprovare. Usalo prima di dire che un server non funziona.",
+      input: {
+        progetto: z.string().optional().describe('percorso di un progetto, come in panoramica; assente: i server dell’utente'),
+        server: z.string().min(1).max(200).optional().describe('nome del server, es. figma')
+      },
+      async run(a) {
+        const api = needClaudeMcp(src)
+        const inv = needInventory(src)
+        const project = typeof a.progetto === 'string' ? findProject(inv, a.progetto).path : undefined
+        try {
+          if (typeof a.server === 'string') return { server: a.server, stato: await api.check(findClaudeServer(inv, a.server, project).id), nota: MCP_LOGIN_NOTE }
+          return { server: (await api.list(project)).map((x) => ({ nome: x.name, stato: x.state })), nota: MCP_LOGIN_NOTE }
+        } catch (e) {
+          throw e instanceof ToolError ? e : new ToolError((e as Error).message)
+        }
+      }
+    },
+    {
+      name: 'chiedi_accesso_mcp',
+      description:
+        "Mette nella chat il pulsante per accedere a un server MCP remoto di Claude Code (OAuth): l'utente lo preme e completa il browser, poi l'app ricontrolla lo stato. Usalo quando stato_mcp_claude dice needs-auth. Un server del .mcp.json va prima approvato (proponi_approvazione_mcp). Non vale per i server locali né per i connettori di claude.ai.",
+      input: {
+        progetto: z.string().optional().describe('percorso del progetto, se il server è definito lì'),
+        server: z.string().min(1).max(200)
+      },
+      async run(a) {
+        const api = needClaudeMcp(src)
+        const inv = needInventory(src)
+        const inst = findClaudeServer(inv, String(a.server), typeof a.progetto === 'string' ? a.progetto : undefined)
+        if (!claudeMcpTarget(inv, inst)!.remote) throw new ToolError(tr('È un server locale: non ha un accesso nel browser.', 'It is a local server: it has no browser sign-in.'))
+        api.askLogin(inst.id)
+        return { richiesta: 'nella chat c’è il pulsante Accedi: parte solo con il clic dell’utente. L’esito arriva con il suo prossimo messaggio.', nota: MCP_LOGIN_NOTE }
+      }
+    },
+    {
+      name: 'proponi_approvazione_mcp',
+      description:
+        "Prepara il piano che approva, per l'utente, un server del .mcp.json di un progetto in Claude Code. Serve quando stato_mcp_claude dice pending o rejected. Il piano compare nella chat e si applica sempre e solo con il clic dell'utente: un server approvato può eseguire comandi sul PC, quindi di' in una frase cosa avvia o a cosa si collega.",
+      input: { ...planFields, progetto: z.string(), server: z.string().min(1).max(200) },
+      async run(a) {
+        const inv = needInventory(src)
+        const inst = findClaudeServer(inv, String(a.server), String(a.progetto))
+        if (!claudeMcpTarget(inv, inst)!.needsApproval) throw new ToolError(tr('Questo server non è nel .mcp.json del progetto: non ha bisogno di approvazione.', 'This server is not in the project’s .mcp.json: it needs no approval.'))
+        return planReply(await propose(a, { kind: 'approve-mcp', instance: inst.id }))
       }
     },
     {

@@ -5,6 +5,7 @@ import { APP_LABELS, bridgeAvailable, presentApps, type AppId, type Entity, type
 import type { Ctx } from '../App'
 import { useInventoryPlan } from './useInventoryPlan'
 import { activeText, entityCopies, entityWeight, fmtTokens, instanceWeight, instMap, KIND_LABEL, locMap, mcpSchemas, mcpUseCounts, mcpUseOf, reasonText, relTime, skillUseCounts, STATUS_LABEL, toolSearchMode, usageName } from '../lib/model'
+import { Connectors } from './ClaudeMcpStatus'
 import { AskButton } from '../copilot/AskButton'
 import { askEntity, askStatus } from '../copilot/prompts'
 import { projectExceptions, syncedWarnings } from '@shared/inventorySets'
@@ -136,6 +137,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
         <span className="bridge-picker">Poly Bridge</span>
         <ProjectPicker placeholder={tr('Scegli progetto', 'Choose project')} projects={inv.projects} selected={project} choose={setRepo} />
       </div>
+      {query && (!kind || kind === 'mcp') && !status && <Connectors inv={inv} query={query} />}
       <div className="inv-scroll">
       <table className="table inv-table">
         <thead>

@@ -33,6 +33,7 @@ import { codeBlocks, hasExternalContent, scriptShell, type ScriptRunResult, type
 import { canUndo, defaultChecks } from '@shared/plans'
 import { findShell, runScript as runScriptFile } from './script'
 import type { RunResult } from '../scout/proc'
+import { claudeMcpText, type ClaudeMcpState } from '@shared/claudeMcp'
 import type { RepoAccess } from '../sync/configFiles'
 
 export { CopilotError } from './conversations'
@@ -92,6 +93,7 @@ export function copilotHint(engine: CopilotEngine): string {
     'Se installati, OpenCode, Cursor, GitHub Copilot e Antigravity compaiono come app in sola lettura: PolyContext legge le loro cartelle e stima il contesto, con le sole eccezioni dei piani per opencode.json(c) di progetto e di Poly Bridge, che gestisce i propri collegamenti in .opencode/skills e i propri hook in .opencode/plugins/poly-bridge.js. La stima conta una skill e un server MCP per nome. Per Cursor conta una skill per nome per utente, progetto e singolo plugin locale o importato da Claude Code se attivo. I collegamenti alla stessa cartella contano una volta sola. La stima presume attiva l’importazione da terze parti e non deduce i plugin attivi dalla sola cache del marketplace.',
     'Per sapere quali skill arrivano al modello usa stato_skill per progetto e motore. Distingui inventario, previsione, catalogo CLI e nomi iniettati nella sessione. Controlla date e copertura prima di suggerire modifiche. Un nome in contesto non prova un’invocazione (uso_skill) o un doppio caricamento. Solo l’utente può avviare la sonda, dal menu o in Sonda › Skill.',
     'Per adattare skill tra Claude e Codex in entrambi i sensi o da entrambi verso OpenCode usa proponi_skill_codex nella repo con destinazione codex, claude o opencode. Per le synced e Blueprints mai adozione o copie manuali. Rispetta plugin nativi, varianti locali e impostazioni del team. Poly Bridge adatta percorsi, domande e riferimenti agli strumenti. Spiega i limiti e proponi soluzioni per i casi manuali a partire dalle dipendenze rilevate. Gli hook SessionStart, UserPromptSubmit, PreToolUse e PostToolUse sono una scelta separata per tutta la repo. Spiega che gli script possono leggere prompt, comandi o argomenti MCP, bloccare azioni e fornire contesto al modello. Non autorizzare hook o installare MCP per conto del cliente.',
+    'Server MCP che danno errori di accesso: la sonda di PolyContext non usa gli accessi di Claude o Codex, quindi un server con OAuth risulta «login» anche se in Claude funziona. Lo stato vero lo dice stato_mcp_claude. Se è pending o rejected usa proponi_approvazione_mcp; se è needs-auth usa chiedi_accesso_mcp, che mette nella chat un pulsante: l’utente completa solo il browser. Prima l’approvazione, poi l’accesso. Non far lanciare comandi nel terminale per queste cose. Vale per ~/.claude: i profili di Orca e Codex hanno accessi separati, e si fanno da lì (in Orca con /mcp). I connettori di claude.ai non sono server locali: compaiono in elenca_elementi sotto connettori e si gestiscono su claude.ai › Impostazioni › Connettori.',
     'Poco uso non vuol dire inutile. Prima di proporre di spegnere, unire o togliere una skill perché non risulta usata, chiama esamina_skill e leggi le skill dubbie con dettaglio_elemento. Valuta se serve allo scopo del progetto anche di rado, se altre skill o istruzioni la richiamano, se è scritta bene (una descrizione vaga spiega il mancato uso: allora conviene correggerla) e se si sovrappone ad altre. Dai a ognuna un verdetto motivato: tenere, migliorare, unire, spegnere. Nel dubbio si tiene. Non proporre di spegnere gli elementi protetti (protetto: true): l’utente gestisce l’elenco in Impostazioni › Elementi protetti o con «Proteggi» nei suggerimenti.',
     'I token sono stime: o200k per Codex e per gli altri strumenti, o200k per un fattore per Claude.',
     [
@@ -145,6 +147,10 @@ function toolLabel(name: string): string | undefined {
       return tr('Legge i suggerimenti', 'Reads the suggestions')
     case 'profili_mcp':
       return tr('Legge i profili MCP', 'Reads the MCP profiles')
+    case 'stato_mcp_claude':
+      return tr('Chiede a Claude Code lo stato dei server MCP', 'Asks Claude Code for the status of the MCP servers')
+    case 'chiedi_accesso_mcp':
+      return tr('Prepara l’accesso a', 'Prepares the sign-in to')
     case 'stato_sincronizzazione':
       return tr('Legge lo stato della sincronizzazione', 'Reads the sync status')
     case 'candidati_adozione':
@@ -195,7 +201,8 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
       const key = Array.isArray(input.chiave) ? input.chiave.join('.') : input.chiave
       return input.percorso ? `${label} ${clip(input.percorso, 60)}${key ? ` › ${clip(key, 40)}` : ''}` : tr('Legge le cartelle di configurazione', 'Reads the configuration folders')
     }
-    const arg = input.chiave ?? input.progetto ?? input.skill ?? input.cerca ?? input.url ?? (typeof input.id === 'string' ? `${String(input.id).replace(/^[^:]*:/, '')}${input.file ? ` · ${input.file}` : ''}` : undefined)
+    if (mcp[2] === 'stato_mcp_claude' && input.server) return tr(`Chiede a Claude Code lo stato di ${clip(input.server, 60)}`, `Asks Claude Code for the status of ${clip(input.server, 60)}`)
+    const arg = input.chiave ?? (mcp[2] === 'chiedi_accesso_mcp' ? input.server : undefined) ?? input.progetto ?? input.skill ?? input.cerca ?? input.url ?? (typeof input.id === 'string' ? `${String(input.id).replace(/^[^:]*:/, '')}${input.file ? ` · ${input.file}` : ''}` : undefined)
     return arg ? `${label} ${clip(arg, 60)}` : label
   }
   return name
@@ -260,6 +267,9 @@ export interface CopilotDeps {
   makePlan: (req: CopilotPlanRequest) => Promise<SyncPlan>
   /** Installa un programma del valutatore di skill (SkillSpector, trascrizione), su clic dell'utente. */
   installTool?: (tool: CopilotSetupTool) => Promise<void>
+  /** Accesso nel browser a un server MCP di Claude: finisce con lo stato riferito da Claude. */
+  mcpLogin?: (instance: string) => Promise<ClaudeMcpState>
+  cancelMcpLogin?: () => void
   applyPlan: (planId: string, actionIds: string[]) => Promise<SyncApplyResult>
   /**
    * Con l'applicazione automatica accesa: perché un piano in anteprima va comunque deciso dall'utente
@@ -310,6 +320,9 @@ export interface Copilot {
   askSetup(tool: CopilotSetupTool): void
   /** Installa su clic dell'utente (install), o rifiuta: lo stato della richiesta lo dice. */
   runToolSetup(itemId: string, choice: 'install' | 'skip'): Promise<CopilotState>
+  /** Mette nella chat la scheda di accesso a un server MCP: il browser si apre solo quando l'utente preme Accedi. */
+  askMcpLogin(x: { instance: string; server: string; project?: string; where: string }): void
+  runMcpLogin(itemId: string, choice: 'login' | 'cancel' | 'skip'): Promise<CopilotState>
   /** Solo su clic dell'utente, con le operazioni che ha spuntato. */
   applyPlan(itemId: string, actionIds: string[]): Promise<CopilotState>
   /**
@@ -870,6 +883,9 @@ export function createCopilot(deps: CopilotDeps): Copilot {
     return it
   }
 
+  /** La scheda con l'accesso a un server MCP in corso. */
+  let loginItem: string | undefined
+
   /** Quello che l'utente ha deciso dei piani dall'ultimo messaggio: va al motore col messaggio successivo. */
   function outcomes(): string {
     const lines: string[] = []
@@ -883,6 +899,18 @@ export function createCopilot(deps: CopilotDeps): Copilot {
             : it.status === 'done'
               ? 'SkillSpector: installato dall’utente, ora controllo_sicurezza funziona.'
               : 'SkillSpector: l’utente ha scelto di non installarlo.'
+        )
+        update(it.id, (i) => ({ ...i, reported: true }))
+        continue
+      }
+      if (it.kind === 'mcp-login' && !it.reported && (it.status === 'done' || it.status === 'skipped' || it.status === 'error')) {
+        const at = it.project ? ` in ${it.project}` : ''
+        lines.push(
+          it.status === 'done'
+            ? `Accesso al server MCP «${it.server}»${at}: fatto dall’utente, ora Claude risulta collegato.`
+            : it.status === 'skipped'
+              ? `Accesso al server MCP «${it.server}»${at}: l’utente ha scelto di non farlo adesso.`
+              : `Accesso al server MCP «${it.server}»${at}: non riuscito (${it.text ?? 'errore sconosciuto'}).`
         )
         update(it.id, (i) => ({ ...i, reported: true }))
         continue
@@ -1163,6 +1191,41 @@ export function createCopilot(deps: CopilotDeps): Copilot {
       } catch (e) {
         update(itemId, (i) => (i.kind === 'setup' ? { ...i, status: 'error', text: (e as Error).message } : i))
       }
+      flush()
+      return full()
+    },
+    askMcpLogin(x) {
+      // Una scheda aperta per server: quella di prima basta.
+      if (conv.items.some((i) => i.kind === 'mcp-login' && i.instance === x.instance && (i.status === 'ask' || i.status === 'running' || i.status === 'error'))) return
+      add({ id: randomUUID(), kind: 'mcp-login', ...x, status: 'ask', at: now() })
+    },
+    async runMcpLogin(itemId, choice) {
+      const it = conv.items.find((i) => i.id === itemId)
+      if (it?.kind !== 'mcp-login') throw new CopilotError(tr('La richiesta non è più in questa conversazione.', 'The request is no longer in this conversation.'))
+      if (choice === 'cancel') {
+        if (loginItem === itemId) deps.cancelMcpLogin?.()
+        return full()
+      }
+      if (it.status === 'running' || it.status === 'done') return full()
+      if (choice === 'skip') {
+        update(itemId, (i) => (i.kind === 'mcp-login' ? { ...i, status: 'skipped', text: undefined, reported: false } : i))
+        flush()
+        return full()
+      }
+      if (!deps.mcpLogin) throw new CopilotError(tr('Accesso non disponibile.', 'Sign-in not available.'))
+      if (loginItem) throw new CopilotError(tr('C’è già un accesso in corso: completalo o annullalo.', 'A sign-in is already in progress: complete or cancel it.'))
+      loginItem = itemId
+      update(itemId, (i) => (i.kind === 'mcp-login' ? { ...i, status: 'running', text: undefined } : i))
+      let text: string | undefined
+      try {
+        const state = await deps.mcpLogin(it.instance)
+        if (state !== 'connected') text = claudeMcpText(state)
+      } catch (e) {
+        text = (e as Error).message
+      } finally {
+        loginItem = undefined
+      }
+      update(itemId, (i) => (i.kind === 'mcp-login' ? { ...i, status: text === undefined ? 'done' : 'error', text, reported: false } : i))
       flush()
       return full()
     },

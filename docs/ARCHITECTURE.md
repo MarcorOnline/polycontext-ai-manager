@@ -136,8 +136,20 @@ La lettura delle cronologie riconosce gli errori «No module named» e «command
 2. Trasporti: `stdio` (`command`, `args`, `env`, `env_vars`) e HTTP. Per HTTP prova Streamable HTTP e ripiega su SSE in caso di 404/405.
 3. `initialize` → `notifications/initialized` → `tools/list` (→ `prompts/list` se dichiarato), tramite l'SDK MCP ufficiale.
 4. Timeout rigido (8 s, configurabile). Alla fine, o allo scadere del timeout, chiude l'intero albero processi: `taskkill /T /F` su Windows, discesa ricorsiva di `pgrep -P` su POSIX.
-5. stderr ed errori passano da `maskSecrets`. Gli errori sono classificati: `auth`, `timeout`, `spawn`, `protocol`.
+5. stderr ed errori passano da `maskSecrets`. Gli errori sono classificati: `login`, `auth`, `timeout`, `spawn`, `protocol`. `login` vuol dire che il server chiede l'accesso OAuth (`wantsLogin`): non è un guasto, la UI scrive «richiede login, non misurabile» e, per un server remoto, chiede a Claude Code il suo stato.
 6. Cache per hash della configurazione (env e header inclusi), in `userData/mcp-profile-cache.json`.
+
+### Stato, accesso e approvazione in Claude Code (dal 25/12/2026)
+
+Richiesta di Marco: figma dava «Unauthorized» nella sonda, ma mancavano solo l'approvazione e l'accesso, e per scoprirlo servivano comandi nel terminale. Codice in `src/main/mcp/claudeMcp.ts` e `src/shared/claudeMcp.ts`; UI in `ClaudeMcpStatus.tsx`.
+
+- **Stato**: `claude mcp get <nome>` nella cartella del progetto per un server, `claude mcp list` per tutti. Avviano i server locali già approvati, quindi prima una finestra di sistema elenca i comandi. Attenzione: la fiducia nella cartella si eredita da quelle superiori, quindi anche in una cartella vuota partono i server dell'utente. Si tengono solo nome e stato, perché la riga contiene indirizzi e argomenti.
+- **Accesso**: `claude mcp login` avviato dall'app non funziona, perché senza un terminale si rifiuta di partire (provato con la 2.1.358). Con una console nascosta su Windows funziona, ma l'app non vede né l'indirizzo né gli errori. Si usa `mcpAuthenticate` dell'Agent SDK (0.3.357, c'è ma non è nei tipi pubblici) in una sessione isolata con quel solo server e nessun messaggio al modello. La voce si passa com'è scritta nel file, con le `${VAR}`, perché Claude lega le credenziali a nome e configurazione. Alla fine lo stato lo dice `claude mcp get`. Un rifiuto nel browser non viene segnalato: restano Annulla e il limite di 5 minuti. Serve Claude Code 2.1.326.
+- **Approvazione**: piano `approve-mcp`, cioè `planEdit` che aggiunge il nome a `enabledMcpjsonServers` in `.claude/settings.local.json` e lo toglie dai rifiutati. Vale solo se la cartella è già fidata per Claude Code. Un server non approvato non si autentica: l'accesso si ferma prima di aprire il browser.
+- **Connettori di claude.ai**: lo scanner li legge senza processi (`claudeConnectors`) da `claudeAiMcpEverConnected`, `mcp-needs-auth-cache.json` e dalle impostazioni che li spengono. Dicono «visto», non «collegato ora»: quello lo sa solo `claude mcp list`. Compaiono in Elementi quando si cerca.
+- **Copilota**: `stato_mcp_claude`, `chiedi_accesso_mcp` (mostra una scheda, l'accesso parte dal clic) e `proponi_approvazione_mcp`; `elenca_elementi` dà anche i connettori.
+- **Limiti**: vale per `~/.claude`. I profili di Orca e Codex hanno credenziali proprie. Accesso non provato su macOS.
+- **Da fare**: una console generale (PowerShell, cmd, Git Bash, zsh, bash) con comando e cartella visibili, conferma per ogni comando, uscita mascherata, timeout e Stop. Oggi c'è solo Esegui nei blocchi di codice della chat.
 
 ## Sonda → Skill
 

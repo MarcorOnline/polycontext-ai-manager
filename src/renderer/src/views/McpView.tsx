@@ -4,7 +4,8 @@ import { APP_LABELS, type AppId, type Instance, type Inventory, type McpProfileR
 import type { Ctx } from '../App'
 import { AskButton } from '../copilot/AskButton'
 import { askMcpError } from '../copilot/prompts'
-import { fmtTokens, locMap, relTime, serverStart } from '../lib/model'
+import { fmtTokens, isFault, locMap, relTime, serverStart } from '../lib/model'
+import { ClaudeServerRows, ClaudeState, Connectors, useClaudeMcp } from './ClaudeMcpStatus'
 import { shortPath } from './InventoryView'
 
 interface Server {
@@ -20,6 +21,7 @@ interface Server {
 
 const ERR_LABEL: Record<string, string> = {
   auth: tr('credenziali mancanti', 'missing credentials'),
+  login: tr('richiede login, non misurabile', 'needs sign-in, not measurable'),
   timeout: 'timeout',
   spawn: tr('avvio fallito', 'failed to start'),
   protocol: tr('errore di protocollo', 'protocol error'),
@@ -34,6 +36,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const [confirm, setConfirm] = useState<string[] | null>(null)
   const [q, setQ] = useState('')
   const locs = useMemo(() => locMap(inv), [inv])
+  const claude = useClaudeMcp(inv)
 
   // Un server = una configurazione (hash): la stessa config in più app si misura una volta sola.
   const servers = useMemo(() => {
@@ -65,7 +68,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const heavy = (s: Server) => Math.max(start.get(s.hash)?.claude?.openai ?? -1, start.get(s.hash)?.codex?.openai ?? -1)
   const shown = servers
     .filter((s) => (scope === 'all' || s.enabled) && matches(s))
-    .filter(s => scope === 'failed' ? ctx.profiles.get(s.hash)?.ok === false : scope !== 'pending' || !ctx.profiles.has(s.hash))
+    .filter(s => scope === 'failed' ? isFault(ctx.profiles.get(s.hash)) : scope !== 'pending' || !ctx.profiles.has(s.hash))
     .sort((a, b) => heavy(b) - heavy(a) || (ctx.profiles.get(b.hash)?.total.openai ?? -1) - (ctx.profiles.get(a.hash)?.total.openai ?? -1) || a.name.localeCompare(b.name))
   const measured = shown.filter((s) => ctx.profiles.get(s.hash)?.ok)
   const totalOpenai = measured.reduce((n, s) => n + (start.get(s.hash)?.codex?.openai ?? 0), 0)
@@ -113,6 +116,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
         />
       )}
 
+      {claude.ui}
       <div className="filters">
         <input placeholder={tr('Cerca server o tool…', 'Search servers or tools…')} title={tr('Cerca per nome, progetto, comando, URL o nome di un tool misurato', 'Search by name, project, command, URL or name of a measured tool')} value={q} onChange={(e) => setQ(e.target.value)} />
         <select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>
@@ -124,6 +128,9 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
         <span className="muted small">
           {measured.length}/{shown.length} {tr('misurati', 'measured')} · {tr('all’avvio', 'at start')}: Codex {fmtTokens(totalOpenai)} · Claude ≈{fmtTokens(totalClaude)} {tr('token', 'tokens')} · {tr('schemi su richiesta', 'schemas on demand')} {fmtTokens(totalSchemas)}
         </span>
+        <button className="btn small" disabled={!!claude.busy || !!claude.report.login} title={tr('Chiede a Claude Code quali server utente e connettori sono collegati, da approvare o in attesa di accesso. Prima ti chiede conferma: può avviare i server locali approvati.', 'Asks Claude Code which user servers and connectors are connected, pending approval or waiting for sign-in. It asks you first: it may start approved local servers.')} onClick={claude.checkAll}>
+          {claude.busy === '*' ? tr('Verifico…', 'Checking…') : tr('Verifica in Claude', 'Check in Claude')}
+        </button>
       </div>
 
       <div className="table-wrap">
@@ -148,6 +155,8 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
               const running = ctx.running.has(s.hash)
               const isOpen = open === s.hash
               const def = s.insts[0].mcp!
+              const targets = claude.targets(s.insts)
+              const live = targets.map((t) => claude.states.get(t.inst.id)).find((x) => x)
               return (
                 <Fragment key={s.hash}>
                   <tr className={isOpen ? 'trow open' : 'trow'} onClick={() => setOpen(isOpen ? undefined : s.hash)}>
@@ -170,10 +179,11 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                           ok · {relTime(p.profiledAt)}
                         </span>
                       ) : (
-                        <span className="status divergent" title={p.error}>
+                        <span className={isFault(p) ? 'status divergent' : 'muted'} title={p.error}>
                           {ERR_LABEL[p.errorKind ?? 'protocol']}
                         </span>
                       )}
+                      {live && <div className="small">Claude: <ClaudeState state={live.state} /></div>}
                     </td>
                     <td className="num">{p?.ok ? p.tools.length : '—'}</td>
                     <td className="num">{fmtTokens(start.get(s.hash)?.codex?.openai)}</td>
@@ -212,7 +222,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                           ))}
                         </div>
                         {p && !p.ok && (
-                          <div className="note err">
+                          <div className={isFault(p) ? 'note err' : 'note'}>
                             <b>{ERR_LABEL[p.errorKind ?? 'protocol']}:</b> {p.error}
                             {p.errorKind === 'auth' && def.transport !== 'stdio' && (
                               <div className="small">{tr('Server remoto con OAuth o token: PolyContext non riusa le sessioni di login di Claude o Codex.', "Remote server with OAuth or token: PolyContext doesn't reuse Claude or Codex login sessions.")}</div>
@@ -220,6 +230,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                             {p.stderrTail && <pre className="stderr">{p.stderrTail}</pre>}
                           </div>
                         )}
+                        <ClaudeServerRows api={claude} rows={targets} />
                         {p?.ok && !p.instructions && <div className="muted small">{tr('Misura fatta da una versione precedente: mancano le istruzioni del server (al massimo circa 1k token). Premi Rimisura per contarle.', 'Measured by an earlier version: server instructions are missing (about 1k tokens at most). Press Remeasure to count them.')}</div>}
                         {p?.ok && <ToolTable p={p} />}
                       </td>
@@ -231,6 +242,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
           </tbody>
         </table>
       </div>
+      <Connectors inv={inv} query={needle} report={claude.report} />
     </div>
   )
 }

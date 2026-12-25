@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { toolChoice, type ToolChoice, USER_SKILL_OFF, type AppId, type ToolAppId, type DriftNote, type Instance, type Inventory, type Location, type McpServerDef, type ProjectInfo, type ProjectOverride, type ScanPhase, type ToolSearchSetting } from '@shared/types'
+import type { ClaudeConnector } from '@shared/claudeMcp'
 import { exists, isDir, listDirs, normalize, readJson, readJsonc, readText, realPath } from '../core/fsutil'
 import { resolvePaths, type ResolvedPaths } from '../paths/resolver'
 import { appBudget, pluginOffReason } from '@shared/budget'
@@ -61,6 +62,8 @@ export function skillOverrideFor(map: Record<string, unknown> | undefined, inst:
 }
 
 interface ClaudeStateJson {
+  /** Connettori di claude.ai a cui Claude Code si è collegato almeno una volta. */
+  claudeAiMcpEverConnected?: unknown
   mcpServers?: Record<string, unknown>
   projects?: Record<string, { mcpServers?: Record<string, unknown>; disabledMcpjsonServers?: string[]; enabledMcpjsonServers?: string[]; disabledMcpServers?: string[] }>
 }
@@ -243,6 +246,10 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     }
   }
 
+  const connectors = await claudeConnectors([
+    ...(claude ? [{ app: 'claude' as const, home: P.claude.home, state: claudeState }] : []),
+    ...orcaStates.map((o) => ({ app: 'orca-claude' as const, home: path.dirname(o.file), state: o.state }))
+  ])
   const inventory: Inventory = {
     hiddenTools: hidden,
     scannedAt: new Date().toISOString(),
@@ -254,6 +261,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     projects,
     issues: c.issues,
     drift,
+    ...(connectors.length && { connectors }),
     ...(toolSearch.length && { toolSearch })
   }
   // Solo i progetti già collegati. La scansione segnala il drift senza applicare piani.
@@ -691,6 +699,31 @@ async function projectOverrides(dir: string, claudeState: ClaudeStateJson, orcaS
       if (m.override === 'on' || m.override === 'off') put({ apps: ['codex', 'orca-codex'], kind: 'mcp', name: m.name, value: m.override, file: codexToml })
   }
   return out
+}
+
+/** I connettori dell'account claude.ai dai file di Claude: quelli già collegati in passato e quelli che chiedono l'accesso. */
+async function claudeConnectors(homes: { app: AppId; home: string; state: ClaudeStateJson }[]): Promise<ClaudeConnector[]> {
+  const PREFIX = 'claude.ai '
+  const out = new Map<string, ClaudeConnector>()
+  for (const { app, home, state } of homes) {
+    const settings = await readJson<{ disableClaudeAiConnectors?: unknown; deniedMcpServers?: { serverName?: string }[] }>(path.join(home, 'settings.json'))
+    const denied = new Set((Array.isArray(settings?.deniedMcpServers) ? settings.deniedMcpServers : []).map((d) => d?.serverName))
+    const cache = await readJson<Record<string, unknown>>(path.join(home, 'mcp-needs-auth-cache.json'))
+    const needs = new Set(cache && typeof cache === 'object' ? Object.keys(cache) : [])
+    const seen = Array.isArray(state.claudeAiMcpEverConnected) ? state.claudeAiMcpEverConnected : []
+    for (const name of new Set([...seen, ...needs])) {
+      if (typeof name !== 'string' || !name.startsWith(PREFIX)) continue
+      const now: ClaudeConnector['state'] = settings?.disableClaudeAiConnectors === true || denied.has(name) ? 'off' : needs.has(name) ? 'needs-auth' : 'seen'
+      const prev = out.get(name)
+      if (!prev) out.set(name, { name, apps: [app], state: now })
+      else {
+        if (!prev.apps.includes(app)) prev.apps.push(app)
+        // ~/.claude viene per primo: il suo stato resta, salvo che sia spento lì e acceso in Orca.
+        if (prev.state === 'off') prev.state = now
+      }
+    }
+  }
+  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name))
 }
 
 function findClaudeProject(state: ClaudeStateJson, dir: string) {

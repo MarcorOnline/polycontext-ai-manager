@@ -777,6 +777,8 @@ function Item({ item, call, checks, locked, runnable }: { item: CopilotItem; cal
       )
     case 'setup':
       return <SetupCard item={item} call={call} />
+    case 'mcp-login':
+      return <McpLoginCard item={item} call={call} />
     case 'info':
       return <div className="cp-info muted small">{item.text}</div>
     case 'error':
@@ -838,6 +840,39 @@ function SetupCard({ item, call }: { item: Extract<CopilotItem, { kind: 'setup' 
           <button className="btn small primary" disabled={busy} onClick={() => void act('install')}>
             {item.status === 'error' ? tr('Riprova', 'Retry') : t.install}
           </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Accesso a un server MCP di Claude: il browser si apre solo con il clic su Accedi. */
+function McpLoginCard({ item, call }: { item: Extract<CopilotItem, { kind: 'mcp-login' }>; call?: Call }) {
+  const act = (choice: 'login' | 'cancel' | 'skip') => call && void call(window.api.copilotMcpLogin(item.id, choice))
+  const where = item.project?.split(/[\\/]/).pop()
+  return (
+    <div className="cp-plan cp-setup">
+      <div className="cp-plan-head">
+        <b>{tr(`Accesso a ${item.server}`, `Sign in to ${item.server}`)}</b>
+      </div>
+      {item.status === 'ask' && (
+        <p className="small">
+          {tr(`Claude Code deve accedere a ${item.where}${where ? ` per ${where}` : ''}. Premi Accedi e completa la pagina che si apre nel browser: poi PolyContext ricontrolla lo stato.`, `Claude Code needs to sign in to ${item.where}${where ? ` for ${where}` : ''}. Press Sign in and complete the page that opens in the browser: PolyContext then checks the status again.`)}
+        </p>
+      )}
+      {item.status === 'running' && <p className="small muted">{tr('Completa l’accesso nel browser. Se l’hai rifiutato o chiuso, premi Annulla.', 'Complete the sign-in in the browser. If you refused or closed it, press Cancel.')}</p>}
+      {item.status === 'done' && <p className="small">{tr('Fatto: Claude Code risulta collegato. Le sessioni già aperte lo vedono dopo /mcp o un riavvio.', 'Done: Claude Code is connected. Sessions already open see it after /mcp or a restart.')}</p>}
+      {item.status === 'skipped' && <p className="small muted">{tr('Accesso non fatto.', 'Not signed in.')}</p>}
+      {item.status === 'error' && item.text && <pre className="cp-errtext">{item.text}</pre>}
+      {call && item.status === 'running' && (
+        <div className="row end">
+          <button className="btn small" onClick={() => act('cancel')}>{tr('Annulla', 'Cancel')}</button>
+        </div>
+      )}
+      {call && (item.status === 'ask' || item.status === 'error') && (
+        <div className="row end">
+          <button className="btn small ghost" onClick={() => act('skip')}>{tr('Non ora', 'Not now')}</button>
+          <button className="btn small primary" onClick={() => act('login')}>{item.status === 'error' ? tr('Riprova', 'Retry') : tr('Accedi', 'Sign in')}</button>
         </div>
       )}
     </div>

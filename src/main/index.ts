@@ -88,6 +88,28 @@ async function confirmRepo(root: string, file: string): Promise<boolean> {
   return result.response === 1
 }
 
+/** `claude mcp` avvia i server locali approvati: il consenso è una finestra di sistema, che il modello e il renderer non possono saltare. */
+async function confirmMcp(where: string, commands: string[]): Promise<boolean> {
+  const shown = commands.length > 12 ? [...commands.slice(0, 12), tr(`… e altri ${commands.length - 12}`, `… and ${commands.length - 12} more`)] : commands
+  const opts = {
+    type: 'question' as const,
+    title: 'PolyContext',
+    message: tr('Chiedere a Claude Code lo stato dei server MCP?', 'Ask Claude Code for the status of the MCP servers?'),
+    detail: [
+      tr(`Cartella: ${where}`, `Folder: ${where}`),
+      shown.length
+        ? tr(`Claude Code può avviare per qualche secondo questi server, se li hai già approvati:\n${shown.join('\n')}`, `Claude Code may start these servers for a few seconds, if you have already approved them:\n${shown.join('\n')}`)
+        : tr('Claude Code contatta i server remoti già approvati. Nessun server locale da avviare.', 'Claude Code contacts the remote servers you have already approved. No local servers to start.')
+    ].join('\n\n'),
+    buttons: [tr('Annulla', 'Cancel'), tr('Verifica', 'Check')],
+    defaultId: 1,
+    cancelId: 0,
+    noLink: true
+  }
+  const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
+  return r.response === 1
+}
+
 /**
  * Avvia l'installer scaricato e chiude l'app, solo su clic. Windows: installazione silenziosa nella stessa cartella
  * e riavvio dell'app (parametri di electron-builder). macOS: apre il dmg, l'app si trascina a mano in Applicazioni.
@@ -133,7 +155,7 @@ async function start(): Promise<void> {
   app.setAppUserModelId('dev.polycontext.manager')
   // Solo sviluppo: POLYCONTEXT_FAKE_COPILOT=1 sostituisce Claude Code con un motore finto (snapshot della UI).
   const fake = !app.isPackaged && process.env.POLYCONTEXT_FAKE_COPILOT === '1' ? (await import('./copilot/fake')).fakeCopilot((t, r, p) => service.copilot.addPlan(t, r, p, true), (t) => service.copilot.askSetup(t)) : undefined
-  service = new AppService(app.getPath('userData'), { diagnostics, version: app.getVersion(), copilot: { confirmScript, confirmRepo, ...fake }, systemLanguages: app.getPreferredSystemLanguages() })
+  service = new AppService(app.getPath('userData'), { diagnostics, version: app.getVersion(), copilot: { confirmScript, confirmRepo, ...fake }, systemLanguages: app.getPreferredSystemLanguages(), confirmMcp, openUrl: (url) => shell.openExternal(url) })
   await service.init()
   updates = new UpdateChecker(app.getVersion(), (status) => {
     send('ev:updates', status)
@@ -302,6 +324,7 @@ function forwardEvents(): void {
   service.on('profileProgress', (p) => send('ev:profileProgress', p))
   service.on('skillUsage', (u) => send('ev:skillUsage', u))
   service.on('copilot', (e) => send('ev:copilot', e))
+  service.on('claudeMcp', (r) => send('ev:claudeMcp', r))
   service.sync.on('status', (s) => send('ev:syncStatus', s))
   service.sync.on('notice', (n) => {
     send('ev:syncNotice', n)
@@ -364,6 +387,16 @@ function registerIpc(): void {
   ipcMain.handle('extras:get', () => service.getExtras())
   ipcMain.handle('extras:install', (_e, ids: unknown) => service.installExtras(strings(ids)))
   ipcMain.handle('profiles:run', (_e, hashes: string[], force: boolean) => service.profile(hashes, force))
+  ipcMain.handle('claudeMcp:get', () => service.claudeMcp.report())
+  ipcMain.handle('claudeMcp:check', async (_e, id: unknown) => void (await service.claudeMcp.check(String(id))))
+  ipcMain.handle('claudeMcp:list', async (_e, project: unknown) => {
+    const known = typeof project === 'string' ? service.getInventory()?.projects.find((p) => p.path === project)?.path : undefined
+    if (typeof project === 'string' && !known) throw new Error(tr('Progetto non trovato: aggiorna la scansione.', 'Project not found: refresh the scan.'))
+    await service.claudeMcp.list(known)
+  })
+  ipcMain.handle('claudeMcp:login', async (_e, id: unknown) => void (await service.mcpSignIn(String(id))))
+  ipcMain.handle('claudeMcp:cancelLogin', () => service.claudeMcp.cancel())
+  ipcMain.handle('claudeMcp:planApproval', (_e, id: unknown) => service.planMcpApproval(String(id)))
   ipcMain.handle('sync:status', () => service.sync.getStatus())
   ipcMain.handle('sync:verify', () => service.sync.verifyAndHeal('utente'))
   ipcMain.handle('sync:candidates', () => service.adoptCandidates())
@@ -401,7 +434,7 @@ function registerIpc(): void {
     )
   )
   ipcMain.handle('sync:repoScope', (_e, repo: unknown) => service.sync.repoScope(String(repo)))
-  ipcMain.handle('sync:apply', (_e, planId: unknown, ids: unknown) => service.sync.apply(String(planId), strings(ids)))
+  ipcMain.handle('sync:apply', (_e, planId: unknown, ids: unknown) => service.applyPlan(String(planId), strings(ids)))
   ipcMain.handle('sync:log', () => service.sync.getLog(200))
   ipcMain.handle('sync:backups', () => service.sync.getBackups())
   // Copilota: gli errori attesi (CopilotError) arrivano al renderer come { error }, non come eccezioni IPC.
@@ -443,6 +476,8 @@ function registerIpc(): void {
   ipcMain.handle('scout:planAgentSkill', () => service.planAgentSkill())
   ipcMain.handle('scout:tools', () => service.scoutTools())
   ipcMain.handle('copilot:toolSetup', (_e, id: unknown, choice: unknown) => guard(() => service.copilot.runToolSetup(String(id), choice === 'install' ? 'install' : 'skip')))
+  ipcMain.handle('copilot:mcpLogin', (_e, id: unknown, choice: unknown) =>
+    guard(() => service.copilot.runMcpLogin(String(id), choice === 'login' || choice === 'cancel' ? choice : 'skip')))
   ipcMain.handle('shell:reveal', async (_e, p: string) => {
     if (typeof p === 'string' && (await exists(p))) shell.showItemInFolder(p)
   })
