@@ -5,7 +5,7 @@ import type { Instance, Inventory, McpProfileResult, SkillProbeResult } from '..
 
 const server = (hash: string, enabled = true): Instance => ({
   id: hash, name: hash, kind: 'mcp', enabled, mcpConfigHash: hash,
-  locationId: '', path: '', realPath: '', linked: false, contentHash: ''
+  locationId: 'user', path: '', realPath: '', linked: false, contentHash: ''
 })
 const inv: Inventory = {
   scannedAt: '', durationMs: 0, platform: 'win32', projects: [], locations: [], issues: [], drift: [],
@@ -14,14 +14,19 @@ const inv: Inventory = {
 }
 const profiles = new Map<string, McpProfileResult>(['ok', 'failed'].map((hash) => [hash, {
   configHash: hash, serverName: hash, ok: hash === 'ok', tools: [], durationMs: 0, profiledAt: '',
-  total: { openai: 150, claude: 0, claudeExact: false }
+  total: { openai: 150, claude: 0, claudeExact: false },
+  listed: { claude: { openai: 30, claude: 40, claudeExact: false }, codex: { openai: 5, claude: 6, claudeExact: false } }
 }]))
+const user: Inventory['locations'][number] = { id: 'user', label: '', level: 'user', path: '', consumers: ['claude', 'codex'], readonly: false }
 
 describe('Guida di Poly', () => {
   it('non propone la guida per link, server spenti o configurazioni già misurate', () => {
-    expect(guideFindings(inv, profiles, new Set())).toMatchObject({
-      hasSkills: false, hasMcp: false, serverCount: 1, measured: 1, codexTokens: 150
+    // All'avvio nomi e istruzioni, gli schemi a parte.
+    expect(guideFindings({ ...inv, locations: [user] }, profiles, new Set())).toMatchObject({
+      hasSkills: false, hasMcp: false, serverCount: 1, measured: 1, codexTokens: 5, claudeTokens: 40, schemaTokens: 150
     })
+    // Un server che vede solo Codex non pesa su Claude.
+    expect(guideFindings({ ...inv, locations: [{ ...user, consumers: ['codex'] }] }, profiles, new Set())).toMatchObject({ codexTokens: 5, claudeTokens: 0 })
   })
 
   it('separa copie e varianti delle sole skill e conta gli MCP attivi una volta sola', () => {
@@ -31,7 +36,7 @@ describe('Guida di Poly', () => {
       entities: [{ ...item, status: 'duplicate' }, { ...item, name: 'b', status: 'divergent' }, { ...item, kind: 'plugin', status: 'duplicate' }],
       instances: [...inv.instances, server('wait'), server('wait'), server('busy'), server('failed')]
     }, profiles, new Set(['busy']))).toMatchObject({
-      hasSkills: true, hasMcp: true, variants: ['b'], copies: ['a'], pending: ['wait'], failed: ['failed'], codexTokens: 150
+      hasSkills: true, hasMcp: true, variants: ['b'], copies: ['a'], pending: ['wait'], failed: ['failed'], schemaTokens: 150
     })
   })
 

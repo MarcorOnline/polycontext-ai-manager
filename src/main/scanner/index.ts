@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { toolChoice, type ToolChoice, USER_SKILL_OFF, type AppId, type ToolAppId, type DriftNote, type Instance, type Inventory, type Location, type McpServerDef, type ProjectInfo, type ProjectOverride, type ScanPhase } from '@shared/types'
+import { toolChoice, type ToolChoice, USER_SKILL_OFF, type AppId, type ToolAppId, type DriftNote, type Instance, type Inventory, type Location, type McpServerDef, type ProjectInfo, type ProjectOverride, type ScanPhase, type ToolSearchSetting } from '@shared/types'
 import { exists, isDir, listDirs, normalize, readJson, readJsonc, readText, realPath } from '../core/fsutil'
 import { resolvePaths, type ResolvedPaths } from '../paths/resolver'
 import { appBudget, pluginOffReason } from '@shared/budget'
@@ -32,6 +32,24 @@ interface ClaudeSettings {
   enabledPlugins?: Record<string, boolean>
   deniedMcpServers?: { serverName?: string }[]
   skillOverrides?: Record<string, unknown>
+  env?: Record<string, unknown>
+  permissions?: { deny?: unknown }
+}
+
+/**
+ * Quando Claude carica gli schemi MCP secondo un settings.json (documentazione: "Configure tool search").
+ * CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS spegne tool search, ma non in Claude Desktop con accesso a un account: lì non si conta.
+ * Le variabili impostate solo nel terminale di un avvio non si vedono da qui.
+ */
+export function toolSearchMode(s: ClaudeSettings | undefined, app: AppId): ToolSearchSetting['mode'] | undefined {
+  const deny = Array.isArray(s?.permissions?.deny) ? s.permissions.deny : []
+  if (deny.some((d) => d === 'ToolSearch' || d === 'ToolSearch(*)')) return 'off'
+  if (app !== 'claude' && /^(?:1|true|yes|on)$/i.test(String(s?.env?.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS ?? ''))) return 'off'
+  const v = String(s?.env?.ENABLE_TOOL_SEARCH ?? '').trim().toLowerCase()
+  if (!v) return undefined
+  if (/^(?:false|0|no|off)$/.test(v)) return 'off'
+  const auto = /^auto(?::(\d{1,3}))?$/.exec(v)
+  return auto ? Math.min(100, Number(auto[1] ?? 10)) : 'on'
 }
 
 /** Valore di skillOverrides per una skill: le skill di claude.ai valgono anche col prefisso (es. anthropic-skills:pdf), verificato il 10/12/2026. */
@@ -58,6 +76,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
   const codex = !hidden.includes('codex')
   const c = new Collector(P.home)
   const drift: DriftNote[] = []
+  const toolSearch: ToolSearchSetting[] = []
   const phase = (p: ScanPhase) => {
     try {
       opts.onPhase?.(p)
@@ -114,10 +133,14 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
         skills: tools('opencode', 'cursor'),
         instructions: opencodeAgents ? [] : tools('opencode')
       })
+  const userMode = toolSearchMode(mainClaude.settings, 'claude')
+  if (userMode !== undefined) toolSearch.push({ apps: ['claude'], mode: userMode, file: path.join(P.claude.home, 'settings.json') })
   if (P.orca.claudeHomes.length || P.orca.codexHomes.length) phase({ step: 'orca' })
   for (const h of P.orca.claudeHomes) {
     const id = orcaAccount(h)
     const orca = await scanClaudeHome(c, h, path.join(h, '.claude.json'), 'orca-claude', tr(`Orca · Claude (profilo ${id.slice(0, 8)})`, `Orca · Claude (profile ${id.slice(0, 8)})`), true, id)
+    const mode = toolSearchMode(orca.settings, 'orca-claude')
+    if (mode !== undefined) toolSearch.push({ apps: ['orca-claude'], account: id, mode, file: path.join(h, 'settings.json') })
     if (claude) drift.push(...compareClaudeHomes(mainClaude, orca))
   }
 
@@ -169,7 +192,18 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
       }
       const names = new Set(ents.map((e) => e.name))
       const markers = projectMarkers.filter((m) => names.has(m))
-      if (markers.length) projects.push(await scanProject(c, dir, root, markers, claudeState, orcaStates, trusted, T))
+      if (markers.length) {
+        projects.push(await scanProject(c, dir, root, markers, claudeState, orcaStates, trusted, T))
+        // settings.local.json dopo settings.json: vince l'ultimo, come in Claude Code.
+        if (names.has('.claude')) for (const f of ['settings.json', 'settings.local.json']) {
+          const file = path.join(dir, '.claude', f)
+          const s = await readJson<ClaudeSettings>(file)
+          for (const app of ['claude', 'orca-claude'] as const) {
+            const mode = toolSearchMode(s, app)
+            if (mode !== undefined) toolSearch.push({ apps: [app], project: dir, mode, file })
+          }
+        }
+      }
       if (depth >= opts.maxDepth) return
       for (const e of ents) {
         // Niente link (evita cicli e doppioni), niente cartelle nascoste o escluse.
@@ -219,7 +253,8 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     entities: c.entities(opts.native),
     projects,
     issues: c.issues,
-    drift
+    drift,
+    ...(toolSearch.length && { toolSearch })
   }
   // Solo i progetti già collegati. La scansione segnala il drift senza applicare piani.
   const refs = c.instances.filter(i => i.source === 'poly-reference')

@@ -117,10 +117,10 @@ Codice in `src/main/sync/plugins.ts`. Nei repo di Marco i plugin sono già acces
 ### Pannello `/mcp` di Orca e uso delle skill (10/12/2026)
 
 - **Pannello `/mcp` della chat di Orca**: è il menu `/mcp` di Claude Code. Gli interruttori scrivono `disabledMcpServers` nella voce del progetto del `.claude.json` del profilo Orca (`claude-profiles/<id>/home/.claude.json`), che PolyContext legge in sola lettura e applica a Orca · Claude. I server dei plugin vi compaiono come `plugin:<plugin>:<server>`. Da verificare con un server spento davvero: sul PC, al 10/12/2026, nessun progetto ha server spenti (né in `~/.claude.json` né in Orca).
-- **Uso delle skill** (ispirato a `/skill-doctor` di Claude Code, che indica le skill caricate ma inutilizzate): `src/main/usage/skillUsage.ts` legge le cronologie in sola lettura e ne tiene solo nome della skill, cartella e orario.
+- **Uso delle skill** (ispirato a `/skill-doctor` di Claude Code, che indica le skill caricate ma inutilizzate): `src/main/usage/skillUsage.ts` legge le cronologie in sola lettura e ne tiene solo nomi, cartelle, orari, conteggi di token e id del catalogo degli strumenti mancanti.
   - Claude Code e chat di Orca (`~/.claude/projects`, collegata da Orca): strumento `Skill` e comandi `/nome` scritti dall'utente;
   - Codex (`~/.codex/sessions`, collegata dagli account di Orca): blocchi `<skill>` inseriti da `$nome` e letture di `skills/<nome>/SKILL.md` dagli strumenti (le modifiche con `apply_patch` non contano);
-  - si conta una sessione per skill e cartella; una sessione conta per il repo se la sua cartella è il repo o una sua sottocartella (i worktree in altre cartelle restano fuori);
+  - si conta una sessione per skill e cartella; una sessione conta per il repo se la sua cartella è il repo o una sua sottocartella (i worktree in altre cartelle restano fuori). La data è quella dell'ultimo messaggio, non del file: una copia o una sincronizzazione aggiorna anche i file di chat ferme da mesi;
   - prima lettura circa 4 s per 1.238 cronologie (2,3 GB), poi solo le righe nuove (cache in `skill-usage-cache.json` nella cartella dati), dopo ogni scansione.
   - In Progetti, sotto gli interruttori: skill caricate per app, quante usate nel repo e quanto pesano le altre. In Inventario, colonna Usi.
 
@@ -145,7 +145,7 @@ Verifica di `skillOverrides` con `claude -p` (Claude Code 2.1.341) in un repo di
 Decisione di Marco: poco uso non vuol dire inutile, quindi un suggerimento dovuto solo all'uso è un indizio da valutare.
 
 - **Finestra**: 90 giorni (`USAGE_DAYS`), prima 30. Un `rules.yaml` che dice ancora `unused: 30` resta com'è: Progetti propone di chiedere a Poly il piano per portarlo a 90. Gli elenchi iniettati della Sonda restano a 30 giorni (`LISTING_DAYS`).
-- **Cronologie sparite**: Claude Code cancella le chat vecchie, quindi la cache dell'uso (versione 6) conserva nomi, cartelle e orari già letti fino a fine finestra. Un file archiviato si riconosce dal nome e non conta due volte. Il pannello dice da quando esistono le cronologie (`historySince`): sul PC di Marco quelle di Codex partivano dal 18/12/2026.
+- **Cronologie sparite**: Claude Code cancella le chat vecchie, quindi la cache dell'uso (versione 7) conserva nomi, cartelle e orari già letti fino a fine finestra. Un file archiviato si riconosce dal nome e non conta due volte. Il pannello dice da quando esistono le cronologie (`historySince`): sul PC di Marco quelle di Codex partivano dal 18/12/2026.
 - **Uso di Claude**: contano anche i `SKILL.md` letti con Read o dalla shell, come già per Codex. Anche leggere una skill per correggerla conta: meglio un uso di troppo che un falso "mai usata".
 - **Selezione**: i suggerimenti delle regole sull'uso partono deselezionati, gli altri selezionati; la casella in testa li sceglie tutti o nessuno.
 - **Fai valutare a Poly** (`askEvaluate`) prepara la richiesta per gli elementi scelti, o per tutti quelli dovuti all'uso. Poly usa `esamina_skill`: uso, chi nomina la skill, cosa nomina, simili, data di modifica. Caso reale: `cc-ganci` e `cc-ricerca-reel` mai invocate, ma nominate da `cc-reel` e `cc-metriche-social`.

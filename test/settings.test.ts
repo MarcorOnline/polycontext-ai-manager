@@ -11,6 +11,17 @@ const fileWith = async (content: unknown) => {
   return file
 }
 
+describe('fattore di stima di Claude', () => {
+  it('passa da 1,25 al valore misurato solo se era quello di partenza', async () => {
+    const load = async (content: object) => (await new SettingsStore(await fileWith(content)).load())
+    expect((await load({ format: 2, claudeEstimateFactor: 1.25 })).claudeEstimateFactor).toBe(1.6)
+    expect((await load({ format: 2, claudeEstimateFactor: 1.4 })).claudeEstimateFactor).toBe(1.4)
+    expect((await load({ format: 3, claudeEstimateFactor: 1.25 })).claudeEstimateFactor).toBe(1.25)
+    // Il formato nuovo non riaccende l'applicazione automatica a chi l'ha spenta.
+    expect((await load({ format: 2, claudeEstimateFactor: 1.25, copilot: { engine: 'claude', model: 'opus', autoApply: false } })).copilot.autoApply).toBe(false)
+  })
+})
+
 describe('applicazione automatica dei piani a basso rischio', () => {
   it('è accesa al primo avvio e con le impostazioni di prima', async () => {
     expect((await new SettingsStore(await fileWith(undefined)).load()).copilot.autoApply).toBe(true)
@@ -25,7 +36,7 @@ describe('applicazione automatica dei piani a basso rischio', () => {
     const store = new SettingsStore(file)
     await store.load()
     await store.update({ copilot: { ...store.get().copilot, autoApply: false } })
-    expect(JSON.parse(await fs.readFile(file, 'utf8'))).toMatchObject({ format: 2, copilot: { autoApply: false } })
+    expect(JSON.parse(await fs.readFile(file, 'utf8'))).toMatchObject({ format: 3, copilot: { autoApply: false } })
     expect((await new SettingsStore(file).load()).copilot.autoApply).toBe(false)
     await store.update({ copilot: { ...store.get().copilot, autoApply: true } })
     expect((await new SettingsStore(file).load()).copilot.autoApply).toBe(true)

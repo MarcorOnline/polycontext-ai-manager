@@ -162,7 +162,8 @@ export class Collector {
         source,
         override: loc.level === 'project' ? p.override : undefined,
         mcp: maskDef(p.def),
-        mcpConfigHash: hash
+        mcpConfigHash: hash,
+        ...(p.alwaysLoad !== undefined && { alwaysLoad: p.alwaysLoad })
       }
       this.instances.push(inst)
       out.push(inst)

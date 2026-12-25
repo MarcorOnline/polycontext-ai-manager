@@ -1,5 +1,5 @@
 import type { CopilotSignal, Inventory } from '@shared/types'
-import type { ProfileMap } from './model'
+import { serverStart, type ProfileMap } from './model'
 import { activeServers } from './probe'
 
 /** Solo dati locali. Ogni configurazione MCP attiva conta una volta, anche se condivisa fra app. */
@@ -12,6 +12,8 @@ export function guideFindings(inv: Inventory, profiles: ProfileMap, running: Set
   const pending: string[] = []
   let measured = 0
   let codexTokens = 0
+  let claudeTokens = 0
+  let schemaTokens = 0
   for (const [hash, name] of servers) {
     if (running.has(hash)) continue
     const result = profiles.get(hash)
@@ -19,12 +21,15 @@ export function guideFindings(inv: Inventory, profiles: ProfileMap, running: Set
     else if (!result.ok) failed.push(name)
     else {
       measured++
-      codexTokens += result.total.openai
+      const insts = inv.instances.filter((i) => i.enabled && i.mcpConfigHash === hash)
+      codexTokens += serverStart(insts, inv, profiles, 'codex')?.openai ?? 0
+      claudeTokens += serverStart(insts, inv, profiles, 'claude')?.claude ?? 0
+      schemaTokens += result.total.openai
     }
   }
   const { skill, mcp } = signal?.guide ?? {}
   return {
-    skillCount: skills.length, serverCount: servers.size, measured, codexTokens,
+    skillCount: skills.length, serverCount: servers.size, measured, codexTokens, claudeTokens, schemaTokens,
     variants, copies, failed, pending, skill, mcp,
     hasSkills: !!(variants.length || copies.length || skill),
     hasMcp: !!(failed.length || pending.length || mcp)

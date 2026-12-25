@@ -1,11 +1,11 @@
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { tr } from '@shared/i18n'
 import { polySvg } from '@shared/poly'
-import type { CopilotSignal, GuideSuggestion, Inventory } from '@shared/types'
+import { LISTING_DAYS, type CopilotSignal, type ExtraTool, type GuideSuggestion, type Inventory } from '@shared/types'
 import type { Ctx } from '../App'
 import { AskButton } from '../copilot/AskButton'
 import { askDrift, askIssues } from '../copilot/prompts'
-import { fmtTokens } from '../lib/model'
+import { fmtTokens, relTime } from '../lib/model'
 import { guideFindings } from '../lib/guide'
 import { SetIcon } from './InventorySets'
 
@@ -123,8 +123,8 @@ export function Guide({ ctx, inv, signal, step, setStep }: GuideProps) {
         {step === 1 && (
           <p>
             {f.measured
-              ? tr(`Misurati ${f.measured} server attivi su ${f.serverCount}: ${fmtTokens(f.codexTokens)} token nel conteggio di Codex.`,
-                `${f.measured} of ${f.serverCount} active servers measured: ${fmtTokens(f.codexTokens)} tokens as counted by Codex.`)
+              ? tr(`Misurati ${f.measured} server attivi su ${f.serverCount}. All’avvio pesano ≈${fmtTokens(f.claudeTokens)} token in Claude e ${fmtTokens(f.codexTokens)} in Codex. Gli schemi completi (${fmtTokens(f.schemaTokens)}) arrivano solo quando servono.`,
+                `${f.measured} of ${f.serverCount} active servers measured. At session start they take ≈${fmtTokens(f.claudeTokens)} tokens in Claude and ${fmtTokens(f.codexTokens)} in Codex. Full schemas (${fmtTokens(f.schemaTokens)}) load only when needed.`)
               : f.serverCount ? tr('Nessuna misura valida per i server attivi.', 'No successful measurements for active servers yet.')
                 : tr('Nessun server attivo.', 'No active servers.')}
           </p>
@@ -153,7 +153,28 @@ export function Guide({ ctx, inv, signal, step, setStep }: GuideProps) {
 
 function Notifications({ ctx, inv }: Pick<GuideProps, 'ctx' | 'inv'>) {
   const panel = useRef<HTMLDivElement>(null)
-  const count = inv.issues.length + inv.drift.length
+  const [extras, setExtras] = useState<ExtraTool[]>([])
+  const [installing, setInstalling] = useState<string>()
+  const [outcome, setOutcome] = useState<{ ok: boolean; text: string }>()
+  const loadExtras = () => window.api.getExtras().then(setExtras, () => undefined)
+  // Dopo ogni lettura delle cronologie: è da lì che si capisce cosa manca.
+  useEffect(() => void loadExtras(), [ctx.usage])
+  async function install(x: ExtraTool) {
+    setInstalling(x.id)
+    setOutcome(undefined)
+    try {
+      const r = await window.api.installExtras([x.id])
+      const failed = r.failed[0]
+      setOutcome(r.installed.length
+        ? { ok: true, text: tr(`${x.name} installato. Gli agenti lo trovano dalla prossima sessione.`, `${x.name} installed. Agents will find it from the next session.`) }
+        : { ok: false, text: tr(`${x.name} non installato`, `${x.name} was not installed`) + (failed ? ': ' + failed.error : '') })
+    } catch (e) {
+      setOutcome({ ok: false, text: (e as Error).message })
+    }
+    await loadExtras()
+    setInstalling(undefined)
+  }
+  const count = inv.issues.length + inv.drift.length + extras.length
   const title = tr('Segnalazioni di Poly', 'Poly’s notifications')
   function ask(prompt: string) {
     panel.current?.hidePopover()
@@ -168,7 +189,28 @@ function Notifications({ ctx, inv }: Pick<GuideProps, 'ctx' | 'inv'>) {
         <h2>{title}</h2>
         <button className="btn small" aria-label={tr('Chiudi', 'Close')} popoverTarget="poly-alerts" popoverTargetAction="hide"><SetIcon icon="close" /></button>
       </header>
-      {!count && <p>{tr('Nessuna segnalazione dall’ultima scansione.', 'No issues in the last scan.')}</p>}
+      {!count && !outcome && <p>{tr('Nessuna segnalazione dall’ultima scansione.', 'No issues in the last scan.')}</p>}
+      {(extras.length > 0 || outcome) && (
+        <section>
+          <h3>{tr('Strumenti che mancano agli agenti', 'Tools your agents are missing')}{extras.length > 0 && ` (${extras.length})`}</h3>
+          {extras.length > 0 && <p className="muted small">{tr(`Comandi e pacchetti Python non trovati in più sessioni negli ultimi ${LISTING_DAYS} giorni. Installarli evita tentativi falliti e token sprecati.`, `Commands and Python packages not found in several sessions over the last ${LISTING_DAYS} days. Installing them avoids failed attempts and wasted tokens.`)}</p>}
+          <ul className="issues extras">
+            {extras.map((x) => (
+              <li key={x.id}>
+                <div className="row between">
+                  <span><strong>{x.name}</strong> · {x.about}</span>
+                  <span className="row">
+                    <button className="btn small primary" disabled={!!installing} onClick={() => void install(x)}>{installing === x.id ? tr('Installo…', 'Installing…') : tr('Installa', 'Install')}</button>
+                    <button className="btn small ghost" disabled={!!installing} onClick={() => void window.api.ignoreSuggestion('extra|' + x.id, true).then(loadExtras)}>{tr('Non proporre più', 'Don’t suggest again')}</button>
+                  </span>
+                </div>
+                <div className="muted small">{tr(`Mancava in ${x.sessions} sessioni, l’ultima ${relTime(x.last)}`, `Missing in ${x.sessions} sessions, last ${relTime(x.last)}`)} · <code>{x.command}</code></div>
+              </li>
+            ))}
+          </ul>
+          <p role="status" className={outcome && !outcome.ok ? 'note err' : 'small'}>{outcome?.text}</p>
+        </section>
+      )}
       {inv.drift.length > 0 && (
         <section>
           <h3>{tr('Differenze tra app', 'Differences between apps')} ({inv.drift.length})</h3>

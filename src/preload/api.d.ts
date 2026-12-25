@@ -15,6 +15,8 @@ import type {
   CopilotModel,
   CopilotSignal,
   CopilotState,
+  ExtraResult,
+  ExtraTool,
   Inventory,
   McpProfileResult,
   ProfileProgress,
@@ -58,12 +60,16 @@ export interface PolyApi {
   cancelSkillProbe(): Promise<void>
   /** Avvia i server MCP indicati (hash di configurazione). Solo su azione esplicita dell'utente. */
   profileMcp(hashes: string[], force: boolean): Promise<void>
-  /** Uso delle skill negli ultimi 30 giorni, dalle cronologie delle chat (sola lettura, solo nomi di skill e cartelle). */
+  /** Uso delle skill negli ultimi USAGE_DAYS giorni, dalle cronologie delle chat (sola lettura: nomi, cartelle, orari e conteggi di token). */
   getSkillUsage(): Promise<SkillUsage>
   /** Suggerimenti per progetto da rules.yaml (o dalla regola predefinita sull'uso). Non scrivono nulla: si applicano con planScope. */
   getSuggestions(): Promise<SuggestionsResult>
   /** "Ignora" un suggerimento (id repo|chiave|azione): stato interno dell'app, nella cartella dati. */
   ignoreSuggestion(id: string, ignored: boolean): Promise<void>
+  /** Strumenti che agli agenti sono mancati in più sessioni e che si possono installare (nessun processo avviato). */
+  getExtras(): Promise<ExtraTool[]>
+  /** Installa con pip, winget o brew gli strumenti proposti. Solo su clic dell'utente. */
+  installExtras(ids: string[]): Promise<ExtraResult>
   reveal(path: string): Promise<void>
   // Copilota (M4): il Claude Code installato, isolato, che legge tramite il server MCP di PolyContext e non scrive.
   // Gli errori attesi tornano come { error } (testo da mostrare).

@@ -18,10 +18,10 @@ if (mode === 'hang') {
   process.stdin.on('data', () => {}) // legge e non risponde mai
   setInterval(() => {}, 1000)
 } else {
-  const server = new Server({ name: 'fixture', version: '1.2.3' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'fixture', version: '1.2.3' }, { capabilities: { tools: {} }, instructions: 'Istruzioni del server finto. '.repeat(400) })
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [
-      { name: 'small', description: 'Tool piccolo', inputSchema: { type: 'object', properties: {} } },
+      { name: 'small', description: 'Tool piccolo', inputSchema: { type: 'object', properties: {} }, _meta: { 'anthropic/alwaysLoad': true } },
       {
         name: 'big',
         description: 'Tool con schema ampio. '.repeat(20),

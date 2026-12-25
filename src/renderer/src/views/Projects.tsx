@@ -26,7 +26,7 @@ import { locale, tr } from '@shared/i18n'
 import type { Ctx } from '../App'
 import { AskButton } from '../copilot/AskButton'
 import { askEvaluate, askWiderWindow } from '../copilot/prompts'
-import { appBudget, type AppBudget, fmtFor, fmtTokens, instanceWeight, KIND_LABEL, locMap, activeText, reasonText, relTime, sessionCounts, skillUseCounts, tokensFor, usageName, type ProfileMap } from '../lib/model'
+import { appBudget, type AppBudget, fmtFor, fmtTokens, instanceWeight, KIND_LABEL, locMap, measuredStart, type MeasuredStart, activeText, reasonText, relTime, sessionCounts, skillUseCounts, tokensFor, toolSearchMode, usageName, type ProfileMap } from '../lib/model'
 import { shortPath } from './InventoryView'
 import { PlanModal, ResultNote } from './SyncView'
 
@@ -176,11 +176,15 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       ))}
                   </td>
                   <td className="num">{items.length}</td>
-                  {budgets.map((b) => (
-                    <td key={b.app} className="num" title={budgetTitle(b)}>
-                      {fmtFor(b.total, b.app)}
-                    </td>
-                  ))}
+                  {budgets.map((b) => {
+                    const real = measuredStart(ctx.usage, b.app, p.path)
+                    return (
+                      <td key={b.app} className="num" title={budgetTitle(b, real)}>
+                        {fmtFor(b.total, b.app)}
+                        {real && <div className="muted small">{tr('misurato', 'measured')} {fmtTokens(real.tokens)}</div>}
+                      </td>
+                    )
+                  })}
                 </tr>
                 {isOpen && (
                   <tr className="detail">
@@ -197,7 +201,7 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                           <tbody>
                             {items.map((i) => {
                               const l = locs.get(i.locationId)!
-                              const w = instanceWeight(i, ctx.profiles)
+                              const w = instanceWeight(i, ctx.profiles, l.consumers[0], toolSearchMode(inv, l.consumers[0], p.path, l.account) === 'off')
                               return (
                                 <tr key={i.id}>
                                   <td>
@@ -681,7 +685,7 @@ function pluginRows(inv: Inventory, profiles: ProfileMap): PluginRow[] {
     const r = get(i.source.slice(7))
     if (i.kind === 'skill') r.skills.add(i.name)
     if (i.kind === 'mcp') r.mcp.add(i.name)
-    r.w[app] += tokensFor(instanceWeight(i, profiles), app)?.n ?? 0
+    r.w[app] += tokensFor(instanceWeight(i, profiles, app, toolSearchMode(inv, app) === 'off'), app)?.n ?? 0
   }
   const on = (r: PluginRow) => Number(!!(r.on.claude || r.on.codex))
   return [...rows.values()].filter((r) => r.on.claude !== undefined || r.on.codex !== undefined).sort((a, b) => on(b) - on(a) || b.w.claude + b.w.codex - (a.w.claude + a.w.codex) || a.id.localeCompare(b.id))
@@ -975,7 +979,7 @@ function toggle(s: Set<string>, k: string, on: boolean): Set<string> {
 }
 
 /** Da cosa è composto il numero della riga: utente + macchina + progetto, comprese le skill dei plugin e quelle collegate. */
-function budgetTitle(b: AppBudget): string {
+function budgetTitle(b: AppBudget, real?: MeasuredStart): string {
   const k = b.byKind
   return [
     tr(`${APP_LABELS[b.app]}, a inizio sessione in questo repo:`, `${APP_LABELS[b.app]}, at session start in this repo:`),
@@ -988,15 +992,23 @@ function budgetTitle(b: AppBudget): string {
       `skills (name and description only; the body loads when needed): ${k.skill.count}, ${fmtFor(k.skill, b.app)}`
     ),
     tr(
-      `MCP (schema dei tool): ${k.mcp.count}, ${fmtFor(k.mcp, b.app)}${b.mcpUnprofiled ? ` — ${b.mcpUnprofiled} da misurare, esclusi` : ''}`,
-      `MCP (tool schemas): ${k.mcp.count}, ${fmtFor(k.mcp, b.app)}${b.mcpUnprofiled ? ` — ${b.mcpUnprofiled} not measured, excluded` : ''}`
+      `MCP (${b.mcpOnDemand.openai ? 'nomi e istruzioni' : 'schemi degli strumenti'}): ${k.mcp.count}, ${fmtFor(k.mcp, b.app)}${b.mcpUnprofiled ? ` — ${b.mcpUnprofiled} da misurare, esclusi` : ''}`,
+      `MCP (${b.mcpOnDemand.openai ? 'names and instructions' : 'tool schemas'}): ${k.mcp.count}, ${fmtFor(k.mcp, b.app)}${b.mcpUnprofiled ? ` — ${b.mcpUnprofiled} not measured, excluded` : ''}`
+    ),
+    b.mcpOnDemand.openai > 0 && tr(
+      `schemi MCP su richiesta, non contati: ${fmtFor(b.mcpOnDemand, b.app)}`,
+      `MCP schemas on demand, not counted: ${fmtFor(b.mcpOnDemand, b.app)}`
     ),
     b.overridesApplied
       ? tr(
           `eccezioni del repo (plugin, skill, MCP accesi o spenti qui): ${b.overridesApplied} elementi`,
           `repo exceptions (plugins, skills, MCP servers turned on or off here): ${b.overridesApplied} items`
         )
-      : ''
+      : '',
+    real && tr(
+      `misurato: ${fmtTokens(real.tokens)} token nella prima richiesta (${real.sessions === 1 ? 'unica sessione recente' : `sessione tipica fra le ultime ${real.sessions}`} qui), compresi prompt di sistema, strumenti integrati, connettori, memoria, hook e primo messaggio`,
+      `measured: ${fmtTokens(real.tokens)} tokens in the first request (${real.sessions === 1 ? 'only recent session' : `typical session among the last ${real.sessions}`} here), including system prompt, built-in tools, connectors, memory, hooks and first message`
+    )
   ]
     .filter(Boolean)
     .join('\n')

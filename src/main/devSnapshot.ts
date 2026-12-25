@@ -62,6 +62,14 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await shot('00b-context')
     await click('.agent-total', '')
   }
+  // La misura arriva dopo la lettura delle cronologie, che la prima volta dura diversi secondi.
+  const measured = '.agent-total:has(small)'
+  for (let i = 0; i < 120 && !await win.webContents.executeJavaScript(`!!document.querySelector('${measured}')`); i++) await wait(250)
+  if (await click(measured, '')) {
+    await wait(220)
+    await shot('00b-context-measured')
+    await click(measured, '')
+  }
   const [width, height] = win.getSize()
   if (width > 960) {
     win.setSize(960, height)

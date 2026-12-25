@@ -1,0 +1,72 @@
+[
+  {
+    "repo": "microsoft/TokenEconomizer",
+    "reviewed": {
+      "date": "2026-12-25",
+      "commit": "7cdeb264383e9600445b1d86a6d5a4304a540ead",
+      "release": "v0.1.0"
+    },
+    "watch": [
+      {
+        "path": "tokeneconomizer/trace",
+        "sha": "abf6c67a5c11d0059070caf8a812fcac353758a8",
+        "taken": true,
+        "why": "Come si leggono i token dalle cronologie: un conteggio per messaggio, elenco degli strumenti rimandati.",
+        "ours": [
+          "src/main/usage/skillUsage.ts",
+          "src/shared/budget.ts (measuredStart)"
+        ]
+      },
+      {
+        "path": "tokeneconomizer/pricing.py",
+        "sha": "1b3b0d325852e03a904394901d6abc982b9f0458",
+        "taken": true,
+        "why": "Peso di cache letta e scritta rispetto all'input nuovo.",
+        "ours": [
+          "src/shared/budget.ts (measuredStart)"
+        ]
+      },
+      {
+        "path": "tokeneconomizer/plugin/toolcheck.py",
+        "sha": "a4d0d83ced3690d857be0ec18dae572ef2adb258",
+        "taken": true,
+        "why": "Quali strumenti entrano davvero nella prima richiesta. Noi lo proviamo con i client veri e un modello finto.",
+        "ours": [
+          "src/shared/budget.ts (mcpWeight)",
+          "test/tool-loading-e2e.test.ts"
+        ]
+      },
+      {
+        "path": "tokeneconomizer/microskills/envfacts.py",
+        "sha": "0aefcc6bf400b3a826fbc3419932b2e7b989c072",
+        "taken": true,
+        "why": "Errori d'ambiente ripetuti fra sessioni. Noi proponiamo di installare ciò che manca, da un catalogo chiuso, invece di scriverlo nel contesto.",
+        "ours": [
+          "src/main/extras/catalog.ts",
+          "src/main/extras/extras.ts"
+        ]
+      },
+      {
+        "path": "tokeneconomizer/toolprune",
+        "sha": "c4a7e10573b427abec3659c4b1520009a25c85fa",
+        "taken": false,
+        "why": "Toglie i singoli strumenti mai usati. Scartato: con gli schemi su richiesta il risparmio è di poche migliaia di token, e scrive da solo nelle configurazioni.",
+        "ours": []
+      },
+      {
+        "path": "tokeneconomizer/loopguard",
+        "sha": "37a0105c8b6321f0f3aab8ce73b5ce76ee91bc58",
+        "taken": false,
+        "why": "Ferma i giri a vuoto. Scartato: hook in ogni sessione e chiamate a un modello.",
+        "ours": []
+      },
+      {
+        "path": "docs/PLUGIN.md",
+        "sha": "c81796c873b00cb771c9c813aa2c5b89a3f6aaa9",
+        "taken": false,
+        "why": "Client e versioni supportate, comportamento predefinito.",
+        "ours": []
+      }
+    ]
+  }
+]

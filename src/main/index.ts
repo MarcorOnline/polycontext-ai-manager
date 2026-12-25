@@ -361,6 +361,8 @@ function registerIpc(): void {
   ipcMain.handle('usage:skills', () => service.getSkillUsage())
   ipcMain.handle('rules:suggestions', () => service.getSuggestions())
   ipcMain.handle('rules:ignore', (_e, id: unknown, ignored: unknown) => service.ignoreSuggestion(String(id), ignored === true))
+  ipcMain.handle('extras:get', () => service.getExtras())
+  ipcMain.handle('extras:install', (_e, ids: unknown) => service.installExtras(strings(ids)))
   ipcMain.handle('profiles:run', (_e, hashes: string[], force: boolean) => service.profile(hashes, force))
   ipcMain.handle('sync:status', () => service.sync.getStatus())
   ipcMain.handle('sync:verify', () => service.sync.verifyAndHeal('utente'))

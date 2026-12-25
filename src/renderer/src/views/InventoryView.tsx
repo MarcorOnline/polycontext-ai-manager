@@ -4,7 +4,7 @@ import { tr } from '@shared/i18n'
 import { APP_LABELS, bridgeAvailable, presentApps, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location } from '@shared/types'
 import type { Ctx } from '../App'
 import { useInventoryPlan } from './useInventoryPlan'
-import { activeText, entityCopies, entityWeight, fmtTokens, instanceWeight, instMap, KIND_LABEL, locMap, mcpUseCounts, mcpUseOf, reasonText, relTime, skillUseCounts, STATUS_LABEL, usageName } from '../lib/model'
+import { activeText, entityCopies, entityWeight, fmtTokens, instanceWeight, instMap, KIND_LABEL, locMap, mcpSchemas, mcpUseCounts, mcpUseOf, reasonText, relTime, skillUseCounts, STATUS_LABEL, toolSearchMode, usageName } from '../lib/model'
 import { AskButton } from '../copilot/AskButton'
 import { askEntity, askStatus } from '../copilot/prompts'
 import { projectExceptions, syncedWarnings } from '@shared/inventorySets'
@@ -283,7 +283,8 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                           {e.instanceIds.map((id) => {
                             const i = insts.get(id)!
                             const l = locs.get(i.locationId)!
-                            const iw = instanceWeight(i, ctx.profiles)
+                            const iw = instanceWeight(i, ctx.profiles, l.consumers[0], toolSearchMode(inv, l.consumers[0], l.project, l.account) === 'off')
+                            const later = i.onDemandWeight ?? mcpSchemas(i, ctx.profiles)
                             return (
                               <tr key={id}>
                                 <td>
@@ -315,7 +316,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                                 </td>
                                 <td title={reasonText(i.disabledReason)}>{activeText(i)}</td>
                                 <td className="num">{iw ? fmtTokens(iw.openai) : '—'}</td>
-                                <td className="num">{i.onDemandWeight ? fmtTokens(i.onDemandWeight.openai) : '—'}</td>
+                                <td className="num">{later && later.openai !== iw?.openai ? fmtTokens(later.openai) : '—'}</td>
                                 <td className="mono small">{i.override ? '—' : i.contentHash.slice(0, 8)}</td>
                               </tr>
                             )

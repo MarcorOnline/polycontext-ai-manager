@@ -31,6 +31,11 @@ describe('profileServer', () => {
     expect(r.tools[0].weight.openai).toBeGreaterThan(r.tools[1].weight.openai)
     expect(r.total.openai).toBe(r.tools[0].weight.openai + r.tools[1].weight.openai)
     expect(r.total.claudeExact).toBe(false)
+    // All'avvio: nomi per Claude, una riga per Codex, istruzioni tagliate come fa ogni client.
+    expect(r.tools.map((t) => !!t.alwaysLoad)).toEqual([false, true])
+    expect(r.listed!.claude.openai).toBeGreaterThan(r.listed!.codex.openai)
+    expect(r.listed!.claude.openai).toBeLessThan(r.total.openai / 5)
+    expect(r.instructions!.claude.openai).toBeGreaterThan(r.instructions!.codex.openai * 10)
     await expectChildDead(pidFile)
   })
 

@@ -1,7 +1,7 @@
 {
   "name": "polycontext-ai-manager",
   "productName": "PolyContext",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "description": "Monitora, sincronizza e ottimizza skill, plugin, istruzioni e server MCP tra Claude Desktop, Codex Desktop e Orca.",
   "author": "Marco Rinaldi",
   "license": "MIT",
@@ -15,6 +15,7 @@
     "test": "vitest run",
     "scan": "vite-node --config vitest.config.mts scripts/scan-cli.ts",
     "sync:dry": "vite-node --config vitest.config.mts scripts/sync-dry.ts",
+    "upstream": "node scripts/upstream.mjs",
     "dist": "electron-vite build && electron-builder"
   },
   "dependencies": {

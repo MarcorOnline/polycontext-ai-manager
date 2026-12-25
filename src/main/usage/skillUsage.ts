@@ -1,14 +1,17 @@
 import { createReadStream, promises as fs } from 'node:fs'
 import path from 'node:path'
-import { LISTING_DAYS, type McpUse, type SkillObservation, type SkillUsage, type SkillUse } from '@shared/types'
+import { LISTING_DAYS, type McpUse, type MeasuredContext, type SkillObservation, type SkillUsage, type SkillUse } from '@shared/types'
 import { normalize, realPath } from '../core/fsutil'
+import { MISSING_MARKS, missingIn } from '../extras/catalog'
+import { claudeEstimateFactor } from '../core/tokens'
 import { claudeListing, codexListing, type Listing } from './skillListings'
+import { claudeParts, codexParts, type StartParts } from './startParts'
 
 type Family = SkillUse['family']
 
 /**
  * Stato per file di cronologia. Le cronologie crescono solo in coda: alla volta dopo si legge da `offset`.
- * La cache conserva nomi, cartelle, orari e metadati degli elenchi, mai il testo delle conversazioni.
+ * La cache conserva nomi, cartelle, orari, conteggi di token e metadati degli elenchi, mai il testo delle conversazioni.
  */
 interface FileState {
   size: number
@@ -25,18 +28,28 @@ interface FileState {
   /** Ultimo elenco iniettato per cartella nel file della sessione, separato dalle invocazioni. */
   observations?: Record<string, SkillObservation>
   subagent?: boolean
+  /** Orario dell'ultimo record letto. La data del file non basta: copie e sincronizzazioni la aggiornano anche a chat ferme da mesi. */
+  seen?: string
+  /** Token delle richieste al modello. app assente: sessione avviata da un programma (SDK, exec), che non si confronta con le altre. */
+  tokens?: Omit<MeasuredContext, 'cwd' | 'app' | 'parts'> & { app?: MeasuredContext['app'] }
+  /** Composizione della prima richiesta, finché non arriva la prima risposta. */
+  parts?: StartParts
+  /** La sessione è un fork: la prima richiesta contiene già la chat di origine e non misura un inizio. */
+  forked?: boolean
+  /** id del catalogo → ultima volta che un comando non l'ha trovato (ISO). */
+  missing?: Record<string, string>
 }
 
 export interface UsageCache {
-  /** 6: SKILL.md letti da Claude. Richiede la rilettura delle cronologie. */
-  v: 6
+  /** 7: token misurati e strumenti mancanti. Richiede la rilettura delle cronologie. */
+  v: 7
   files: Record<string, FileState>
 }
 
-export const emptyUsageCache = (): UsageCache => ({ v: 6, files: {} })
+export const emptyUsageCache = (): UsageCache => ({ v: 7, files: {} })
 
-const CLAUDE_MARKS = [Buffer.from('"Skill"'), Buffer.from('<command-name>'), Buffer.from('"mcp__'), Buffer.from('"skill_listing"'), Buffer.from('SKILL.md')]
-const CODEX_MARKS = [Buffer.from('SKILL.md'), Buffer.from('<skill>'), Buffer.from('"session_meta"'), Buffer.from('"turn_context"'), Buffer.from('McpToolCall'), Buffer.from('"namespace":"mcp__')]
+const CLAUDE_MARKS = [Buffer.from('"Skill"'), Buffer.from('<command-name>'), Buffer.from('"mcp__'), Buffer.from('"skill_listing"'), Buffer.from('SKILL.md'), Buffer.from('"input_tokens"'), ...MISSING_MARKS.map((m) => Buffer.from(m))]
+const CODEX_MARKS = [Buffer.from('SKILL.md'), Buffer.from('<skill>'), Buffer.from('"session_meta"'), Buffer.from('"turn_context"'), Buffer.from('McpToolCall'), Buffer.from('"namespace":"mcp__'), Buffer.from('"token_count"'), ...MISSING_MARKS.map((m) => Buffer.from(m))]
 const CWD_MARK = Buffer.from('"cwd"')
 const NL = 0x0a
 
@@ -49,6 +62,8 @@ export async function collectSkillUsage(
 ): Promise<{ usage: SkillUsage; cache: UsageCache }> {
   const t0 = Date.now()
   const since = now - days * 86_400_000
+  // La composizione serve solo per le sessioni recenti: contare i token di tutte costerebbe secondi.
+  const partsSince = new Date(now - LISTING_DAYS * 86_400_000).toISOString()
   const files = new Map<string, Family>()
   const roots = new Set<string>()
   for (const d of dirs) {
@@ -70,8 +85,8 @@ export async function collectSkillUsage(
     const prev = cache.v === next.v ? cache.files[file] : undefined
     let state: FileState
     if (prev && prev.family === family && prev.size === st.size && prev.mtimeMs === st.mtimeMs) state = prev
-    else if (prev && prev.family === family && st.size > prev.offset && prev.offset <= prev.size) state = await readFrom(file, { ...prev, uses: { ...prev.uses }, mcp: { ...prev.mcp }, observations: { ...prev.observations } }, st)
-    else state = await readFrom(file, { size: 0, mtimeMs: 0, offset: 0, family, uses: {}, mcp: {} }, st)
+    else if (prev && prev.family === family && st.size > prev.offset && prev.offset <= prev.size) state = await readFrom(file, { ...prev, uses: { ...prev.uses }, mcp: { ...prev.mcp }, observations: { ...prev.observations }, ...(prev.tokens && { tokens: { ...prev.tokens } }), ...(prev.parts && { parts: { ...prev.parts } }), missing: { ...prev.missing } }, st, partsSince)
+    else state = await readFrom(file, { size: 0, mtimeMs: 0, offset: 0, family, uses: {}, mcp: {} }, st, partsSince)
     next.files[file] = state
   }
   // Claude Code cancella le chat vecchie (di default dopo 30 giorni): nomi e orari già letti restano fino a fine finestra.
@@ -85,10 +100,15 @@ export async function collectSkillUsage(
   const uses: SkillUse[] = []
   const mcp: McpUse[] = []
   const sessions: SkillUsage['sessions'] = []
+  const contexts: MeasuredContext[] = []
+  const missing: NonNullable<SkillUsage['missing']> = []
   const latest = new Map<string, SkillObservation>()
   const listedSince = Math.max(since, now - LISTING_DAYS * 86_400_000)
-  for (const s of Object.values(next.files)) {
-    if (s.cwd) sessions.push({ family: s.family, cwd: s.cwd, t: new Date(s.mtimeMs).toISOString() })
+  for (const [file, s] of Object.entries(next.files)) {
+    if (s.tokens?.app && s.cwd && !s.subagent && !s.forked && s.tokens.first > 0 && Date.parse(s.tokens.t) >= listedSince) contexts.push({ ...s.tokens, app: s.tokens.app, cwd: s.cwd, ...(s.parts && { parts: s.parts }) })
+    for (const [id, t] of Object.entries(s.missing ?? {})) if (Date.parse(t) >= listedSince) missing.push({ id, session: sessionOf(file), t })
+    const t = s.seen && Number.isFinite(Date.parse(s.seen)) ? s.seen : new Date(s.mtimeMs).toISOString()
+    if (s.cwd && Date.parse(t) >= since) sessions.push({ family: s.family, cwd: s.cwd, t })
     for (const obs of Object.values(s.observations ?? {})) {
       if (Date.parse(obs.t) < listedSince || Date.parse(obs.t) > now) continue
       const key = `${obs.family}\u0000${normalize(obs.cwd)}`
@@ -107,9 +127,16 @@ export async function collectSkillUsage(
     }
   }
   return {
-    usage: { days, computedAt: new Date(now).toISOString(), durationMs: Date.now() - t0, files: Object.keys(next.files).length, uses, mcp, sessions, observations: [...latest.values()] },
+    usage: { days, computedAt: new Date(now).toISOString(), durationMs: Date.now() - t0, files: Object.keys(next.files).length, uses, mcp, sessions, contexts, claudeFactor: claudeEstimateFactor(), missing, observations: [...latest.values()] },
     cache: next
   }
+}
+
+/** Un subagente di Claude (<sessione>/subagents/…) fa parte della sessione che l'ha avviato. */
+function sessionOf(file: string): string {
+  const parts = file.split(/[\\/]/)
+  const i = parts.lastIndexOf('subagents')
+  return i > 0 ? parts[i - 1] : path.basename(file, '.jsonl')
 }
 
 async function jsonlFiles(dir: string): Promise<string[]> {
@@ -121,28 +148,42 @@ async function jsonlFiles(dir: string): Promise<string[]> {
   }
 }
 
-async function readFrom(file: string, state: FileState, st: import('node:fs').Stats): Promise<FileState> {
+async function readFrom(file: string, state: FileState, st: import('node:fs').Stats, partsSince: string): Promise<FileState> {
   const marks = state.family === 'claude' ? CLAUDE_MARKS : CODEX_MARKS
   const sessionId = path.basename(file, '.jsonl')
   let pending: Buffer[] = []
   let pendingLen = 0
   let offset = state.offset
+  /** Claude scrive un record per blocco di risposta e ripete lo stesso conteggio: si conta una volta per messaggio. */
+  const counted = new Set<unknown>()
   const onLine = (line: Buffer) => {
     // Claude: la cartella della sessione dalla prima riga che la riporta (una sola lettura JSON in più per file).
     const needCwd = state.family === 'claude' && !state.cwd && line.indexOf(CWD_MARK) !== -1
-    if (!needCwd && !marks.some((m) => line.indexOf(m) !== -1)) return
+    // Prima della prima risposta ogni riga può essere una parte del contesto iniziale.
+    const starting = !state.tokens?.first
+    if (!needCwd && !starting && !marks.some((m) => line.indexOf(m) !== -1)) return
     let o: Record<string, unknown>
     try {
       o = JSON.parse(line.toString('utf8'))
     } catch {
       return
     }
+    if (typeof o.timestamp === 'string' && !(state.seen! >= o.timestamp)) state.seen = o.timestamp
+    const partsOf = starting && !state.subagent && typeof o.timestamp === 'string' && o.timestamp >= partsSince ? (state.parts ??= {}) : undefined
     if (state.family === 'claude') {
       // I fork possono riportare record della sessione di origine. Non sommare i loro delta.
+      if (starting && typeof o.sessionId === 'string' && o.sessionId !== sessionId) state.forked = true
       if (o.type === 'attachment' && typeof o.sessionId === 'string' && o.sessionId !== sessionId) return
       if (!state.cwd && typeof o.cwd === 'string') state.cwd = o.cwd
+      if (o.sessionId === sessionId && !o.isSidechain) {
+        if (partsOf) claudeParts(o, partsOf)
+        claudeTokens(o, state, counted)
+      }
       claudeLine(o, state)
-    } else codexLine(o, state)
+    } else {
+      if (partsOf && o.type === 'response_item' && o.payload) codexParts(o.payload as Record<string, unknown>, partsOf)
+      codexLine(o, state)
+    }
   }
   try {
     await new Promise<void>((resolve, reject) => {
@@ -200,6 +241,40 @@ function add(state: FileState, skill: string, cwd: string | undefined, t: unknow
   if (!prev || prev < ts) state[into][k] = ts
 }
 
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0)
+
+/** Input di una richiesta: nuovo, scritto in cache e riletto dalla cache. */
+function claudeTokens(o: Record<string, unknown>, state: FileState, counted: Set<unknown>) {
+  const m = o.message as { id?: unknown; model?: unknown; usage?: Record<string, unknown> } | undefined
+  if (o.type !== 'assistant' || !m?.usage || m.model === '<synthetic>' || counted.has(m.id) || typeof o.timestamp !== 'string') return
+  counted.add(m.id)
+  const cached = count(m.usage.cache_read_input_tokens)
+  const input = count(m.usage.input_tokens) + count(m.usage.cache_creation_input_tokens) + cached
+  if (!input) return
+  const entry = typeof o.entrypoint === 'string' ? o.entrypoint : ''
+  const app = entry.startsWith('sdk') ? undefined : entry.startsWith('orca') ? 'orca-claude' : 'claude'
+  state.tokens ??= { t: o.timestamp, first: input, input: 0, cached: 0, ...(app && { app }) }
+  state.tokens.input += input
+  state.tokens.cached += cached
+}
+
+function noteMissing(state: FileState, output: unknown, t: unknown) {
+  if (typeof output !== 'string' || typeof t !== 'string') return
+  for (const id of missingIn(output)) {
+    state.missing ??= {}
+    if (!(state.missing[id] >= t)) state.missing[id] = t
+  }
+}
+
+/** L'uscita di un comando di Claude: testo separato se è riuscito, "Error: Exit code N" se no. I file letti non contano. */
+function claudeOutput(o: Record<string, unknown>, content: unknown): string | undefined {
+  const r = o.toolUseResult as { stdout?: unknown; stderr?: unknown } | string | undefined
+  if (typeof r === 'string') return r.startsWith('Error: Exit code') ? r : undefined
+  if (r) return typeof r.stdout === 'string' ? `${r.stdout}\n${typeof r.stderr === 'string' ? r.stderr : ''}` : undefined
+  const failed = Array.isArray(content) ? content.filter((c) => c?.type === 'tool_result' && c.is_error).flatMap((c) => textParts(c.content)).join('\n') : ''
+  return failed.startsWith('Exit code') ? failed : undefined
+}
+
 /** "mcp__<server>__<tool>" → server (Claude; i server dei plugin sono "plugin_<plugin>_<server>"). */
 const mcpServerOf = (tool: string): string | undefined => /^mcp__(.+?)__/.exec(tool)?.[1]
 
@@ -225,6 +300,7 @@ function claudeLine(o: Record<string, unknown>, state: FileState) {
       if (server) add(state, server, cwd, o.timestamp, 'mcp')
     }
   } else if (o.type === 'user') {
+    noteMissing(state, claudeOutput(o, msg?.content), o.timestamp)
     for (const m of textParts(msg?.content).join('\n').matchAll(/<command-name>\/?([^<\s]+)<\/command-name>/g)) add(state, m[1], cwd, o.timestamp)
   }
 }
@@ -237,13 +313,29 @@ function codexLine(o: Record<string, unknown>, state: FileState) {
   const p = o.payload as Record<string, unknown> | undefined
   if (!p) return
   // Alcuni fork di Codex ricopiano session_meta del padre dopo il proprio. Fa fede la prima intestazione.
+  if (o.type === 'session_meta' && !state.tokens && typeof o.timestamp === 'string') {
+    const from = typeof p.originator === 'string' ? p.originator : ''
+    const app = from === 'codex_exec' || p.source === 'exec' ? undefined : from.startsWith('orca') ? 'orca-codex' : 'codex'
+    state.tokens = { t: o.timestamp, first: 0, input: 0, cached: 0, ...(app && { app }) }
+    if (p.forked_from_id) state.forked = true
+  }
+  if (p.type === 'token_count') {
+    const info = p.info as { last_token_usage?: Record<string, unknown>; total_token_usage?: Record<string, unknown> } | null
+    if (!info || !state.tokens) return
+    state.tokens.first ||= count(info.last_token_usage?.input_tokens)
+    // Il totale è già cumulato dalla sessione.
+    state.tokens.input = count(info.total_token_usage?.input_tokens)
+    state.tokens.cached = count(info.total_token_usage?.cached_input_tokens)
+    return
+  }
   if (o.type === 'session_meta') state.subagent ??= p.source === 'subagent' || (!!p.source && typeof p.source === 'object' && 'subagent' in p.source)
   if ((o.type === 'session_meta' || o.type === 'turn_context') && typeof p.cwd === 'string') {
     state.cwd = p.cwd
     return
   }
   // Chiamata a un server MCP: evento di fine elemento (McpToolCall con server) o function_call con namespace mcp__<server>.
-  const item = p.item as { type?: unknown; server?: unknown } | undefined
+  const item = p.item as { type?: unknown; server?: unknown; aggregated_output?: unknown } | undefined
+  if (item?.type === 'CommandExecution') return noteMissing(state, item.aggregated_output, o.timestamp)
   if (item?.type === 'McpToolCall' && typeof item.server === 'string') {
     add(state, item.server, state.cwd, o.timestamp, 'mcp')
     return

@@ -5,7 +5,7 @@ import { APP_LABELS, bridgeAvailable, BRIDGE_ROUTES, type BridgeTarget, type Syn
 import { inventorySets, syncedWarnings, type Package } from '@shared/inventorySets'
 import { AskButton } from '../copilot/AskButton'
 import { askDoubleLoaded } from '../copilot/prompts'
-import { fmtFor, KIND_LABEL, tokensFor, type AppBudget } from '../lib/model'
+import { fmtFor, fmtTokens, KIND_LABEL, measuredStart, tokensFor, type AppBudget } from '../lib/model'
 import type { Ctx } from '../App'
 
 const paths = {
@@ -90,17 +90,20 @@ interface Props {
   preview: (prepare: () => Promise<SyncPlan>) => void
 }
 
-function AgentBudget({ budget, max, ctx, inv }: Pick<Props, 'ctx' | 'inv'> & { budget: AppBudget; max: number }) {
-  const { app, total, byKind, mcpUnprofiled, doubleLoaded, account } = budget
+function AgentBudget({ budget, max, ctx, inv, repo }: Pick<Props, 'ctx' | 'inv' | 'repo'> & { budget: AppBudget; max: number }) {
+  const { app, total, byKind, mcpUnprofiled, mcpOnDemand, doubleLoaded, account } = budget
   const panel = useRef<HTMLDivElement>(null)
   const id = 'context-' + app
   const title = tr('Contesto stimato a inizio sessione', 'Estimated context at session start')
   const tokens = fmtFor(total, app) + tr(' token', ' tokens')
+  const real = measuredStart(ctx.usage, app, repo, inv)
+  const parts = real?.parts
+  const measured = (n: number) => (n ? fmtTokens(n) : '—')
   const pending = mcpUnprofiled ? tr(`${mcpUnprofiled} MCP da misurare`, `${mcpUnprofiled} unmeasured MCP`) : ''
   return <>
     <button className="agent-total" style={{ anchorName: '--' + id }} popoverTarget={id} title={[title, pending].filter(Boolean).join(' · ')}
       aria-label={[label(app), title, tokens, pending].filter(Boolean).join(' · ')}>
-      <strong>{tokens}</strong>
+      <strong>{tokens}{real && <small>{tr(` su ${fmtTokens(real.tokens)} misurati`, ` of ${fmtTokens(real.tokens)} measured`)}</small>}</strong>
       {(mcpUnprofiled > 0 || doubleLoaded.length > 0) && <SetIcon icon="warning" />}
       <SetIcon icon="down" />
       <span className="bar thin"><span style={{ width: (tokensFor(total, app)!.n / max) * 100 + '%' }} /></span>
@@ -109,14 +112,31 @@ function AgentBudget({ budget, max, ctx, inv }: Pick<Props, 'ctx' | 'inv'> & { b
       <h3>{label(app)} · {tokens}</h3>
       <p>{title}{account && tr(' · Profilo con più token', ' · Largest profile')}</p>
       <table className="mini">
-        <thead><tr><th>{tr('Tipo', 'Type')}</th><th>{tr('Attivi', 'Active')}</th><th>{tr('Token', 'Tokens')}</th></tr></thead>
+        <thead><tr><th>{tr('Tipo', 'Type')}</th><th>{tr('Attivi', 'Active')}</th><th>{parts ? tr('Stima', 'Estimate') : tr('Token', 'Tokens')}</th>{parts && <th>{tr('Misurati', 'Measured')}</th>}</tr></thead>
         <tbody>
           {(['instructions', 'skill', 'mcp'] as const).map(k =>
-            <tr key={k}><td>{KIND_LABEL[k]}</td><td>{byKind[k].count}</td><td>{k === 'mcp' && mcpUnprofiled && mcpUnprofiled === byKind.mcp.count ? '—' : fmtFor(byKind[k], app)}</td></tr>
+            <tr key={k}><td>{KIND_LABEL[k]}</td><td>{byKind[k].count}</td><td>{k === 'mcp' && mcpUnprofiled && mcpUnprofiled === byKind.mcp.count ? '—' : fmtFor(byKind[k], app)}</td>{parts && <td>{measured(parts[k])}</td>}</tr>
           )}
+          {parts && ([
+            [tr('Connettori e server dell’app', 'Connectors and app servers'), parts.connectors],
+            [tr('Memoria', 'Memory'), parts.memory],
+            ['Hook', parts.hooks],
+            [tr('Prompt e strumenti integrati', 'System prompt and built-in tools'), parts.base],
+            [tr('Primo messaggio', 'First message'), parts.message]
+          ] as const).filter(([, n]) => n > 0).map(([name, n]) => <tr key={name}><td>{name}</td><td /><td>—</td><td>{measured(n)}</td></tr>)}
+          {parts && <tr className="sum"><td>{tr('Totale', 'Total')}</td><td /><td>{fmtFor(total, app)}</td><td>{fmtTokens(real.tokens)}</td></tr>}
         </tbody>
       </table>
-      <p>{tr('La stima include istruzioni, nomi e descrizioni delle skill e strumenti MCP misurati. I filtri di ricerca non cambiano il totale.', 'Includes instructions, skill names and descriptions, and measured MCP tools. Search filters do not change the total.')}</p>
+      <p>{mcpOnDemand.openai > 0
+        ? tr(`La stima include istruzioni, nomi e descrizioni delle skill, nomi e istruzioni dei server MCP misurati. Gli schemi degli strumenti (${fmtFor(mcpOnDemand, app)} token) arrivano solo quando servono e restano fuori.`, `Includes instructions, skill names and descriptions, and the names and instructions of measured MCP servers. Tool schemas (${fmtFor(mcpOnDemand, app)} tokens) load only when needed and are left out.`)
+        : tr('La stima include istruzioni, nomi e descrizioni delle skill e strumenti MCP misurati.', 'Includes instructions, skill names and descriptions, and measured MCP tools.')}{' '}
+        {tr('I filtri di ricerca non cambiano il totale.', 'Search filters do not change the total.')}</p>
+      {real && <p>
+        <strong>{tr('Misurato', 'Measured')} · {fmtTokens(real.tokens)} {tr('token', 'tokens')}</strong><br />
+        {tr(`Prima richiesta ${real.sessions === 1 ? 'dell’unica sessione recente' : `della sessione tipica fra le ultime ${real.sessions}`}${repo ? ' di questo progetto' : ', in qualunque progetto'}. La stima conta solo ciò che configuri qui: istruzioni, skill e server MCP.`,
+          `First request of the ${real.sessions === 1 ? 'only recent session' : `typical session among the last ${real.sessions}`}${repo ? ' in this project' : ', in any project'}. The estimate only counts what you configure here: instructions, skills and MCP servers.`)}
+        {real.cached > 0 && ' ' + tr(`Durante quelle sessioni il ${Math.round(real.cached * 100)}% dei token in ingresso è stato riletto dalla cache, a costo ridotto.`, `During those sessions ${Math.round(real.cached * 100)}% of input tokens were re-read from the cache, at a reduced cost.`)}
+      </p>}
       {!!pending && <p className="warn-text">{pending}</p>}
       {!!doubleLoaded.length && <div>
         <p>{tr('Skill in più cartelle', 'Skills in multiple folders')} · {doubleLoaded.join(', ')}</p>
@@ -321,7 +341,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
               {app !== 'claude' && app !== 'codex' && <i title={app === 'opencode' ? tr('Per collegare skill alla repo usa Poly Bridge', 'Use Poly Bridge to link skills in this repo') : tr('Sola lettura', 'Read-only')}><SetIcon icon="lock" /></i>}
               <span title={tr('Elementi nella colonna', 'Items in this column')}>{packages.length}</span>
             </header>
-            <AgentBudget ctx={ctx} inv={inv} budget={budget} max={maxTokens} />
+            <AgentBudget ctx={ctx} inv={inv} repo={repo} budget={budget} max={maxTokens} />
             {!!library.length && <button className="inv-agent-note" aria-pressed={focus?.app === app} aria-controls="inv-library"
               onClick={() => setAgent(focus?.app === app ? undefined : app)}
               title={[tr(`Vedi quali pacchetti di Poly sono attivi in ${label(app)}`, `See which Poly packages are active in ${label(app)}`),

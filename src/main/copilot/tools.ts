@@ -31,8 +31,8 @@ import { normalize, readJson, readText } from '../core/fsutil'
 import { maskSecrets } from '../core/secrets'
 import { ConfigPathError, configRoots, readConfig, type ConfigScope } from '../sync/configFiles'
 import { DocEditError } from '../sync/docEdit'
-import { isProbeEngine, PROBE_ENGINES, USAGE_DAYS, type EditOp } from '@shared/types'
-import { historySince, inProject, mcpUseCounts, usageName } from '@shared/budget'
+import { isProbeEngine, presentApps, PROBE_ENGINES, USAGE_DAYS, type EditOp } from '@shared/types'
+import { entityWeight, historySince, inProject, mcpUseCounts, mcpWeight, measuredStart, usageName } from '@shared/budget'
 import { BUILTIN_KEEP, keepMatcher } from '@shared/keep'
 import { projectKey, skillMatrix } from '@shared/skillProbe'
 import { validSkillName } from '../usage/skillListings'
@@ -202,6 +202,11 @@ function editOps(list: { tipo: (typeof OP_TYPES)[number]; file: string; chiave?:
 const APPS = ['claude', 'codex', 'orca-claude', 'orca-codex', 'opencode', 'cursor', 'copilot', 'antigravity'] as const
 
 const clip = (s: string | undefined, n: number) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s)
+/** Senza contare le eccezioni (alwaysLoad, tool search spento), che stanno nella configurazione e non nella misura. */
+const mcpTokens = (p: McpProfileResult) => p.ok ? {
+  allAvvio: { codex: mcpWeight({}, p, 'codex').openai, claude: mcpWeight({}, p, 'claude').claude, claudeStimato: true, ...(p.instructions ? {} : { senzaIstruzioni: 'misura vecchia: rimisurare' }) },
+  schemiSuRichiesta: tokens(p.total)
+} : undefined
 const tokens = (w?: TokenWeight) => (w ? { codex: w.openai, claude: w.claude, claudeStimato: !w.claudeExact } : undefined)
 
 function needInventory(src: CopilotSource): Inventory {
@@ -342,11 +347,15 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         const inv = needInventory(src)
         const count = (f: (e: Entity) => string) => inv.entities.reduce<Record<string, number>>((m, e) => ((m[f(e)] = (m[f(e)] ?? 0) + 1), m), {})
         const byId = new Map(inv.instances.map((i) => [i.id, i]))
+        const profiles = new Map(src.profiles().map((p) => [p.configHash, p]))
+        const usage = await src.skillUsage().catch(() => undefined)
         const heavy = inv.entities
-          .filter((e) => e.weight && e.instanceIds.some((id) => byId.get(id)?.enabled))
-          .sort((a, b) => b.weight!.openai - a.weight!.openai)
+          .filter((e) => e.instanceIds.some((id) => byId.get(id)?.enabled))
+          .map((e) => ({ e, w: entityWeight(e, inv, profiles) }))
+          .filter((x) => x.w)
+          .sort((a, b) => b.w!.openai - a.w!.openai)
           .slice(0, 15)
-          .map((e) => ({ chiave: e.key, nativo: !!e.native, app: e.apps, token: tokens(e.weight) }))
+          .map(({ e, w }) => ({ chiave: e.key, nativo: !!e.native, app: e.apps, token: tokens(w) }))
         return {
           nativi: nativeItems(src),
           scansione: inv.scannedAt,
@@ -354,9 +363,13 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           elementiPerStato: count((e) => e.status),
           progetti: inv.projects.map((p) => (p.isGit ? p.path : `${p.path} (senza git)`)),
           piùPesanti: heavy,
+          contestoMisurato: presentApps(inv).flatMap((app) => {
+            const m = measuredStart(usage, app, undefined, inv)
+            return m ? [{ app, tokenPrimaRichiesta: m.tokens, sessioni: m.sessions, quotaDaCache: Math.round(m.cached * 100) / 100, ...(m.parts && { composizione: m.parts }) }] : []
+          }),
           problemi: { totale: inv.issues.length, primi: inv.issues.slice(0, 20).map((i) => `${i.path}: ${i.message}`) },
           differenzeOrca: inv.drift.map((d) => ({ titolo: d.title, dettaglio: d.detail })),
-          note: "Le chiavi degli elementi sono tipo:nome (es. skill:pdf, mcp:github, plugin:x@marketplace). I token 'claude' sono stime quando claudeStimato è true."
+          note: "Le chiavi degli elementi sono tipo:nome (es. skill:pdf, mcp:github, plugin:x@marketplace). I token 'claude' sono stime quando claudeStimato è true. I token sono quelli di inizio sessione: per i server MCP nomi degli strumenti e istruzioni, perché Claude e Codex caricano gli schemi solo quando servono. contestoMisurato è la prima richiesta reale della sessione tipica fra le ultime. composizione la divide: instructions, skill e mcp sono ciò che le stime contano; connectors sono i connettori dell'account e i server interni dell'app, che nessun file locale definisce; base è la parte fissa (prompt di sistema e strumenti integrati)."
         }
       }
     },
@@ -418,7 +431,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
             contenuto.definizione = first.mcp
             const prof = first.mcpConfigHash ? src.profiles().find((p) => p.configHash === first.mcpConfigHash) : undefined
             contenuto.profilo = prof
-              ? { ok: prof.ok, errore: prof.error, misurato: prof.profiledAt, token: tokens(prof.total), strumenti: prof.tools.map((t) => ({ nome: t.name, token: t.weight.openai, descrizione: clip(t.description, 160) })) }
+              ? { ok: prof.ok, errore: prof.error, misurato: prof.profiledAt, token: mcpTokens(prof), strumenti: prof.tools.map((t) => ({ nome: t.name, token: t.weight.openai, descrizione: clip(t.description, 160) })) }
               : 'non misurato: il profiler si avvia solo dalla vista MCP, su richiesta dell\'utente'
           }
         }
@@ -639,7 +652,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'profili_mcp',
       description:
-        "I server MCP misurati dal profiler: esito, quanti strumenti espongono e quanti token pesano i loro schemi. Il profiler si avvia solo dalla vista MCP, su richiesta dell'utente: un server non misurato qui non c'è.",
+        "I server MCP misurati dal profiler: esito, quanti strumenti espongono, quanti token entrano a ogni sessione (allAvvio: nomi e istruzioni) e quanti ne pesano gli schemi, che Claude e Codex caricano solo quando servono (schemiSuRichiesta). Spegnere un server fa risparmiare a ogni sessione solo allAvvio. Il profiler si avvia solo dalla vista MCP, su richiesta dell'utente: un server non misurato qui non c'è.",
       input: {},
       async run() {
         return src.profiles().map((p) => ({
@@ -647,7 +660,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           ok: p.ok,
           ...(p.ok ? {} : { errore: p.errorKind, dettaglio: clip(p.error, 300) }),
           strumenti: p.tools.length,
-          token: tokens(p.total),
+          token: mcpTokens(p),
           misurato: p.profiledAt
         }))
       }

@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import fsSync, { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { ScoutTools, AdoptCandidate, CopilotEvent, CopilotPlanRequest, CopilotSignal, InstallRequest, ScoutRisk, ScoutSkill, SyncApplyResult, SyncPlan, Inventory, McpProfileResult, McpServerDef, ProfileProgress, Rule, ScanPhase, ScanStatus, Settings, SkillUsage, SuggestionsResult } from '@shared/types'
+import type { ExtraResult, ExtraTool, ScoutTools, AdoptCandidate, CopilotEvent, CopilotPlanRequest, CopilotSignal, InstallRequest, ScoutRisk, ScoutSkill, SyncApplyResult, SyncPlan, Inventory, McpProfileResult, McpServerDef, ProfileProgress, Rule, ScanPhase, ScanStatus, Settings, SkillUsage, SuggestionsResult } from '@shared/types'
 import { copilotWorkDir, createCopilot, type Copilot, type CopilotDeps } from './copilot/chat'
 import { claudeEnv, findClaude, runClaudeCommand } from './copilot/claudeCode'
 import { startCopilotMcp, type CopilotMcp } from './copilot/mcpServer'
@@ -11,6 +11,7 @@ import { isDir, normalize, readText } from './core/fsutil'
 import { SettingsStore } from './core/settings'
 import type { Diagnostics } from './core/diagnostics'
 import { setClaudeEstimateFactor } from './core/tokens'
+import { extraTools, installExtras } from './extras/extras'
 import { ProfileCache } from './profiler/cache'
 import { skillMatrix } from '@shared/skillProbe'
 import { probeCatalog, SkillProbes } from './profiler/skillProbe'
@@ -275,6 +276,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
         uses: r.usage.uses.filter((u) => !mine(u.cwd)),
         mcp: r.usage.mcp?.filter((u) => !mine(u.cwd)),
         sessions: r.usage.sessions.filter((x) => !mine(x.cwd)),
+        contexts: r.usage.contexts?.filter((x) => !mine(x.cwd)),
         observations: r.usage.observations?.filter((o) => !mine(o.cwd))
       }
       this.emit('skillUsage', this.usage)
@@ -285,9 +287,34 @@ export class AppService extends EventEmitter<ServiceEvents> {
     return this.usagePromise
   }
 
+  // ---------------- Strumenti mancanti (campanella) ----------------
+
+  /** Installati in questa sessione dell'app: il PATH ricevuto all'avvio può non vederli ancora. */
+  private extrasDone = new Set<string>()
+  private extrasRun?: Promise<ExtraResult>
+
+  /** Strumenti che agli agenti sono mancati più volte. Legge le cronologie già analizzate e guarda i file, non avvia nulla. */
+  async getExtras(): Promise<ExtraTool[]> {
+    const usage = await this.getSkillUsage().catch(() => undefined)
+    return extraTools(usage, new Set([...(await this.loadIgnored()), ...[...this.extrasDone].map((id) => `extra|${id}`)]), { env: claudeEnv() })
+  }
+
+  /** Installa su clic dell'utente, un'installazione alla volta e solo ciò che la campanella sta proponendo. */
+  installExtras(ids: string[]): Promise<ExtraResult> {
+    this.extrasRun ??= (async () => {
+      const offered = new Set((await this.getExtras()).map((x) => x.id))
+      const r = await installExtras(ids.filter((id) => offered.has(id)), { env: claudeEnv() })
+      for (const id of r.installed) this.extrasDone.add(id)
+      return r
+    })().finally(() => {
+      this.extrasRun = undefined
+    })
+    return this.extrasRun
+  }
+
   // ---------------- Regole e suggerimenti per progetto (M3) ----------------
 
-  /** Suggerimenti ignorati (repo|chiave|azione, user|chiave|azione) e candidati all'adozione ignorati (adopt|chiave). */
+  /** Suggerimenti ignorati (repo|chiave|azione, user|chiave|azione), candidati all'adozione (adopt|chiave) e strumenti (extra|id) ignorati. */
   private get ignoredFile() {
     return path.join(this.userData, 'suggestions-ignored.json')
   }

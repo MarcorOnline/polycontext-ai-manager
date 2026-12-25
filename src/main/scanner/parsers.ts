@@ -50,6 +50,8 @@ export interface ParsedMcp {
   disabledReason?: string
   /** Codex, voce senza command/url: eccezione a un server ereditato, con il valore di enabled ('partial' se manca). */
   override?: Instance['override']
+  /** Claude: carica gli schemi del server all'avvio (true) o sempre su richiesta (false). */
+  alwaysLoad?: boolean
 }
 
 function strRecord(v: unknown): Record<string, string> | undefined {
@@ -87,7 +89,7 @@ export function parseClaudeMcpMap(json: unknown, vars: Record<string, string> = 
     const e = v as Record<string, unknown>
     if (!e.command && !e.url) continue
     const disabled = e.disabled === true || e.enabled === false
-    out.push({ name, def: claudeEntryToDef(name, e, vars), enabled: !disabled, disabledReason: disabled ? tr('disabled nella config', 'disabled in the config') : undefined })
+    out.push({ name, def: claudeEntryToDef(name, e, vars), enabled: !disabled, disabledReason: disabled ? tr('disabled nella config', 'disabled in the config') : undefined, ...(typeof e.alwaysLoad === 'boolean' && { alwaysLoad: e.alwaysLoad }) })
   }
   return out
 }

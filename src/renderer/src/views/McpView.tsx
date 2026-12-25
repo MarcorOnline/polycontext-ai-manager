@@ -4,7 +4,7 @@ import { APP_LABELS, type AppId, type Instance, type Inventory, type McpProfileR
 import type { Ctx } from '../App'
 import { AskButton } from '../copilot/AskButton'
 import { askMcpError } from '../copilot/prompts'
-import { fmtTokens, locMap, relTime } from '../lib/model'
+import { fmtTokens, locMap, relTime, serverStart } from '../lib/model'
 import { shortPath } from './InventoryView'
 
 interface Server {
@@ -25,6 +25,8 @@ const ERR_LABEL: Record<string, string> = {
   protocol: tr('errore di protocollo', 'protocol error'),
   unsupported: tr('non supportato', 'not supported')
 }
+
+const START_HELP = tr('Token che entrano a ogni sessione: nomi degli strumenti (Claude) e istruzioni del server', 'Tokens added to every session: tool names (Claude) and server instructions')
 
 export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const [open, setOpen] = useState<string>()
@@ -58,14 +60,17 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
     const tools = ctx.profiles.get(s.hash)?.tools.map((t) => t.name) ?? []
     return [s.name, ...s.where, def?.url ?? '', def?.command ?? '', ...(def?.args ?? []), ...tools].some((x) => x.toLowerCase().includes(needle))
   }
+  const start = useMemo(() => new Map(servers.map((s) => [s.hash, { claude: serverStart(s.insts, inv, ctx.profiles, 'claude'), codex: serverStart(s.insts, inv, ctx.profiles, 'codex') }])), [servers, inv, ctx.profiles])
+  // Prima chi pesa di più all'avvio; a parità, chi ha gli schemi più grandi.
+  const heavy = (s: Server) => Math.max(start.get(s.hash)?.claude?.openai ?? -1, start.get(s.hash)?.codex?.openai ?? -1)
   const shown = servers
     .filter((s) => (scope === 'all' || s.enabled) && matches(s))
     .filter(s => scope === 'failed' ? ctx.profiles.get(s.hash)?.ok === false : scope !== 'pending' || !ctx.profiles.has(s.hash))
-    .sort((a, b) => (ctx.profiles.get(b.hash)?.total.openai ?? -1) - (ctx.profiles.get(a.hash)?.total.openai ?? -1) || a.name.localeCompare(b.name))
+    .sort((a, b) => heavy(b) - heavy(a) || (ctx.profiles.get(b.hash)?.total.openai ?? -1) - (ctx.profiles.get(a.hash)?.total.openai ?? -1) || a.name.localeCompare(b.name))
   const measured = shown.filter((s) => ctx.profiles.get(s.hash)?.ok)
-  const totalOpenai = measured.reduce((n, s) => n + (ctx.profiles.get(s.hash)?.total.openai ?? 0), 0)
-  const totalClaude = measured.reduce((n, s) => n + (ctx.profiles.get(s.hash)?.total.claude ?? 0), 0)
-  const allExact = measured.every((s) => ctx.profiles.get(s.hash)?.total.claudeExact)
+  const totalOpenai = measured.reduce((n, s) => n + (start.get(s.hash)?.codex?.openai ?? 0), 0)
+  const totalClaude = measured.reduce((n, s) => n + (start.get(s.hash)?.claude?.claude ?? 0), 0)
+  const totalSchemas = measured.reduce((n, s) => n + (ctx.profiles.get(s.hash)?.total.openai ?? 0), 0)
 
   const idle = shown.filter((s) => !ctx.running.has(s.hash))
   const pending = idle.filter((s) => !ctx.profiles.has(s.hash))
@@ -80,7 +85,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
       <section className="callout neutral">
         <div>
           <b>{tr('Quanto spazio occupano gli strumenti?', 'How much context do tools use?')}</b>{' '}
-          {tr('Dopo la conferma, PolyContext avvia i server locali o contatta quelli remoti e misura gli schemi degli strumenti in token.', 'After confirmation, PolyContext starts local servers or contacts remote ones and measures tool schemas in tokens.')}
+          {tr('Dopo la conferma, PolyContext avvia i server locali o contatta quelli remoti e misura in token i nomi, le istruzioni e gli schemi degli strumenti. Claude e Codex caricano gli schemi solo quando servono: a ogni sessione conta la colonna Avvio.', 'After confirmation, PolyContext starts local servers or contacts remote ones and measures tool names, instructions and schemas in tokens. Claude and Codex load schemas only when needed: what counts in every session is the Start column.')}
           <details>
             <summary>{tr('Come funziona la misurazione', 'How measurement works')}</summary>
             <code>initialize → tools/list</code> · {ctx.settings.mcpTimeoutSec} s {tr('di timeout. I processi locali vengono chiusi. I risultati restano validi finché la configurazione non cambia. I segreti sono mascherati.', 'timeout. Local processes are closed. Results stay cached until the configuration changes. Secrets are masked.')}
@@ -117,8 +122,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
           <option value="all">{tr('Tutti (anche disattivati)', 'All (including disabled)')}</option>
         </select>
         <span className="muted small">
-          {measured.length}/{shown.length} {tr('misurati', 'measured')} · Codex {fmtTokens(totalOpenai)} · Claude {allExact ? '' : '≈'}
-          {fmtTokens(totalClaude)} {tr('token', 'tokens')}
+          {measured.length}/{shown.length} {tr('misurati', 'measured')} · {tr('all’avvio', 'at start')}: Codex {fmtTokens(totalOpenai)} · Claude ≈{fmtTokens(totalClaude)} {tr('token', 'tokens')} · {tr('schemi su richiesta', 'schemas on demand')} {fmtTokens(totalSchemas)}
         </span>
       </div>
 
@@ -131,13 +135,14 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
               <th>App</th>
               <th>{tr('Stato', 'Status')}</th>
               <th className="num">Tool</th>
-              <th className="num">Codex</th>
-              <th className="num">Claude</th>
+              <th className="num" title={START_HELP}>{tr('Avvio Codex', 'Start Codex')}</th>
+              <th className="num" title={START_HELP}>{tr('Avvio Claude', 'Start Claude')}</th>
+              <th className="num" title={tr('Schemi di tutti gli strumenti: Claude e Codex li caricano quando servono, gli altri strumenti a ogni sessione', 'Schemas of all tools: Claude and Codex load them when needed, other tools in every session')}>{tr('Schemi', 'Schemas')}</th>
               <th />
             </tr>
           </thead>
           <tbody>
-            {!shown.length && <tr><td colSpan={8}>{tr('Nessun server corrisponde ai filtri.', 'No servers match these filters.')}</td></tr>}
+            {!shown.length && <tr><td colSpan={9}>{tr('Nessun server corrisponde ai filtri.', 'No servers match these filters.')}</td></tr>}
             {shown.map((s) => {
               const p = ctx.profiles.get(s.hash)
               const running = ctx.running.has(s.hash)
@@ -171,8 +176,9 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       )}
                     </td>
                     <td className="num">{p?.ok ? p.tools.length : '—'}</td>
-                    <td className="num">{p?.ok ? fmtTokens(p.total.openai) : '—'}</td>
-                    <td className="num">{p?.ok ? `${p.total.claudeExact ? '' : '≈'}${fmtTokens(p.total.claude)}` : '—'}</td>
+                    <td className="num">{fmtTokens(start.get(s.hash)?.codex?.openai)}</td>
+                    <td className="num">{start.get(s.hash)?.claude ? '≈' : ''}{fmtTokens(start.get(s.hash)?.claude?.claude)}</td>
+                    <td className="num muted">{p?.ok ? fmtTokens(p.total.openai) : '—'}</td>
                     <td className="num">
                       <button
                         className="btn small"
@@ -189,7 +195,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                   </tr>
                   {isOpen && (
                     <tr className="detail">
-                      <td colSpan={8}>
+                      <td colSpan={9}>
                         <div className="mono small">
                           {def.url ?? [def.command, ...(def.args ?? [])].join(' ')}
                           {def.env && Object.keys(def.env).length > 0 && (
@@ -214,6 +220,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                             {p.stderrTail && <pre className="stderr">{p.stderrTail}</pre>}
                           </div>
                         )}
+                        {p?.ok && !p.instructions && <div className="muted small">{tr('Misura fatta da una versione precedente: mancano le istruzioni del server (al massimo circa 1k token). Premi Rimisura per contarle.', 'Measured by an earlier version: server instructions are missing (about 1k tokens at most). Press Remeasure to count them.')}</div>}
                         {p?.ok && <ToolTable p={p} />}
                       </td>
                     </tr>
@@ -234,7 +241,7 @@ function ToolTable({ p }: { p: McpProfileResult }) {
     <table className="table inner">
       <thead>
         <tr>
-          <th>Tool ({p.tools.length})</th>
+          <th>Tool ({p.tools.length}) · {tr('peso dello schema, su richiesta', 'schema cost, on demand')}</th>
           <th className="num">Codex</th>
           <th className="num">Claude</th>
           <th style={{ width: '35%' }} />
@@ -245,6 +252,7 @@ function ToolTable({ p }: { p: McpProfileResult }) {
           <tr key={t.name}>
             <td>
               <b>{t.name}</b>
+              {t.alwaysLoad && <span className="tag" title={tr('Il server chiede a Claude di caricare questo schema a ogni sessione', 'The server asks Claude to load this schema in every session')}>{tr('sempre caricato', 'always loaded')}</span>}
               {t.description && <div className="muted small clamp">{t.description}</div>}
             </td>
             <td className="num">{t.weight.openai}</td>

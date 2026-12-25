@@ -114,6 +114,8 @@ export interface Instance {
   override?: 'on' | 'off' | 'partial'
   /** Solo MCP: hash della config per la cache del profiler. */
   mcpConfigHash?: string
+  /** Solo MCP di Claude: `alwaysLoad` nella config. true carica gli schemi all'avvio, false li tiene su richiesta anche se il server chiede il contrario. */
+  alwaysLoad?: boolean
   /** Solo istruzioni: catena degli import risolti. */
   imports?: string[]
   /** Solo skill di progetto: chi l'ha installata (es. "acme-blueprints 0.4.0-beta.4, modificata", "spec-kit 1.1.0"). */
@@ -204,6 +206,20 @@ export interface SkillProbeResult extends SkillList {
   error?: 'untrusted' | 'missing' | 'timeout' | 'failed' | 'cancelled' | 'partial'
 }
 
+/** Token contati dal fornitore del modello, letti dalle cronologie. */
+export interface MeasuredContext {
+  app: Extract<AppId, 'claude' | 'codex' | 'orca-claude' | 'orca-codex'>
+  cwd: string
+  t: string
+  /** Token in ingresso della prima richiesta: tutto il contesto iniziale più il primo messaggio. */
+  first: number
+  /** Token in ingresso di tutta la sessione, e quanti riletti dalla cache. */
+  input: number
+  cached: number
+  /** Di cosa è fatta la prima richiesta, in token o200k (src/main/usage/startParts.ts): instructions, skills, memory, hooks, message, mcp:<server>. */
+  parts?: Record<string, number>
+}
+
 /** Giorni di cronologie letti: una skill può servire di rado. È anche il massimo di `unused` nelle regole. */
 export const USAGE_DAYS = 90
 /** Gli elenchi iniettati nel contesto descrivono la configurazione di quel giorno: oltre questi giorni non si usano. */
@@ -218,8 +234,31 @@ export interface SkillUsage {
   uses: SkillUse[]
   /** Server MCP chiamati (dal 12/2026; assente nei dati salvati prima). */
   mcp?: McpUse[]
-  /** Una voce per cronologia nella finestra: cartella della sessione e ultima modifica. Serve a dire "mai usata" solo con abbastanza sessioni. */
+  /** Contesto misurato negli ultimi LISTING_DAYS giorni, una voce per sessione interattiva: solo numeri. */
+  contexts?: MeasuredContext[]
+  /** Token di Claude per ogni token o200k al momento del calcolo: serve a leggere `contexts[].parts`. */
+  claudeFactor?: number
+  /** Strumenti del catalogo (src/main/extras) che un comando non ha trovato: una voce per sessione. */
+  missing?: { id: string; session: string; t: string }[]
+  /** Una voce per cronologia nella finestra: cartella della sessione e ultimo messaggio. Serve a dire "mai usata" solo con abbastanza sessioni. */
   sessions: { family: SkillUse['family']; cwd: string; t: string }[]
+}
+
+/** Uno strumento che gli agenti hanno cercato più volte senza trovarlo, e che PolyContext sa installare. */
+export interface ExtraTool {
+  id: string
+  name: string
+  about: string
+  /** Sessioni in cui mancava negli ultimi LISTING_DAYS giorni. */
+  sessions: number
+  last: string
+  /** Il comando che parte con Installa, com'è scritto qui. */
+  command: string
+}
+
+export interface ExtraResult {
+  installed: string[]
+  failed: { id: string; error: string }[]
 }
 
 // ---------------- Regole e suggerimenti per progetto (M3) ----------------
@@ -326,6 +365,20 @@ export interface Inventory {
   issues: ScanIssue[]
   /** Divergenze di configurazione rilevate fra Claude e Orca·Claude, ecc. */
   drift: DriftNote[]
+  /** Impostazioni di Claude che cambiano quando si caricano gli schemi MCP. Senza, si caricano su richiesta (tool search). */
+  toolSearch?: ToolSearchSetting[]
+}
+
+/** ENABLE_TOOL_SEARCH, ToolSearch negato o beta spente, in un settings.json. */
+export interface ToolSearchSetting {
+  apps: AppId[]
+  /** Home di Orca, come Location.account. */
+  account?: string
+  /** Assente: impostazione dell'utente. */
+  project?: string
+  /** on: su richiesta; off: tutto all'avvio; numero: all'avvio finché gli schemi restano sotto quella percentuale del contesto. */
+  mode: 'on' | 'off' | number
+  file: string
 }
 
 export interface DriftNote {
@@ -338,6 +391,8 @@ export interface McpToolCost {
   name: string
   description?: string
   weight: TokenWeight
+  /** Il server chiede a Claude di caricarlo sempre (`_meta["anthropic/alwaysLoad"]`). */
+  alwaysLoad?: boolean
 }
 
 export type ProfileErrorKind = 'auth' | 'timeout' | 'spawn' | 'protocol' | 'unsupported'
@@ -354,8 +409,16 @@ export interface McpProfileResult {
   serverInfo?: { name?: string; version?: string }
   tools: McpToolCost[]
   promptsCount?: number
+  /** Schemi di tutti gli strumenti. Claude e Codex li caricano su richiesta: all'avvio contano listed e instructions. */
   total: TokenWeight
+  /** Elenco che entra comunque all'avvio: per Claude i nomi degli strumenti, per Codex la riga del server. */
+  listed?: McpStartWeight
+  /** Istruzioni del server, tagliate come fa ogni client. Assenti nelle misure fatte prima del 25/12/2026. */
+  instructions?: McpStartWeight
 }
+
+/** Claude e Codex mettono all'avvio testi diversi per lo stesso server. */
+export type McpStartWeight = Record<'claude' | 'codex', TokenWeight>
 
 export interface Settings {
   native?: string[]

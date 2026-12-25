@@ -1,5 +1,5 @@
 // Conto del contesto e uso delle skill: funzioni pure, usate dal renderer (Progetti, Inventario) e dal motore delle regole nel main.
-import { CODEX_BUNDLED_OFF, CODEX_SKILL_OFF, USER_SKILL_OFF, isToolApp, type AppId, type ToolAppId, type Entity, type Instance, type Inventory, type Location, type McpProfileResult, type ProjectOverride, type SkillUsage, type SkillUse, type TokenWeight } from './types'
+import { CODEX_BUNDLED_OFF, CODEX_SKILL_OFF, USER_SKILL_OFF, isToolApp, type AppId, type ToolAppId, type Entity, type Instance, type Inventory, type Location, type McpProfileResult, type MeasuredContext, type ProjectOverride, type SkillUsage, type SkillUse, type TokenWeight, type ToolSearchSetting } from './types'
 import { tr } from './i18n'
 
 export type ProfileMap = Map<string, McpProfileResult>
@@ -60,24 +60,77 @@ export function instMap(inv: Inventory): Map<string, Instance> {
   return new Map(inv.instances.map((i) => [i.id, i]))
 }
 
-/** Peso di un'istanza: per gli MCP viene dal profiler. */
-export function instanceWeight(i: Instance, profiles: ProfileMap): TokenWeight | undefined {
+const plus = (...ws: (TokenWeight | undefined)[]): TokenWeight => ({
+  openai: ws.reduce((n, w) => n + (w?.openai ?? 0), 0),
+  claude: ws.reduce((n, w) => n + (w?.claude ?? 0), 0),
+  claudeExact: ws.every((w) => w?.claudeExact ?? true)
+})
+
+/**
+ * Peso di un server MCP a inizio sessione. Claude (tool search) e Codex caricano gli schemi solo quando servono: all'avvio
+ * entrano le istruzioni del server e, per Claude, i nomi degli strumenti. Verificato con i client veri in
+ * test/tool-loading-e2e.test.ts. Per gli altri strumenti non è verificato: si contano gli schemi interi.
+ * upfront: Claude con tool search spento.
+ */
+export function mcpWeight(i: Pick<Instance, 'alwaysLoad'>, p: McpProfileResult, app: AppId, upfront = false): TokenWeight {
+  if (isToolApp(app) || !p.listed) return p.total
+  if (!isClaudeApp(app)) return plus(p.listed.codex, p.instructions?.codex)
+  if (upfront || i.alwaysLoad) return plus(p.total, p.instructions?.claude)
+  const marked = i.alwaysLoad === false ? [] : p.tools.filter((t) => t.alwaysLoad).map((t) => t.weight)
+  return plus(p.listed.claude, p.instructions?.claude, ...marked)
+}
+
+/** Peso di un'istanza a inizio sessione nell'app indicata: per gli MCP viene dal profiler. */
+export function instanceWeight(i: Instance, profiles: ProfileMap, app: AppId, upfront = false): TokenWeight | undefined {
   if (i.kind === 'mcp') {
     const p = i.mcpConfigHash ? profiles.get(i.mcpConfigHash) : undefined
-    return p?.ok ? p.total : undefined
+    return p?.ok ? mcpWeight(i, p, app, upfront) : undefined
   }
   return i.weight
 }
 
+/** Schemi di un server MCP, che le app caricano su richiesta. */
+export const mcpSchemas = (i: Instance, profiles: ProfileMap): TokenWeight | undefined => {
+  const p = i.kind === 'mcp' && i.mcpConfigHash ? profiles.get(i.mcpConfigHash) : undefined
+  return p?.ok ? p.total : undefined
+}
+
+/** Peso all'avvio di una configurazione MCP per una famiglia di app: il più alto fra i posti in cui è definita. */
+export function serverStart(insts: Instance[], inv: Inventory, profiles: ProfileMap, family: SkillUse['family']): TokenWeight | undefined {
+  const locs = locMap(inv)
+  let best: TokenWeight | undefined
+  for (const i of insts) {
+    const loc = locs.get(i.locationId)
+    for (const app of loc?.consumers ?? []) {
+      if (isToolApp(app) || isClaudeApp(app) !== (family === 'claude')) continue
+      const w = instanceWeight(i, profiles, app, toolSearchMode(inv, app, loc?.project, loc?.account) === 'off')
+      if (w && (!best || w.openai > best.openai)) best = w
+    }
+  }
+  return best
+}
+
+/** Quando Claude carica gli schemi: l'impostazione del progetto vince su quella dell'utente, l'ultimo file sul primo. */
+export function toolSearchMode(inv: Pick<Inventory, 'toolSearch'>, app: AppId, projectPath?: string, account?: string): ToolSearchSetting['mode'] {
+  const mine = (inv.toolSearch ?? []).filter((s) => s.apps.includes(app) && (!s.account || !account || s.account === account))
+  const p = projectPath?.toLowerCase()
+  return (mine.findLast((s) => p && s.project?.toLowerCase() === p) ?? mine.findLast((s) => !s.project))?.mode ?? 'on'
+}
+
+/** Il peso più alto a inizio sessione fra le app che vedono l'elemento acceso. */
 export function entityWeight(e: Entity, inv: Inventory, profiles: ProfileMap): TokenWeight | undefined {
   if (e.kind !== 'mcp') return e.weight
   const im = instMap(inv)
+  const locs = locMap(inv)
   let best: TokenWeight | undefined
   for (const id of e.instanceIds) {
     const i = im.get(id)
     if (!i?.enabled) continue
-    const w = instanceWeight(i, profiles)
-    if (w && (!best || w.openai > best.openai)) best = w
+    const loc = locs.get(i.locationId)
+    for (const app of loc?.consumers ?? []) {
+      const w = instanceWeight(i, profiles, app, toolSearchMode(inv, app, loc?.project, loc?.account) === 'off')
+      if (w && (!best || w.openai > best.openai)) best = w
+    }
   }
   return best
 }
@@ -89,6 +142,8 @@ export interface AppBudget {
   total: TokenWeight
   byKind: Record<'skill' | 'instructions' | 'mcp', TokenWeight & { count: number }>
   mcpUnprofiled: number
+  /** Schemi MCP che non pesano all'avvio: arrivano quando il modello cerca o usa uno strumento. */
+  mcpOnDemand: TokenWeight
   /** Elementi utente accesi, spenti o ridotti dalle eccezioni del repo. */
   overridesApplied: number
   /** Possibili doppioni nella stessa app (stesso nome da location diverse). */
@@ -114,8 +169,18 @@ export function appBudget(inv: Inventory, profiles: ProfileMap, app: AppId, proj
   return { ...top, account: accounts[all.indexOf(top)], doubleLoaded: [...new Set(all.flatMap((b) => b.doubleLoaded))] }
 }
 
+/** Contesto usato per la soglia di ENABLE_TOOL_SEARCH=auto: con una finestra più ampia la soglia reale è più alta. */
+const CONTEXT_WINDOW = 200_000
+
 /** Una sessione dell'app: con account indicato, le location degli altri account di Orca restano fuori. */
 function sessionBudget(inv: Inventory, profiles: ProfileMap, app: AppId, projectPath: string | undefined, extra: ProjectOverride[], account?: string): AppBudget {
+  const mode = isClaudeApp(app) ? toolSearchMode(inv, app, projectPath, account) : 'on'
+  const b = loadBudget(inv, profiles, app, projectPath, extra, account, mode === 'off')
+  // auto:N carica tutto all'avvio finché gli schemi restano sotto la soglia.
+  return typeof mode === 'number' && b.mcpOnDemand.claude < (CONTEXT_WINDOW * mode) / 100 ? loadBudget(inv, profiles, app, projectPath, extra, account, true) : b
+}
+
+function loadBudget(inv: Inventory, profiles: ProfileMap, app: AppId, projectPath: string | undefined, extra: ProjectOverride[], account: string | undefined, upfront: boolean): AppBudget {
   const locs = locMap(inv)
   const byKind = { skill: zero(), instructions: zero(), mcp: zero() }
   const seen = new Set<string>()
@@ -123,6 +188,7 @@ function sessionBudget(inv: Inventory, profiles: ProfileMap, app: AppId, project
   const personal = new Set<string>()
   const items: AppBudget['items'] = []
   let mcpUnprofiled = 0
+  let mcpOnDemand = plus()
   let overridesApplied = 0
   const proj = projectPath?.toLowerCase()
   const project = proj ? inv.projects.find((p) => p.path.toLowerCase() === proj) : undefined
@@ -177,7 +243,8 @@ function sessionBudget(inv: Inventory, profiles: ProfileMap, app: AppId, project
       names.set(key, (names.get(key) ?? 0) + 1)
       if (!inst.native) personal.add(key)
     }
-    let w = instanceWeight(inst, profiles)
+    let w = instanceWeight(inst, profiles, app, upfront)
+    if (w && inst.kind === 'mcp' && !tool && !(isClaudeApp(app) && (upfront || inst.alwaysLoad))) mcpOnDemand = plus(mcpOnDemand, mcpSchemas(inst, profiles))
     if (w && nameOnly) {
       // Solo il nome in contesto: stima in proporzione ai caratteri di "- nome: descrizione".
       const f = (inst.name.length + 2) / (inst.name.length + 4 + (inst.description?.length ?? 0))
@@ -199,7 +266,7 @@ function sessionBudget(inv: Inventory, profiles: ProfileMap, app: AppId, project
     claude: byKind.skill.claude + byKind.instructions.claude + byKind.mcp.claude,
     claudeExact: byKind.skill.claudeExact && byKind.instructions.claudeExact && byKind.mcp.claudeExact
   }
-  return { app, total, byKind, mcpUnprofiled, overridesApplied, doubleLoaded: [...names].filter(([k, n]) => n > 1 && personal.has(k)).map(([k]) => k), items }
+  return { app, total, byKind, mcpUnprofiled, mcpOnDemand, overridesApplied, doubleLoaded: [...names].filter(([k, n]) => n > 1 && personal.has(k)).map(([k]) => k), items }
 }
 
 /** Nome confrontabile con l'inventario: senza prefisso del plugin ("plugin:skill"), minuscolo. */
@@ -259,6 +326,66 @@ export function mcpUseOf(counts: Map<string, { n: number; last: string }>, name:
     if (c) r = { n: (r?.n ?? 0) + c.n, last: r && r.last > c.last ? r.last : c.last }
   }
   return r
+}
+
+/** Sessioni recenti da cui si ricava il contesto misurato: poche, perché la configurazione cambia. */
+const MEASURED_SESSIONS = 10
+
+export interface MeasuredStart {
+  /** Mediana dei token in ingresso della prima richiesta. */
+  tokens: number
+  sessions: number
+  /** Parte dell'input di quelle sessioni riletta dalla cache, da 0 a 1. */
+  cached: number
+  /** Come si divide la prima richiesta della sessione tipica, in token dell'app: la somma è `tokens`. */
+  parts?: MeasuredParts
+}
+
+export interface MeasuredParts {
+  instructions: number
+  skill: number
+  /** Server MCP dell'inventario. */
+  mcp: number
+  /** Server che nessun file locale definisce: connettori dell'account (claude.ai, app di ChatGPT) e server interni dell'app. */
+  connectors: number
+  memory: number
+  hooks: number
+  message: number
+  /** Il resto: prompt di sistema e strumenti integrati. */
+  base: number
+}
+
+/** Divide la prima richiesta di una sessione. Le parti sono stime (o200k × fattore per Claude), la base è ciò che avanza. */
+function splitStart(c: MeasuredContext, factor: number, inv: Pick<Inventory, 'instances'>): MeasuredParts | undefined {
+  if (!c.parts || !Object.keys(c.parts).length) return undefined
+  const local = new Set(inv.instances.filter((i) => i.kind === 'mcp').flatMap((i) => mcpUsageKeys(i.name, i.source)))
+  const p = c.parts
+  const n = (keys: string[]) => Math.round(keys.reduce((s, k) => s + (p[k] ?? 0), 0) * factor)
+  const servers = Object.keys(p).filter((k) => k.startsWith('mcp:'))
+  const out = {
+    instructions: n(['instructions']), skill: n(['skills']), memory: n(['memory']), hooks: n(['hooks']), message: n(['message']),
+    mcp: n(servers.filter((k) => local.has(k.slice(4)))), connectors: n(servers.filter((k) => !local.has(k.slice(4))))
+  }
+  return { ...out, base: Math.max(0, c.first - Object.values(out).reduce((a, b) => a + b, 0)) }
+}
+
+/** Quanto ha pesato davvero la prima richiesta nelle ultime sessioni dell'app, nel progetto indicato se c'è. */
+export function measuredStart(usage: SkillUsage | undefined, app: AppId, projectPath?: string, inv?: Pick<Inventory, 'instances'>): MeasuredStart | undefined {
+  const last = (usage?.contexts ?? [])
+    .filter((c) => c.app === app && (!projectPath || inProject(c.cwd, projectPath)))
+    .sort((a, b) => b.t.localeCompare(a.t))
+    .slice(0, MEASURED_SESSIONS)
+  if (!last.length) return undefined
+  // La sessione di mezzo, non una media: così le sue parti sommano al totale.
+  const typical = [...last].sort((a, b) => a.first - b.first)[(last.length - 1) >> 1]
+  const parts = inv && splitStart(typical, isClaudeApp(app) ? (usage?.claudeFactor ?? 1) : 1, inv)
+  const input = last.reduce((n, c) => n + c.input, 0)
+  return {
+    tokens: typical.first,
+    sessions: last.length,
+    cached: input ? last.reduce((n, c) => n + c.cached, 0) / input : 0,
+    ...(parts && { parts })
+  }
 }
 
 /** Sessioni aperte nel progetto (o sotto) nella finestra dell'uso, per famiglia di app. */

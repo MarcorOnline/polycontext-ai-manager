@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs'
 import { DEFAULT_NATIVE } from './native'
+import { CLAUDE_FACTOR } from './tokens'
 import os from 'node:os'
 import path from 'node:path'
 import { LANG_SETTINGS } from '@shared/i18n'
@@ -21,7 +22,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autostart: true,
   autostartDelaySec: 120,
   mcpTimeoutSec: 8,
-  claudeEstimateFactor: 1.25,
+  claudeEstimateFactor: CLAUDE_FACTOR,
   ssotPath: path.join(os.homedir(), 'polycontext'),
   sync: { watch: true, autoRealign: true, notify: true },
   // Motore, modello e ragionamento si scelgono nella chat del copilota, dai modelli che offre il motore installato.
@@ -91,8 +92,9 @@ function sanitize(raw: Settings): Settings {
 /**
  * Formato del file. Dal 2 `copilot.autoApply: false` è una scelta dell'utente: la 0.8.6 lo salvava come default,
  * quindi nei file di prima l'applicazione automatica si riaccende.
+ * 3: il fattore di stima di Claude passa da 1,25 (il valore di partenza di prima, troppo basso) a quello misurato.
  */
-const FORMAT = 2
+const FORMAT = 3
 
 export class SettingsStore {
   private current: Settings = DEFAULT_SETTINGS
@@ -102,7 +104,9 @@ export class SettingsStore {
   async load(): Promise<Settings> {
     try {
       const raw = JSON.parse(await fs.readFile(this.file, 'utf8')) as Partial<Settings> & { format?: number }
-      const old = (raw.format ?? 1) < FORMAT ? { autoApply: true } : {}
+      const format = raw.format ?? 1
+      const old = format < 2 ? { autoApply: true } : {}
+      if (format < 3 && raw.claudeEstimateFactor === 1.25) delete raw.claudeEstimateFactor
       this.current = sanitize({ ...DEFAULT_SETTINGS, ...raw, copilot: { ...DEFAULT_SETTINGS.copilot, ...(raw.copilot ?? {}), ...old }, sync: { ...DEFAULT_SETTINGS.sync, ...(raw.sync ?? {}) }, scout: { ...DEFAULT_SETTINGS.scout, ...(raw.scout ?? {}) } })
     } catch {
       this.current = { ...DEFAULT_SETTINGS }

@@ -3,11 +3,29 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
-import type { McpProfileResult, McpServerDef, McpToolCost, ProfileErrorKind, TokenWeight } from '@shared/types'
+import type { McpProfileResult, McpServerDef, McpStartWeight, McpToolCost, ProfileErrorKind, TokenWeight } from '@shared/types'
 import { maskSecrets, secretValues } from '../core/secrets'
 import { countOpenAI, estimateWeight } from '../core/tokens'
 import { killTree } from './killTree'
 import { tr } from '@shared/i18n'
+
+/**
+ * Quanto delle istruzioni di un server arriva al modello. Claude: documentazione di Claude Code (2.1.296 e successive).
+ * Codex: misurato con la 0.180.0 il 25/12/2026. Le verifica test/tool-loading-e2e.test.ts.
+ */
+export const CLAUDE_INSTRUCTIONS_MAX = 4096
+export const CODEX_INSTRUCTIONS_MAX = 250
+
+/** Peso dell'elenco che entra all'avvio anche con gli schemi su richiesta. */
+export function listedWeight(server: string, tools: { name: string }[]): McpStartWeight {
+  const id = server.replace(/[^A-Za-z0-9_-]/g, '_')
+  return { claude: estimateWeight(tools.map((t) => `mcp__${id}__${t.name}\n`).join('')), codex: estimateWeight(`- mcp__${id}: \n`) }
+}
+
+export const instructionsWeight = (text: string): McpStartWeight => ({
+  claude: estimateWeight(text.slice(0, CLAUDE_INSTRUCTIONS_MAX)),
+  codex: estimateWeight(text.slice(0, CODEX_INSTRUCTIONS_MAX))
+})
 
 export interface ProfileOptions {
   timeoutMs: number
@@ -111,7 +129,7 @@ export async function profileServer(rawDef: McpServerDef, opts: ProfileOptions):
       }
     }
 
-    const tools: { name: string; description?: string; inputSchema: Record<string, unknown> }[] = []
+    const tools: { name: string; description?: string; inputSchema: Record<string, unknown>; _meta?: Record<string, unknown> }[] = []
     let cursor: string | undefined
     do {
       const page = await client.listTools(cursor ? { cursor } : undefined)
@@ -136,7 +154,7 @@ export async function profileServer(rawDef: McpServerDef, opts: ProfileOptions):
       // Formato con cui Codex/OpenAI passa i tool al modello.
       const openai = countOpenAI(JSON.stringify({ type: 'function', name: t.name, description: t.description ?? '', parameters: t.inputSchema }))
       const weight: TokenWeight = { ...estimateWeight(JSON.stringify(claudeDefs[i])), openai }
-      return { name: t.name, description: t.description?.slice(0, 300), weight }
+      return { name: t.name, description: t.description?.slice(0, 300), weight, ...(t._meta?.['anthropic/alwaysLoad'] === true && { alwaysLoad: true }) }
     })
     const total: TokenWeight = {
       openai: costs.reduce((s, c) => s + c.weight.openai, 0),
@@ -150,7 +168,9 @@ export async function profileServer(rawDef: McpServerDef, opts: ProfileOptions):
       serverInfo: { name: serverInfo?.name, version: serverInfo?.version },
       tools: costs.sort((a, b) => b.weight.openai - a.weight.openai),
       promptsCount,
-      total
+      total,
+      listed: listedWeight(def.name, tools),
+      instructions: instructionsWeight(client.getInstructions() ?? '')
     }
   }
 

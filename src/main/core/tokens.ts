@@ -47,11 +47,19 @@ export function countOpenAI(text: string): number {
   return n
 }
 
-let claudeFactor = 1.25
-/** o200k sottostima Claude (~15-20% sul testo, di più su JSON e codice): la stima resta segnalata come tale. */
+/**
+ * Token di Claude per ogni token o200k. Misurato il 25/12/2026 sulle cronologie: di quanto cresce l'input dopo un risultato di
+ * strumento lungo, in oltre 800 passi. Mediana 1,52-1,62 su Opus 5, 5.5 e 5.6 e Sonnet 5.5, 1,6 su Opus 5.6. Resta una stima.
+ */
+export const CLAUDE_FACTOR = 1.6
+let claudeFactor = CLAUDE_FACTOR
 export function setClaudeEstimateFactor(f: number): void {
   if (f > 0.5 && f < 3) claudeFactor = f
 }
+export const claudeEstimateFactor = (): number => claudeFactor
+
+/** Rifà la stima di un peso salvato con un fattore diverso. */
+export const reweigh = (w: TokenWeight): TokenWeight => (w.claudeExact ? w : { ...w, claude: Math.round(w.openai * claudeFactor) })
 
 export function estimateWeight(text: string): TokenWeight {
   const openai = countOpenAI(text)

@@ -91,7 +91,7 @@ describe('elenchi di skill delle sessioni reali', () => {
       content: '- doc\r\n- plug:pdf: PRIVATE\r\n- spurious: PRIVATE'
     })))
     const first = await read()
-    expect(first.cache.v).toBe(6)
+    expect(first.cache.v).toBe(7)
     expect(first.usage.observations).toEqual([{ cwd: repo(), family: 'claude', t: iso(5), names: ['doc', 'plug:pdf'], partial: true }])
     await fs.appendFile(file, [
       { ...claude(['added', 'doc'], 4, { isInitial: false }), sessionId: 'a' },
