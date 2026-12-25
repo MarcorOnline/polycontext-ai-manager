@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { BUILTIN_KEEP } from '@shared/keep'
 import { tr, type LangSetting } from '@shared/i18n'
 import { APP_LABELS, TOOL_CHOICES, VIDEO_COOKIE_BROWSERS, type CopilotState, type Settings, type UpdateStatus, type VideoCookieBrowser } from '@shared/types'
 import { agentSkillLabel, useAgentSkill } from './AgentSkill'
@@ -8,6 +9,7 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
   const s = ctx.settings
   const [copilot, setCopilot] = useState<CopilotState>()
   const [native, setNative] = useState((s.native ?? []).join('\n'))
+  const [keep, setKeep] = useState(s.keep.join('\n'))
   const [excludes, setExcludes] = useState(s.excludeDirs.join(', '))
   const [saved, setSaved] = useState<string>()
   const skill = useAgentSkill()
@@ -210,6 +212,18 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
             <textarea rows={7} value={native} onChange={e => setNative(e.target.value)} />
           </label>
           <button className="btn small" onClick={() => void save({ native: native.split('\n') })}>{tr('Salva nativi', 'Save native items')}</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>{tr('Elementi protetti', 'Protected items')}</h2>
+        <p>{tr('PolyContext non propone mai di spegnerli, anche se non risultano usati. Una chiave per riga (skill:esempio, plugin:esempio@marketplace, mcp:esempio), anche con *. Il prefisso ! toglie la protezione.', 'PolyContext never suggests turning these off, even with no recorded use. One key per line (skill:example, plugin:example@marketplace, mcp:example), wildcards allowed. Prefix with ! to remove protection.')}</p>
+        <p className="muted small">{tr('Già protetti da PolyContext, aggiornati con l’app:', 'Already protected by PolyContext, updated with the app:')} {BUILTIN_KEEP.map((k) => <code key={k}>{k} </code>)}</p>
+        <div className="form">
+          <label className="wide">{tr('I tuoi', 'Yours')}
+            <textarea rows={4} value={keep} onChange={e => setKeep(e.target.value)} />
+          </label>
+          <button className="btn small" onClick={() => void save({ keep: keep.split('\n') })}>{tr('Salva protetti', 'Save protected items')}</button>
         </div>
       </section>
 

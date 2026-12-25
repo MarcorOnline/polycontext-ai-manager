@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ModelInfo } from '@anthropic-ai/claude-agent-sdk'
 import type { AppId, Entity, Instance, Inventory, Location, McpProfileResult, SkillUsage } from '@shared/types'
 import { bestModels } from '../src/main/copilot/chat'
-import { appsPhrase, askDoubleLoaded, askDrift, askEntity, askMcpError, askStatus, PLACEHOLDER, scoutExamples, starters } from '../src/renderer/src/copilot/prompts'
+import { appsPhrase, askDoubleLoaded, askDrift, askEntity, askEvaluate, askMcpError, askStatus, PLACEHOLDER, scoutExamples, starters } from '../src/renderer/src/copilot/prompts'
 
 const w = (n: number) => ({ openai: n, claude: n, claudeExact: true })
 
@@ -114,6 +114,15 @@ describe('assistente AI: domande iniziali', () => {
 
 describe('assistente AI: richieste «Chiedi a Poly»', () => {
   const inv = inventory(['claude', 'codex', 'orca-codex'])
+
+  it('elementi poco usati: tutti in elenco, con il progetto, e nel dubbio si tiene', () => {
+    const items = Array.from({ length: 35 }, (_, i) => ({ id: `s${i}`, repo: 'C:/r/sb', key: `skill:s${i}`, kind: 'skill' as const, name: `s${i}`, action: 'off' as const, rule: 'x', reason: 'mai usata in 40 sessioni', changes: [], simulate: [], effects: [] }))
+    const p = askEvaluate(items, { name: 'sb', path: 'C:/r/sb' })
+    expect(p).toContain('questi 35 elementi per il progetto sb (C:/r/sb)')
+    expect(p).toContain('- s34 (skill): mai usata in 40 sessioni')
+    expect(p).toContain('Nel dubbio si tiene')
+    expect(askEvaluate(items.slice(0, 1))).toContain('questo elemento, acceso in ogni progetto')
+  })
 
   it('elemento divergente: le copie con cartella, hash e stato, e la richiesta del piano', () => {
     const t = askEntity(inv, inv.entities.find((e) => e.name === 'pdf')!)

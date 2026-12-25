@@ -169,7 +169,7 @@ export function App() {
       () => { if (current) setSignal(null) }
     )
     return () => { current = false }
-  }, [inventory, usage, settings?.onboarded, revision, tab])
+  }, [inventory, usage, settings?.onboarded, settings?.keep, revision, tab])
 
   // Una richiesta di installazione da Claude Code o Codex (skill skill-evaluator): si apre il pannello di Poly, dove c'è il piano.
   useEffect(

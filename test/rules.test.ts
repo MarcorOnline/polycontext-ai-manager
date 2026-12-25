@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS } from '../src/main/core/settings'
 import type { ResolvedPaths } from '../src/main/paths/resolver'
 import { RepoFacts } from '../src/main/rules/facts'
 import { DEFAULT_RULES, globRe, keyMatches, loadRules, parseRules } from '../src/main/rules/rules'
+import { keepMatcher } from '../src/shared/keep'
 import { SHADOW_RULE, suggest } from '../src/main/rules/suggest'
 import { SyncEngine } from '../src/main/sync/engine'
 import { emptyManifest, type Manifest } from '../src/main/sync/store'
@@ -41,12 +42,12 @@ rules:
     off: [laravel]
   - name: B
     on: [skill:x]
-    unused: 40
+    unused: 91
   - name: C
     off: [skill:x]
     minSessions: 2
 `
-    expect(() => parseRules(bad)).toThrow(/chiave sconosciuta "file".*"laravel" non è un elemento.*unused: giorni da 1 a 30.*unused vale solo con off.*minSessions vale solo con unused/s)
+    expect(() => parseRules(bad)).toThrow(/chiave sconosciuta "file".*"laravel" non è un elemento.*unused: giorni da 1 a 90.*unused vale solo con off.*minSessions vale solo con unused/s)
   })
 
   it('senza file vale la regola predefinita; con un file non valido anche, con l’errore', async () => {
@@ -300,7 +301,7 @@ rules:
     expect(claude([]) - claude()).toBe(100 + 15 + 20 + 20)
     const codex = (x = extra) => appBudget(inv, new Map(), 'codex', undefined, x).total.openai
     expect(codex([]) - codex()).toBe(40 + 15)
-    // Con la finestra di 30 giorni unused-a risulta usata (20 giorni fa); una regola con condizioni sul repo non vale per l'utente.
+    // Con la finestra predefinita unused-a risulta usata (20 giorni fa); una regola con condizioni sul repo non vale per l'utente.
     const wide = await suggest({ inv, usage: fakeUsage(), manifest: fakeManifest(), rules: { file: '', exists: false, rules: DEFAULT_RULES, builtin: true }, evidence: (r, w) => facts.evidence(r, w), now })
     expect(byKey(wide.user)['skill:unused-a']).toBeUndefined()
     const scoped = await suggest({ inv, usage: fakeUsage(), manifest: fakeManifest(), rules: { file: '', exists: true, rules: [{ ...DEFAULT_RULES[0], when: { path: ['**/a'] } }], builtin: false }, evidence: (r, w) => facts.evidence(r, w), now })
@@ -371,6 +372,29 @@ rules:
     // Con il plugin già spento nel repo le sue skill non si caricano: niente doppioni.
     inv.projects[0].overrides = [{ apps: CLAUDE, kind: 'plugin', name: 'pl@m', value: 'off', file: 'x' }]
     expect(byKey((await run()).byRepo[A])['plugin:pl@m']).toBeUndefined()
+  })
+
+  it('gli elementi protetti non si propongono mai da spegnere: né qui, né per l’utente, né con il loro plugin', async () => {
+    const rules = [{ name: 'Fissa', when: { path: ['**/a'] }, off: ['mcp:brevo'], on: ['skill:arch-off'] }, { ...DEFAULT_RULES[0], unused: 14 }]
+    const run = (keep?: string[]) => suggest({ inv: fakeInventory(), usage: fakeUsage(), manifest: fakeManifest(), rules: { file: '', exists: true, rules, builtin: false }, evidence: (r, w) => facts.evidence(r, w), now, ...(keep && { keep: keepMatcher(keep) }) })
+    const before = byKey((await run()).byRepo[A])
+    for (const k of ['skill:unused-a', 'plugin:pl@m', 'mcp:brevo']) expect(before[k]).toBeDefined()
+    const res = await run(['unused-a', 'skill:p1', 'mcp:*', 'skill:codex-only'])
+    const a = byKey(res.byRepo[A])
+    for (const k of ['skill:unused-a', 'plugin:pl@m', 'mcp:brevo']) expect(a[k]).toBeUndefined()
+    expect(byKey(res.user)['skill:unused-a']).toBeUndefined()
+    expect(byKey(res.user)['plugin:pl@m']).toBeUndefined()
+    expect(byKey(res.user)['skill:codex-only']).toBeUndefined()
+    expect(res.stuck[A]?.names ?? []).not.toContain('codex-only')
+    expect(a['skill:both-c']).toBeDefined()
+  })
+
+  it('protetti di base, righe dell’utente e ! (vince l’ultima)', () => {
+    expect(keepMatcher()('skill:skill-evaluator')).toBe(true)
+    expect(keepMatcher()('skill:altro')).toBe(false)
+    expect(keepMatcher(['!skill:skill-evaluator'])('skill:skill-evaluator')).toBe(false)
+    const k = keepMatcher(['cc-*', '!skill:cc-storie', 'plugin:a.b@m'])
+    expect([k('skill:CC-ganci'), k('skill:cc-storie'), k('mcp:cc-x'), k('plugin:a.b@m'), k('plugin:axb@m')]).toEqual([true, false, false, true, false])
   })
 
   it('senza uso delle skill la regola sull’uso non propone nulla', async () => {

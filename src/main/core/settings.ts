@@ -7,6 +7,7 @@ import { isProbeEngine, COPILOT_EFFORTS, COPILOT_ENGINES, DEFAULT_EXCLUDES, TOOL
 
 export const DEFAULT_SETTINGS: Settings = {
   native: DEFAULT_NATIVE,
+  keep: [],
   onboarded: false,
   projectRoots: [],
   excludeDirs: DEFAULT_EXCLUDES,
@@ -47,6 +48,7 @@ function sanitize(raw: Settings): Settings {
   return {
     ...s,
     native: Array.isArray(s.native) ? s.native.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()) : DEFAULT_NATIVE,
+    keep: Array.isArray(s.keep) ? [...new Set(s.keep.filter(x => typeof x === 'string').map(x => x.trim()).filter(x => x.replace(/^!\s*/, '')))] : [],
     copilot: {
       engine: COPILOT_ENGINES.includes(s.copilot.engine as CopilotEngine) ? s.copilot.engine : 'claude',
       model: typeof s.copilot.model === 'string' && s.copilot.model ? s.copilot.model : null,

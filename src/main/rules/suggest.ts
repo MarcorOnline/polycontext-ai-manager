@@ -4,6 +4,7 @@ import type { Manifest } from '../sync/store'
 import { isActive, overrideOf } from '../sync/scope'
 import { normalize } from '../core/fsutil'
 import { keyMatches } from './rules'
+import type { Keep } from '@shared/keep'
 import { tr } from '@shared/i18n'
 
 /**
@@ -48,6 +49,8 @@ export interface SuggestInput {
   /** Descrizione di ciò che soddisfa la condizione nel repo, o undefined. */
   evidence: (repo: string, w: RuleWhen) => Promise<string | undefined>
   ignored?: Set<string>
+  /** Elementi protetti (src/shared/keep.ts): nessuna proposta di spegnerli. */
+  keep?: Keep
   now?: number
 }
 
@@ -134,6 +137,7 @@ const projectOverride = (p: ProjectInfo, kind: ProjectOverride['kind'], name: st
 export async function suggest(input: SuggestInput): Promise<SuggestionsResult> {
   const { inv, usage, manifest: m, rules, ignored } = input
   const now = input.now ?? Date.now()
+  const keep = input.keep ?? (() => false)
   const byRepo: SuggestionsResult['byRepo'] = {}
   const stuck: SuggestionsResult['stuck'] = {}
   const plugins = pluginStates(inv)
@@ -145,6 +149,7 @@ export async function suggest(input: SuggestInput): Promise<SuggestionsResult> {
     const out = new Map<string, RepoSuggestion>()
     const add = (s: Omit<RepoSuggestion, 'id' | 'repo' | 'ignored'>) => {
       if (natives.has(s.key.toLowerCase()) || out.has(s.key)) return // la prima regola vince
+      if (s.action === 'off' && keep(s.key)) return
       const id = `${repo}|${s.key}|${s.action}`
       out.set(s.key, { id, repo, ...s, ...(ignored?.has(id) ? { ignored: true } : {}) })
     }
@@ -159,7 +164,7 @@ export async function suggest(input: SuggestInput): Promise<SuggestionsResult> {
     shadowRule(inv, p, plugins, natives, add, listings.get(normalize(repo)))
     for (const rule of rules.rules) {
       if (rule.unused !== undefined) {
-        if (usage) usageRule(rule, rule.unused, usage, now, p, skills(), m, inv, add, stuckHere)
+        if (usage) usageRule(rule, rule.unused, usage, now, p, skills(), m, inv, add, stuckHere, keep)
         continue
       }
       let ev: string | undefined = ''
@@ -177,7 +182,7 @@ export async function suggest(input: SuggestInput): Promise<SuggestionsResult> {
     }
     if (out.size) byRepo[repo] = [...out.values()]
   }
-  const user = usage ? userSuggestions(rules.rules, usage, now, inv, m, ignored).filter(s => !natives.has(s.key.toLowerCase())) : []
+  const user = usage ? userSuggestions(rules.rules, usage, now, inv, m, keep, ignored).filter(s => !natives.has(s.key.toLowerCase())) : []
   return { computedAt: new Date(now).toISOString(), rules, byRepo, user, stuck }
 }
 
@@ -187,10 +192,10 @@ export async function suggest(input: SuggestInput): Promise<SuggestionsResult> {
  * Elementi caricati a livello utente e mai usati in nessuna cartella nella finestra: si spengono per l'utente, non repo per repo.
  * Valgono le regole sull'uso senza condizioni sul repo (when, unless), come la predefinita.
  */
-function userSuggestions(rules: Rule[], usage: SkillUsage, now: number, inv: Inventory, m: Manifest | null, ignored?: Set<string>): RepoSuggestion[] {
+function userSuggestions(rules: Rule[], usage: SkillUsage, now: number, inv: Inventory, m: Manifest | null, keep: Keep, ignored?: Set<string>): RepoSuggestion[] {
   const out = new Map<string, RepoSuggestion>()
   const add = (s: Omit<RepoSuggestion, 'id' | 'repo' | 'ignored'>) => {
-    if (out.has(s.key)) return // la prima regola vince
+    if (out.has(s.key) || keep(s.key)) return // la prima regola vince
     const id = `user|${s.key}|${s.action}`
     out.set(s.key, { id, repo: '', ...s, ...(ignored?.has(id) ? { ignored: true } : {}) })
   }
@@ -203,7 +208,7 @@ function userSuggestions(rules: Rule[], usage: SkillUsage, now: number, inv: Inv
     for (const s of usage.sessions) if (Date.parse(s.t) >= since) ses[s.family]++
     const min = rule.minSessions ?? DEFAULT_MIN_SESSIONS
     const total = (fams: Iterable<Family>) => [...fams].reduce((n, f) => n + ses[f], 0)
-    const candidate = (name: string) => keyMatches(`skill:${name}`, rule.off) && !keyMatches(`skill:${name}`, rule.except) && !used.has(usageName(name))
+    const candidate = (name: string) => keyMatches(`skill:${name}`, rule.off) && !keyMatches(`skill:${name}`, rule.except) && !keep(`skill:${name}`) && !used.has(usageName(name))
     const window = lastDays(rule.unused)
 
     // Skill incluse con Codex: se nessuna si usa, una proposta sola per tutte ([skills.bundled]); se no, una per una.
@@ -292,7 +297,7 @@ function userSuggestions(rules: Rule[], usage: SkillUsage, now: number, inv: Inv
       const list = byPlugin.get(id) ?? []
       const servers = [...(pmcp.get(id)?.names ?? [])].sort()
       const key = `plugin:${id}`
-      if (keyMatches(key, rule.except) || !pluginInRule(rule, key, list, servers) || list.some((s) => used.has(usageName(s.name)))) continue
+      if (keyMatches(key, rule.except) || !pluginInRule(rule, key, list, servers) || list.some((s) => used.has(usageName(s.name)) || keep(`skill:${usageName(s.name)}`))) continue
       // Server MCP: si propone solo se l'uso è misurato e nessuno è stato chiamato.
       if (servers.length && (!mcpUsed_ || servers.some((n) => mcpUsed(mcpUsed_, n, `plugin:${id}`)))) continue
       const fams = new Set([...list.flatMap((s) => [...s.fams]), ...(pmcp.get(id)?.fams ?? [])])
@@ -331,7 +336,8 @@ function usageRule(
   m: Manifest | null,
   inv: Inventory,
   add: (s: Omit<RepoSuggestion, 'id' | 'repo' | 'ignored'>) => void,
-  stuck: (name: string) => void
+  stuck: (name: string) => void,
+  keep: Keep
 ) {
   const repo = p.path
   const since = now - days * DAY
@@ -343,7 +349,7 @@ function usageRule(
   const min = rule.minSessions ?? DEFAULT_MIN_SESSIONS
   const enough = (fams: Iterable<Family>) => [...fams].reduce((n, f) => n + ses[f], 0) >= min
   const total = (fams: Iterable<Family>) => [...fams].reduce((n, f) => n + ses[f], 0)
-  const candidate = (name: string) => keyMatches(`skill:${name}`, rule.off) && !keyMatches(`skill:${name}`, rule.except) && !usedHere.has(usageName(name))
+  const candidate = (name: string) => keyMatches(`skill:${name}`, rule.off) && !keyMatches(`skill:${name}`, rule.except) && !keep(`skill:${name}`) && !usedHere.has(usageName(name))
   const window = lastDays(days)
 
   // Skill singole (non dei plugin).
@@ -419,7 +425,7 @@ function usageRule(
     const list = byPlugin.get(id) ?? []
     const servers = [...(pmcp.get(id)?.names ?? [])].sort()
     const key = `plugin:${id}`
-    if (keyMatches(key, rule.except) || !pluginInRule(rule, key, list, servers) || list.some((s) => usedHere.has(usageName(s.name)))) continue
+    if (keyMatches(key, rule.except) || !pluginInRule(rule, key, list, servers) || list.some((s) => usedHere.has(usageName(s.name)) || keep(`skill:${usageName(s.name)}`))) continue
     // Uso degli MCP non ancora misurato (cronologie lette prima) o un server chiamato qui: il plugin serve.
     if (servers.length && (!mcpHere || servers.some((n) => mcpUsed(mcpHere, n, `plugin:${id}`)))) continue
     const fams = new Set([...list.flatMap((s) => [...s.fams]), ...(pmcp.get(id)?.fams ?? [])])

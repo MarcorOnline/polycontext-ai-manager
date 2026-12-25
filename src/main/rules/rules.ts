@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import YAML from 'yaml'
-import type { Rule, RulesChange, RulesInfo, RuleWhen } from '@shared/types'
+import { USAGE_DAYS, type Rule, type RulesChange, type RulesInfo, type RuleWhen } from '@shared/types'
 import { tr } from '@shared/i18n'
 
 /**
@@ -12,9 +12,9 @@ import { tr } from '@shared/i18n'
 
 export const RULES_FILE = 'rules.yaml'
 /** Finestra delle cronologie lette: unused non può andare oltre. */
-export const MAX_UNUSED_DAYS = 30
+export const MAX_UNUSED_DAYS = USAGE_DAYS
 
-export const DEFAULT_RULES: Rule[] = [{ name: 'Skill mai usate', off: ['skill:*'], unused: 30, minSessions: 5 }]
+export const DEFAULT_RULES: Rule[] = [{ name: 'Skill mai usate', off: ['skill:*'], unused: USAGE_DAYS, minSessions: 5 }]
 
 const KEY = /^(skill|mcp|plugin):\S+$/
 const WHEN_KEYS = ['files', 'extensions', 'keywords', 'path'] as const

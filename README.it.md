@@ -47,7 +47,7 @@ PolyContext riunisce questi file in una sola vista e ti propone le correzioni. I
 | 🧪 **Sonda → Server MCP** | Avvia un server MCP solo quando lo chiedi, legge i suoi strumenti e misura quanto pesano gli schemi. Usa un timeout e chiude tutti i processi del server alla fine. Nel menu, il numero accanto a **Sonda** dice quanti progetti e server mancano: un clic li legge tutti, senza altre conferme. Se un server dà errore, **Chiedi a Poly** prepara nella chat la richiesta con l’errore e la configurazione. |
 | 🔎 **Sonda → Skill** | Per Claude Code e Codex confronta le skill **installate** nell’inventario, incluse quelle spente, le **disponibili** nel catalogo della CLI standard e le **iniettate** nell’ultimo elenco di contesto registrato nella stessa cartella negli ultimi 30 giorni. Per OpenCode puoi confrontare inventario e catalogo CLI attivando **Impostazioni → Strumenti da mostrare → Abilita la sonda delle skill di OpenCode**. È spenta di default. Anche dal contatore rapido, OpenCode può eseguire i plugin globali e del progetto con i tuoi permessi. |
 | 🔗 **Elementi → Archivio e backup** | Gestisci skill, istruzioni e server MCP di Claude Code e Codex in un unico archivio (`~/polycontext`, con commit locali se Git è disponibile). Puoi rimuovere un server gestito dalle destinazioni modificabili con un solo piano. |
-| 🎚️ **Interruttori per progetto** | Accendi o spegni skill, plugin e server MCP dove il client lo consente. I suggerimenti usano le regole (`rules.yaml`) e i dati di utilizzo delle cronologie locali. |
+| 🎚️ **Interruttori per progetto** | Accendi o spegni skill, plugin e server MCP dove il client lo consente. I suggerimenti usano le regole (`rules.yaml`) e l’uso registrato nelle cronologie locali degli ultimi 90 giorni. Quelli dovuti solo al poco uso partono deselezionati: **Fai valutare a Poly** ne controlla scopo, qualità, richiami e sovrapposizioni. |
 | 🤖 **Poly · Assistente AI** | Fai domande sulla tua configurazione con il tuo abbonamento a Claude Code o Codex, **senza chiavi API**. Poly legge i file di configurazione supportati con i segreti mascherati e prepara piani con il diff delle modifiche ai file. |
 | 🛡️ **Valutatore di skill** | Hai trovato una skill in rete, in un repo o in un video? Poly la scarica in quarantena senza eseguirla, la confronta con le skill che hai già e ne controlla la sicurezza, anche con [SkillSpector](https://github.com/NVIDIA/SkillSpector) di NVIDIA. Ascolta anche i video, trascrivendoli sul tuo computer, e legge gli screenshot che incolli. Poi ti propone l'installazione, con quelle consigliate già spuntate. |
 
@@ -142,6 +142,10 @@ Un avviso di migrazione riconosciuto viene letto come testo solo se la cache di 
 Agenti ed Elementi raggruppano le skill di sistema di Codex, quelle sincronizzate da claude.ai e quelle dei marketplace ufficiali. Il gruppo Nativi si apre con un clic. Il peso resta nei totali. Le versioni native possono differire tra agenti. Una copia personale omonima resta segnalata.
 
 In Impostazioni → Elementi nativi modifica le regole nella casella di testo, una regola per riga. Sono ammessi origini (`source:system`), marketplace (`marketplace:claude-plugins-official`), chiavi (`skill:esempio`) e percorsi con glob (`~/.agents/skills/team-*`). Vince l’ultima corrispondenza. Il prefisso `!` esclude. Il pulsante nella scheda dell’elemento agisce su tutte le copie della chiave. Le regole non modificano i file degli agenti.
+
+### Elementi protetti
+
+PolyContext non propone mai di spegnere gli elementi protetti, anche se non risultano usati. L’elenco di base (`skill-evaluator`, `skill-creator`) si aggiorna con l’app. Aggiungi i tuoi con **proteggi** accanto a un suggerimento o in Impostazioni → Elementi protetti, una chiave per riga, anche con `*`. Il prefisso `!` toglie la protezione.
 
 ## Diagnostica locale
 

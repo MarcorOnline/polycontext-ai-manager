@@ -233,6 +233,15 @@ describe('strumenti di lettura del copilota', () => {
     ]))
   })
 
+  it('esamina_skill dice uso, chi la nomina e se è protetta', async () => {
+    const r = await run('esamina_skill', { skill: ['skill:pdf', 'condivisa', 'non-esiste'], progetto: repoA() })
+    expect(r.nonTrovate).toEqual(['non-esiste'])
+    const pdf = r.skill.find((x: { chiave: string }) => x.chiave === 'skill:pdf')
+    expect(pdf).toMatchObject({ protetto: false, uso: { sessioniNelProgetto: 0, sessioniOvunque: 1 } })
+    expect(r.skill.find((x: { chiave: string }) => x.chiave === 'skill:condivisa').uso).toMatchObject({ sessioniNelProgetto: 2, sessioniOvunque: 2 })
+    expect(r.cronologieDal).toEqual({ claude: '2026-12-01T10:00:00Z', codex: '2026-12-05T10:00:00Z' })
+  })
+
   it('uso_skill conta le sessioni, anche per un solo progetto', async () => {
     const all = await run('uso_skill')
     expect(all.skill.find((s: { skill: string }) => s.skill === 'condivisa')).toMatchObject({ sessioni: 2, ultimoUso: '2026-12-05T10:00:00Z' })

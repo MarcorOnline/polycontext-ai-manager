@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 import { locale, tr } from '@shared/i18n'
 import { profileDifferences, profileInventory, skillMatrix, type SkillMatrix, type SkillRow } from '@shared/skillProbe'
-import type { Inventory, ProbeProfile, ProjectInfo, Settings, SkillObservation, SkillProbeResult } from '@shared/types'
+import { LISTING_DAYS, type Inventory, type ProbeProfile, type ProjectInfo, type Settings, type SkillObservation, type SkillProbeResult } from '@shared/types'
 import type { Ctx } from '../App'
 import { relTime } from '../lib/model'
 import { probeEngines, jobProjects, probeKey as key, type Family, type Job } from '../lib/probe'
@@ -183,7 +183,7 @@ export function SkillProbeView({ ctx }: { ctx: Ctx }) {
                     const id = key(p.path, f, platform)
                     return (
                       <EngineRow key={id} inv={inv} project={p} family={f} profiles={profiles.get(f)!.selected}
-                        session={history.get(id)} cli={results?.get(id)} days={ctx.usage?.days}
+                        session={history.get(id)} cli={results?.get(id)} days={ctx.usage && LISTING_DAYS}
                         probing={progress?.job.project.path === p.path && progress.job.family === f}
                         open={detail === id} setDetail={setDetail} />
                     )

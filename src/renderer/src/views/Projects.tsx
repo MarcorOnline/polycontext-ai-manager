@@ -6,6 +6,7 @@ import {
   CODEX_BUNDLED_OFF,
   CODEX_SKILL_OFF,
   USER_SKILL_OFF,
+  USAGE_DAYS,
   type AppId,
   type Inventory,
   type ProjectInfo,
@@ -20,8 +21,11 @@ import {
   type SyncApplyResult,
   type SyncPlan
 } from '@shared/types'
-import { tr } from '@shared/i18n'
+import { historySince } from '@shared/budget'
+import { locale, tr } from '@shared/i18n'
 import type { Ctx } from '../App'
+import { AskButton } from '../copilot/AskButton'
+import { askEvaluate, askWiderWindow } from '../copilot/prompts'
 import { appBudget, type AppBudget, fmtFor, fmtTokens, instanceWeight, KIND_LABEL, locMap, activeText, reasonText, relTime, sessionCounts, skillUseCounts, tokensFor, usageName, type ProfileMap } from '../lib/model'
 import { shortPath } from './InventoryView'
 import { PlanModal, ResultNote } from './SyncView'
@@ -47,7 +51,7 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   useEffect(() => setFocus(open ? tr(`progetto aperto: ${open}`, `open project: ${open}`) : undefined), [open, setFocus])
   useEffect(() => {
     void loadSugg()
-  }, [loadSugg, inv, ctx.usage])
+  }, [loadSugg, inv, ctx.usage, ctx.settings.keep])
   useEffect(() => window.api.onSyncStatus(() => void loadSugg()), [loadSugg])
 
   const rows = useMemo(
@@ -98,6 +102,7 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
               <button className="btn primary" disabled={guidePlan.busy} onClick={() => guidePlan.preview(tip.changes)}>
                 {tr('Anteprima della modifica', 'Preview change')}
               </button>
+              {fromUsage(tip, sugg) && <AskButton onAsk={() => ctx.ask(askEvaluate([tip], project))} label={tr('Fai valutare a Poly', 'Have Poly evaluate it')} />}
             </div>
           )
           : <p>{tr('Questo consiglio non è più attivo.', 'This suggestion is no longer active.')}</p>}
@@ -239,6 +244,9 @@ const ACTION_LABEL = (s: RepoSuggestion) =>
         ? tr("spegni di default nell'archivio", 'turn off by default in the library')
         : tr("spegni per l'utente", 'turn off for the user')
 
+/** Viene da una regola sull'uso: è un indizio da valutare, non una scelta dell'utente. */
+const fromUsage = (s: RepoSuggestion, sugg?: SuggestionsResult) => !s.duplicate && !!sugg?.rules.rules.some((r) => r.name === s.rule && r.unused !== undefined)
+
 /** Sessioni nella finestra dell'uso, in tutte le cartelle. */
 function allSessions(ctx: Ctx): { claude: number; codex: number } {
   const out = { claude: 0, codex: 0 }
@@ -249,10 +257,12 @@ function allSessions(ctx: Ctx): { claude: number; codex: number } {
 /**
  * Suggerimenti delle regole per un repo, o per l'utente (repo assente: elementi mai usati in nessun repo).
  * Si scelgono e si applicano con un solo piano (anteprima e backup come sempre). Le regole non scrivono nulla da sole.
+ * Quelli dovuti solo all'uso partono deselezionati: prima si valutano, anche con Poly.
  */
 function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv: Inventory; repo?: string; all: RepoSuggestion[]; sugg?: SuggestionsResult; reload: () => Promise<void> }) {
   const [showIgnored, setShowIgnored] = useState(false)
-  const [unchecked, setUnchecked] = useState<Set<string>>(new Set())
+  /** Scelte dell'utente; per gli altri vale il default. */
+  const [picked, setPicked] = useState<Map<string, boolean>>(new Map())
   const [plan, setPlan] = useState<SyncPlan>()
   const [result, setResult] = useState<SyncApplyResult>()
   const [busy, setBusy] = useState(false)
@@ -262,7 +272,10 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
   const visible = all
     .filter((s) => showIgnored || !s.ignored)
     .sort((a, b) => Number(!!a.ignored) - Number(!!b.ignored) || Number(!!b.duplicate) - Number(!!a.duplicate) || weight(b) - weight(a) || a.name.localeCompare(b.name))
-  const selected = visible.filter((s) => !s.ignored && !unchecked.has(s.id))
+  const choosable = visible.filter((s) => !s.ignored)
+  const isPicked = (s: RepoSuggestion) => !s.ignored && (picked.get(s.id) ?? !fromUsage(s, sugg))
+  const selected = choosable.filter(isPicked)
+  const toEvaluate = selected.length ? selected : choosable.filter((s) => fromUsage(s, sugg))
   const before = { claude: appBudget(inv, ctx.profiles, 'claude', repo).total, codex: appBudget(inv, ctx.profiles, 'codex', repo).total }
   const extra = selected.flatMap((s) => s.simulate)
   const after = { claude: appBudget(inv, ctx.profiles, 'claude', repo, extra).total, codex: appBudget(inv, ctx.profiles, 'codex', repo, extra).total }
@@ -284,6 +297,11 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
   if (!sugg) return <div className="muted small">{tr('Calcolo dei suggerimenti…', 'Computing suggestions…')}</div>
   const rules = sugg.rules
   const ses = repo ? sessionCounts(ctx.usage, repo) : allSessions(ctx)
+  const since = Object.entries(historySince(ctx.usage, repo))
+    .map(([f, t]) => `${f === 'claude' ? 'Claude' : 'Codex'} ${new Date(t).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}`)
+    .join(', ')
+  const narrow = rules.builtin ? [] : rules.rules.filter((r) => r.unused !== undefined && r.unused < USAGE_DAYS)
+  const protect = (key: string) => ctx.saveSettings({ keep: [...ctx.settings.keep.filter((r) => r !== key && r !== '!' + key), key] })
   const rulesLine = rules.error ? (
     <div className="note warn small">
       {rules.error}
@@ -293,8 +311,8 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
     <span className="muted small" title={rules.file}>
       {rules.builtin
         ? tr(
-            `Regola predefinita: skill mai usate negli ultimi 30 giorni, con almeno 5 sessioni${repo ? ' nel repo' : ''} (rules.yaml non c'è)`,
-            `Default rule: skills never used in the last 30 days, with at least 5 sessions${repo ? ' in the repo' : ''} (no rules.yaml)`
+            `Regola predefinita: skill mai usate negli ultimi ${USAGE_DAYS} giorni, con almeno 5 sessioni${repo ? ' nel repo' : ''} (rules.yaml non c'è)`,
+            `Default rule: skills never used in the last ${USAGE_DAYS} days, with at least 5 sessions${repo ? ' in the repo' : ''} (no rules.yaml)`
           )
         : `rules.yaml: ${rules.rules.filter((r) => repo || (r.unused !== undefined && !r.when && !r.unless)).map((r) => r.name).join(', ') || tr('nessuna regola sull’uso senza condizioni sul repo', 'no usage rule without repo conditions')}`}
     </span>
@@ -308,23 +326,59 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
         <h3 className="h3">{repo ? tr('Suggerimenti', 'Suggestions') : tr('Mai usati in nessun repo', 'Never used in any repo')}</h3>
         {rulesLine}
       </div>
+      {narrow.length > 0 && (
+        <div className="row small muted">
+          {tr(
+            `rules.yaml guarda solo gli ultimi ${narrow[0].unused} giorni. PolyContext ora ne legge ${USAGE_DAYS}.`,
+            `rules.yaml only looks at the last ${narrow[0].unused} days. PolyContext now reads ${USAGE_DAYS}.`
+          )}
+          <AskButton onAsk={() => ctx.ask(askWiderWindow(narrow, USAGE_DAYS))} label={tr(`Porta a ${USAGE_DAYS} giorni`, `Set to ${USAGE_DAYS} days`)} />
+        </div>
+      )}
+      {toEvaluate.length > 0 && (
+        <div className="row between">
+          <span className="small muted">
+            {tr(
+              'Poco uso non vuol dire inutile. Fai valutare a Poly scopo, qualità e sovrapposizioni prima di spegnere.',
+              'Rarely used does not mean useless. Have Poly check purpose, quality and overlaps before turning anything off.'
+            )}
+            {since && ' ' + tr(`Cronologie disponibili dal: ${since}.`, `Chat history available since: ${since}.`)}
+          </span>
+          <AskButton
+            onAsk={() => ctx.ask(askEvaluate(toEvaluate, repo ? inv.projects.find((p) => p.path === repo) : undefined))}
+            label={tr(`Fai valutare a Poly (${toEvaluate.length})`, `Have Poly evaluate (${toEvaluate.length})`)}
+          />
+        </div>
+      )}
       {!all.length ? (
         <div className="muted small">
           {repo
             ? tr(
-                `Nessun suggerimento per questo repo. Sessioni qui negli ultimi 30 giorni: Claude ${ses.claude}, Codex ${ses.codex}.`,
-                `No suggestions for this repo. Sessions here in the last 30 days: Claude ${ses.claude}, Codex ${ses.codex}.`
+                `Nessun suggerimento per questo repo. Sessioni qui negli ultimi ${USAGE_DAYS} giorni: Claude ${ses.claude}, Codex ${ses.codex}.`,
+                `No suggestions for this repo. Sessions here in the last ${USAGE_DAYS} days: Claude ${ses.claude}, Codex ${ses.codex}.`
               )
             : tr(
-                `Nessun elemento caricato per l’utente è rimasto inutilizzato. Sessioni negli ultimi 30 giorni: Claude ${ses.claude}, Codex ${ses.codex}.`,
-                `Every item loaded for the user has been used. Sessions in the last 30 days: Claude ${ses.claude}, Codex ${ses.codex}.`
+                `Nessun elemento caricato per l’utente è rimasto inutilizzato. Sessioni negli ultimi ${USAGE_DAYS} giorni: Claude ${ses.claude}, Codex ${ses.codex}.`,
+                `Every item loaded for the user has been used. Sessions in the last ${USAGE_DAYS} days: Claude ${ses.claude}, Codex ${ses.codex}.`
               )}
         </div>
       ) : (
         <table className="table inner">
           <thead>
             <tr>
-              <th />
+              <th>
+                <input
+                  type="checkbox"
+                  aria-label={tr('Seleziona tutti i suggerimenti', 'Select all suggestions')}
+                  title={selected.length === choosable.length ? tr('Deseleziona tutti', 'Deselect all') : tr('Seleziona tutti', 'Select all')}
+                  disabled={busy || !choosable.length}
+                  checked={choosable.length > 0 && selected.length === choosable.length}
+                  ref={(el) => {
+                    if (el) el.indeterminate = selected.length > 0 && selected.length < choosable.length
+                  }}
+                  onChange={(e) => setPicked(new Map(choosable.map((s) => [s.id, e.target.checked])))}
+                />
+              </th>
               <th>{tr('Elemento', 'Item')}</th>
               <th>{tr('Azione', 'Action')}</th>
               <th>{tr('Perché', 'Why')}</th>
@@ -349,8 +403,9 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
                   <input
                     type="checkbox"
                     disabled={busy || s.ignored}
-                    checked={!s.ignored && !unchecked.has(s.id)}
-                    onChange={(e) => setUnchecked((u) => toggle(u, s.id, !e.target.checked))}
+                    aria-label={s.name}
+                    checked={isPicked(s)}
+                    onChange={(e) => setPicked((m) => new Map(m).set(s.id, e.target.checked))}
                   />
                 </td>
                 <td>
@@ -410,6 +465,16 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
                     }>
                     {s.ignored ? tr('ripristina', 'restore') : tr('ignora', 'ignore')}
                   </button>
+                  {s.action === 'off' && !s.ignored && (
+                    <button
+                      className="btn link small"
+                      disabled={busy}
+                      title={tr('Non proporre più di spegnerlo, in nessun progetto. Si cambia in Impostazioni › Elementi protetti.', 'Never suggest turning it off again, in any project. Change it in Settings › Protected items.')}
+                      onClick={() => void run(async () => { await protect(s.key) })}
+                    >
+                      {tr('proteggi', 'protect')}
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}
@@ -477,7 +542,7 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
               const r = await window.api.applyPlan(plan.id, ids)
               setPlan(undefined)
               setResult(r)
-              setUnchecked(new Set())
+              setPicked(new Map())
               // Le eccezioni scritte nei file del repo entrano nell'inventario con la scansione: poi si ricalcolano conti e suggerimenti.
               await window.api.scanNow()
               await reload()
@@ -552,7 +617,7 @@ function UserDefaults({ ctx, inv, sugg, reload }: { ctx: Ctx; inv: Inventory; su
         <div className="card-head">
           {tr("Default per l'utente", 'User defaults')}
           {save && (
-            <span className="tag sugg" title={tr('Elementi mai usati in nessun repo negli ultimi 30 giorni', 'Items never used in any repo in the last 30 days')}>
+            <span className="tag sugg" title={tr('Elementi che non risultano usati in nessun repo', 'Items with no recorded use in any repo')}>
               {todo.length} {todo.length === 1 ? tr('mai usato', 'never used') : tr('mai usati', 'never used')}
               {save.claude > 0 && ` · Claude −${fmtTokens(save.claude)}`}
               {save.codex > 0 && ` · Codex −${fmtTokens(save.codex)}`}
@@ -776,7 +841,7 @@ function UserOffSkills({ inv, busy, preview }: { inv: Inventory; busy: boolean; 
 
 type UseRow = { name: string; origin: string; claude?: { n: number; w: number; exact: boolean }; codex?: { n: number; w: number }; last?: string }
 
-/** Skill previste in questo repo e quante sessioni le hanno usate negli ultimi 30 giorni. */
+/** Skill previste in questo repo e quante sessioni le hanno usate nella finestra delle cronologie. */
 function SkillUsePanel({ ctx, inv, p }: { ctx: Ctx; inv: Inventory; p: ProjectInfo }) {
   const [all, setAll] = useState(false)
   const data = useMemo(() => {
@@ -888,8 +953,8 @@ function SkillUsePanel({ ctx, inv, p }: { ctx: Ctx; inv: Inventory; p: ProjectIn
       <div className="row between">
         <span className="muted small">
           {tr(
-            'Contano le sessioni aperte in questa cartella o sotto; quelle dei worktree in altre cartelle non sono incluse. Le skill che qui non usi compaiono fra i suggerimenti qui sopra, da spegnere in un clic.',
-            'Counts sessions opened in this folder or below; worktrees in other folders are not included. Skills you do not use here show up in the suggestions above, to turn off in one click.'
+            'Contano le sessioni aperte in questa cartella o sotto; quelle dei worktree in altre cartelle non sono incluse. Le skill che qui non usi compaiono fra i suggerimenti qui sopra, da valutare.',
+            'Counts sessions opened in this folder or below; worktrees in other folders are not included. Skills you do not use here show up in the suggestions above, to evaluate.'
           )}
         </span>
         {data.list.length > shown.length || all ? (

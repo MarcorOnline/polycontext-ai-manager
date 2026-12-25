@@ -1,3 +1,4 @@
+import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
 import type {
@@ -30,8 +31,9 @@ import { normalize, readJson, readText } from '../core/fsutil'
 import { maskSecrets } from '../core/secrets'
 import { ConfigPathError, configRoots, readConfig, type ConfigScope } from '../sync/configFiles'
 import { DocEditError } from '../sync/docEdit'
-import { isProbeEngine, PROBE_ENGINES, type EditOp } from '@shared/types'
-import { mcpUseCounts } from '@shared/budget'
+import { isProbeEngine, PROBE_ENGINES, USAGE_DAYS, type EditOp } from '@shared/types'
+import { historySince, inProject, mcpUseCounts, usageName } from '@shared/budget'
+import { BUILTIN_KEEP, keepMatcher } from '@shared/keep'
 import { projectKey, skillMatrix } from '@shared/skillProbe'
 import { validSkillName } from '../usage/skillListings'
 import type { Scout } from '../scout/scout'
@@ -52,6 +54,8 @@ export interface CopilotSource {
   skillUsage(): Promise<SkillUsage>
   skillProbes?(): SkillProbeResult[]
   suggestions(): Promise<SuggestionsResult>
+  /** Righe dell'utente per gli elementi protetti (settings.keep). */
+  keep?(): string[]
   profiles(): McpProfileResult[]
   syncStatus(): Promise<SyncStatus>
   repoScope(repo: string): Promise<RepoScopeStatus>
@@ -114,7 +118,7 @@ const RULE = z.object({
   unless: WHEN.optional(),
   on: list.optional(),
   off: list.optional(),
-  unused: z.number().int().min(1).max(30).optional(),
+  unused: z.number().int().min(1).max(USAGE_DAYS).optional(),
   minSessions: z.number().int().min(1).optional(),
   except: list.optional()
 })
@@ -314,7 +318,7 @@ async function scoutRow(src: CopilotSource, s: ScoutSkill) {
             descrizione: x.description,
             app: x.apps,
             attiva: x.active,
-            ...(x.sessions ? { sessioni30g: x.sessions, ultimoUso: x.lastUse } : { usata30g: false })
+            ...(x.sessions ? { sessioni: x.sessions, ultimoUso: x.lastUse } : { usata: false })
           }))
         }
       : { simili: 'nessuna scansione: confronto non disponibile' })
@@ -498,7 +502,8 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'uso_skill',
       description:
-        "Quante sessioni hanno usato ciascuna skill, e chiamato ciascun server MCP, negli ultimi 30 giorni, e quando l'ultima volta, ricavato dalle cronologie di Claude Code e Codex (solo nomi di skill e server, cartelle e orari: mai il testo delle conversazioni). Con 'progetto' conta solo le sessioni in quella cartella; con 'skill' una sola skill (e niente server MCP). I server dei plugin in Claude hanno il nome plugin_<plugin>_<server>.",
+        `Quante sessioni hanno usato ciascuna skill, e chiamato ciascun server MCP, negli ultimi ${USAGE_DAYS} giorni al massimo,` +
+        " e quando l'ultima volta, ricavato dalle cronologie di Claude Code e Codex (solo nomi di skill e server, cartelle e orari: mai il testo delle conversazioni). Con 'progetto' conta solo le sessioni in quella cartella; con 'skill' una sola skill (e niente server MCP). I server dei plugin in Claude hanno il nome plugin_<plugin>_<server>.",
       input: {
         progetto: z.string().optional().describe('percorso di un progetto'),
         skill: z.string().optional().describe('nome della skill, anche plugin:skill')
@@ -536,6 +541,80 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
       }
     },
     {
+      name: 'esamina_skill',
+      description:
+        "Per decidere se skill installate hanno ancora senso, soprattutto quelle che non risultano usate: descrizione, peso, uso nel progetto e altrove, data dell'ultima modifica, quali altre skill installate o istruzioni (AGENTS.md, CLAUDE.md) la nominano, quali skill nomina, le skill simili e se è fra gli elementi protetti. Il testo di SKILL.md si legge con dettaglio_elemento. Usalo prima di proporre di spegnere, unire o togliere una skill.",
+      input: {
+        skill: z.array(z.string()).min(1).max(40).describe('nomi o chiavi, es. cc-reel o skill:cc-reel'),
+        progetto: z.string().optional().describe('percorso del progetto per cui si decide')
+      },
+      async run(a) {
+        const inv = needInventory(src)
+        const project = typeof a.progetto === 'string' ? findProject(inv, a.progetto).path : undefined
+        const usage = await src.skillUsage()
+        const kept = keepMatcher(src.keep?.())
+        const byId = new Map(inv.instances.map((i) => [i.id, i]))
+        const instsOf = (e: Entity) => e.instanceIds.map((id) => byId.get(id)).filter((x): x is Instance => !!x)
+        const main = (e: Entity) => { const l = instsOf(e); return l.find((i) => i.enabled) ?? l[0] }
+        const skills = inv.entities.filter((e) => e.kind === 'skill')
+        const found = new Map<string, Entity>()
+        const missing: string[] = []
+        for (const raw of a.skill as string[]) {
+          const n = raw.replace(/^skill:/i, '').toLowerCase()
+          const e = skills.find((x) => x.name.toLowerCase() === n) ?? skills.find((x) => usageName(x.name) === usageName(n))
+          if (e) found.set(e.key, e)
+          else missing.push(raw)
+        }
+        // Chi nomina chi: testo di SKILL.md e delle istruzioni già inventariate. Quelle di altri progetti non contano.
+        const texts: { key: string; name: string; text: string }[] = []
+        await Promise.all([
+          ...skills.map(async (e) => {
+            const i = main(e)
+            const text = i && (await readText(path.join(i.path, 'SKILL.md')))
+            if (text) texts.push({ key: e.key, name: e.name, text })
+          }),
+          ...inv.instances
+            .filter((i) => i.kind === 'instructions')
+            .filter((i) => { const at = inv.locations.find((l) => l.id === i.locationId)?.project; return !at || (!!project && normalize(at) === normalize(project)) })
+            .map(async (i) => { const text = await readText(i.path); if (text) texts.push({ key: i.path, name: i.path, text }) })
+        ])
+        const mention = (name: string) => new RegExp(`(?<![\\w-])${usageName(name).replace(/[^\w-]/g, '\\$&')}(?![\\w-])`, 'i')
+        const cited = (list: string[]) => [...new Set(list)].sort().slice(0, 15)
+        const rows = await Promise.all([...found.values()].map(async (e) => {
+          const i = main(e)
+          const uses = usage.uses.filter((u) => usageName(u.skill) === usageName(e.name))
+          const own = texts.find((t) => t.key === e.key)?.text ?? ''
+          const re = mention(e.name)
+          const mtime = i && (await fs.stat(path.join(i.path, 'SKILL.md')).catch(() => undefined))?.mtime.toISOString()
+          return {
+            ...row(inv, e, byId),
+            descrizione: clip(i?.description, 600),
+            protetto: kept(e.key),
+            token: { sempreInContesto: tokens(i?.weight), corpoSuRichiesta: tokens(i?.onDemandWeight) },
+            ...(mtime ? { modificata: mtime } : {}),
+            uso: {
+              ...(project ? { sessioniNelProgetto: uses.filter((u) => inProject(u.cwd, project)).length } : {}),
+              sessioniOvunque: uses.length,
+              ...(uses.length ? { ultimoUso: uses.map((u) => u.t).sort().at(-1) } : {})
+            },
+            nominataDa: cited(texts.filter((t) => t.key !== e.key && re.test(t.text)).map((t) => t.name)),
+            nomina: cited(skills.filter((x) => x.key !== e.key && usageName(x.name) !== usageName(e.name) && mention(x.name).test(own)).map((x) => x.name)),
+            simili: similarSkills(inv, usage, usageName(e.name), i?.description, 6)
+              .filter((x) => x.key !== e.key)
+              .slice(0, 5)
+              .map((x) => ({ chiave: x.key, somiglianza: x.score, descrizione: x.description, attiva: x.active, sessioni: x.sessions ?? 0 }))
+          }
+        }))
+        return {
+          giorni: usage.days,
+          cronologieDal: { claude: null, codex: null, ...historySince(usage, project) },
+          skill: rows,
+          ...(missing.length ? { nonTrovate: missing } : {}),
+          nota: 'cronologieDal è la prima sessione rimasta (nel progetto, se indicato): di prima non si sa nulla. Le invocazioni sono un minimo: una skill può servire di rado, essere recente o partire tramite un’altra. nominataDa e nomina cercano il nome nel testo: con nomi generici (pdf, docx) possono essere falsi positivi. somiglianza confronta solo le parole delle descrizioni.'
+        }
+      }
+    },
+    {
       name: 'suggerimenti',
       description:
         "I suggerimenti che PolyContext calcola già senza agente: per progetto (accendere o spegnere elementi secondo rules.yaml e l'uso) e per l'utente (elementi mai usati in nessun repo), con il motivo, l'effetto stimato sui token e le modifiche che servirebbero. Contiene anche le regole attive ed eventuali errori in rules.yaml.",
@@ -548,6 +627,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           list.map(({ simulate: _s, ...x }) => x)
         return {
           nativi: nativeItems(src),
+          protetti: [...BUILTIN_KEEP, ...(src.keep?.() ?? [])],
           calcolati: r.computedAt,
           regole: r.rules,
           perProgetto: Object.fromEntries(Object.entries(byRepo).map(([k, v]) => [k, slim(v)])),
@@ -750,7 +830,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
       name: 'proponi_regole',
       description: [
         "Prepara un piano per modificare ~/polycontext/rules.yaml, le regole con cui PolyContext calcola i suggerimenti per progetto (accendere o spegnere elementi). Le regole non scrivono nulla: producono suggerimenti, che l'utente applica dalla vista Progetti. Le regole attuali sono in suggerimenti.regole; se il file manca vale la predefinita «Skill mai usate».",
-        'Formato di una regola: name (unico, identifica la regola); when e unless con files (glob dalla radice del repo, es. "artisan", "**/*.csproj"), extensions (es. "php", fino a 4 livelli), keywords (testo in README, AGENTS.md, CLAUDE.md e nei manifest dei pacchetti), path (glob sul percorso del repo); on e off con skill:<nome>, mcp:<nome>, plugin:<id>, anche con *; unused (giorni da 1 a 30, solo con off: non usata nel repo) e minSessions (solo con unused); except. Chiavi diverse valgono insieme, i valori di una lista sono alternative.',
+        'Formato di una regola: name (unico, identifica la regola); when e unless con files (glob dalla radice del repo, es. "artisan", "**/*.csproj"), extensions (es. "php", fino a 4 livelli), keywords (testo in README, AGENTS.md, CLAUDE.md e nei manifest dei pacchetti), path (glob sul percorso del repo); on e off con skill:<nome>, mcp:<nome>, plugin:<id>, anche con *; unused (giorni da 1 a ' + USAGE_DAYS + ', solo con off: non usata nel repo) e minSessions (solo con unused); except. Chiavi diverse valgono insieme, i valori di una lista sono alternative.',
         "Sullo stesso elemento vince la prima regola: le nuove vanno in fondo, usa ordine per cambiarlo. Un'eccezione già scritta nel repo vince sulle regole su file, estensioni, parole chiave e percorso.",
         "Il piano scrive il file intero, dopo averne messo la versione attuale nel backup, e si ripristina dalla vista Elementi → Archivio e backup. Nell'anteprima c'è il testo del file e quanti suggerimenti darebbero le regole proposte: se una regola non ne dà nessuno, dillo all'utente."
       ].join(' '),
@@ -774,7 +854,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
       name: 'scarica_skill',
       description: [
         "Valutatore di skill: scarica in quarantena le skill di un repo GitHub (link al repo, a una cartella, a un SKILL.md, raw.githubusercontent, skills.sh) o di un file SKILL.md, senza eseguire nulla e senza installarle.",
-        "Per ogni skill restituisce id, descrizione, file e script, token (sempre in contesto e corpo su richiesta), i controlli di sicurezza statici dell'app (rischio e segnali) e le skill già presenti che le somigliano, con l'uso negli ultimi 30 giorni.",
+        "Per ogni skill restituisce id, descrizione, file e script, token (sempre in contesto e corpo su richiesta), i controlli di sicurezza statici dell'app (rischio e segnali) e le skill già presenti che le somigliano, con l'uso negli ultimi " + USAGE_DAYS + ' giorni.',
         "Un repo con molte skill: usa 'solo' con i nomi che interessano. Le skill restano in quarantena 14 giorni; si installano solo con proponi_installazione e un clic dell'utente."
       ].join(' '),
       input: {

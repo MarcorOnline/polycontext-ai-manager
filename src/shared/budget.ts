@@ -262,6 +262,13 @@ export function mcpUseOf(counts: Map<string, { n: number; last: string }>, name:
 }
 
 /** Sessioni aperte nel progetto (o sotto) nella finestra dell'uso, per famiglia di app. */
+/** Prima sessione ancora nelle cronologie, per famiglia: prima di allora non si sa cosa è stato usato. */
+export function historySince(usage: SkillUsage | undefined, projectPath?: string): Partial<Record<SkillUse['family'], string>> {
+  const out: Partial<Record<SkillUse['family'], string>> = {}
+  for (const s of usage?.sessions ?? []) if ((!projectPath || inProject(s.cwd, projectPath)) && !(out[s.family]! <= s.t)) out[s.family] = s.t
+  return out
+}
+
 export function sessionCounts(usage: SkillUsage | undefined, projectPath: string): Record<SkillUse['family'], number> {
   const out = { claude: 0, codex: 0 }
   for (const s of usage?.sessions ?? []) if (inProject(s.cwd, projectPath)) out[s.family]++

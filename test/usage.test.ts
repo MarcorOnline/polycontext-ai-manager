@@ -109,4 +109,40 @@ describe('uso delle skill', () => {
     expect(second.usage.uses.map((u) => u.skill)).toContain('nuova')
     expect(second.usage.uses.filter((u) => u.skill === 'team-kit:kit-init')).toHaveLength(1)
   })
+
+  it('conta gli SKILL.md letti da Claude, non quelli modificati', async () => {
+    const dir = path.join(home, 'letti')
+    await fs.mkdir(dir, { recursive: true })
+    const call = (name: string, input: object) => line({ type: 'assistant', cwd: repo(), timestamp: iso(1), message: { content: [{ type: 'tool_use', name, input }] } })
+    await fs.writeFile(path.join(dir, 'r1.jsonl'), [
+      call('Read', { file_path: 'C:\\x\\skills\\letta\\SKILL.md' }),
+      call('Bash', { command: 'cat ~/polycontext/skills/da-shell/SKILL.md' }),
+      call('Edit', { file_path: 'C:/x/skills/modificata/SKILL.md' }),
+      call('Read', { file_path: 'C:/x/skills/altro-file/README.md' })
+    ].join(''))
+    const { usage } = await collectSkillUsage([{ family: 'claude', dir }], emptyUsageCache(), 90, now)
+    expect(usage.uses.map((u) => u.skill).sort()).toEqual(['da-shell', 'letta'])
+  })
+
+  it('una chat cancellata resta contata fino a fine finestra; una spostata non conta due volte', async () => {
+    const dir = path.join(home, 'sparite')
+    await fs.mkdir(path.join(dir, 'archivio'), { recursive: true })
+    const write = async (name: string, skill: string) => {
+      const f = path.join(dir, name)
+      await fs.writeFile(f, line({ type: 'assistant', cwd: repo(), timestamp: iso(40), message: { content: [{ type: 'tool_use', name: 'Skill', input: { skill } }] } }))
+      await fs.utimes(f, new Date(now - 40 * 86_400_000), new Date(now - 40 * 86_400_000))
+      return f
+    }
+    const gone = await write('gone.jsonl', 'rara')
+    const moved = await write('moved.jsonl', 'spostata')
+    const src = [{ family: 'claude' as const, dir }]
+    const first = await collectSkillUsage(src, emptyUsageCache(), 90, now)
+    await fs.rm(gone)
+    await fs.rename(moved, path.join(dir, 'archivio', 'moved.jsonl'))
+    const second = await collectSkillUsage(src, first.cache, 90, now)
+    expect(second.usage.uses.map((u) => u.skill).sort()).toEqual(['rara', 'spostata'])
+    expect(second.usage.sessions).toHaveLength(2)
+    const later = await collectSkillUsage(src, second.cache, 90, now + 60 * 86_400_000)
+    expect(later.usage.uses).toEqual([])
+  })
 })

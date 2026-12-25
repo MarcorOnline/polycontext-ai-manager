@@ -1,6 +1,6 @@
 import { createReadStream, promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { McpUse, SkillObservation, SkillUsage, SkillUse } from '@shared/types'
+import { LISTING_DAYS, type McpUse, type SkillObservation, type SkillUsage, type SkillUse } from '@shared/types'
 import { normalize, realPath } from '../core/fsutil'
 import { claudeListing, codexListing, type Listing } from './skillListings'
 
@@ -28,14 +28,14 @@ interface FileState {
 }
 
 export interface UsageCache {
-  /** 5: contenuto e aggiunte Claude, provenienze Codex. Richiede la rilettura delle cronologie. */
-  v: 5
+  /** 6: SKILL.md letti da Claude. Richiede la rilettura delle cronologie. */
+  v: 6
   files: Record<string, FileState>
 }
 
-export const emptyUsageCache = (): UsageCache => ({ v: 5, files: {} })
+export const emptyUsageCache = (): UsageCache => ({ v: 6, files: {} })
 
-const CLAUDE_MARKS = [Buffer.from('"Skill"'), Buffer.from('<command-name>'), Buffer.from('"mcp__'), Buffer.from('"skill_listing"')]
+const CLAUDE_MARKS = [Buffer.from('"Skill"'), Buffer.from('<command-name>'), Buffer.from('"mcp__'), Buffer.from('"skill_listing"'), Buffer.from('SKILL.md')]
 const CODEX_MARKS = [Buffer.from('SKILL.md'), Buffer.from('<skill>'), Buffer.from('"session_meta"'), Buffer.from('"turn_context"'), Buffer.from('McpToolCall'), Buffer.from('"namespace":"mcp__')]
 const CWD_MARK = Buffer.from('"cwd"')
 const NL = 0x0a
@@ -74,15 +74,23 @@ export async function collectSkillUsage(
     else state = await readFrom(file, { size: 0, mtimeMs: 0, offset: 0, family, uses: {}, mcp: {} }, st)
     next.files[file] = state
   }
+  // Claude Code cancella le chat vecchie (di default dopo 30 giorni): nomi e orari già letti restano fino a fine finestra.
+  // Codex sposta i file archiviati senza rinominarli: quelli si ritrovano per nome e non si contano due volte.
+  if (cache.v === next.v) {
+    const onDisk = new Set([...files.keys()].map((f) => path.basename(f)))
+    for (const [file, state] of Object.entries(cache.files))
+      if (state.mtimeMs >= since && !onDisk.has(path.basename(file))) next.files[file] = state
+  }
 
   const uses: SkillUse[] = []
   const mcp: McpUse[] = []
   const sessions: SkillUsage['sessions'] = []
   const latest = new Map<string, SkillObservation>()
+  const listedSince = Math.max(since, now - LISTING_DAYS * 86_400_000)
   for (const s of Object.values(next.files)) {
     if (s.cwd) sessions.push({ family: s.family, cwd: s.cwd, t: new Date(s.mtimeMs).toISOString() })
     for (const obs of Object.values(s.observations ?? {})) {
-      if (Date.parse(obs.t) < since || Date.parse(obs.t) > now) continue
+      if (Date.parse(obs.t) < listedSince || Date.parse(obs.t) > now) continue
       const key = `${obs.family}\u0000${normalize(obs.cwd)}`
       const prev = latest.get(key)
       if (!prev || prev.t < obs.t) latest.set(key, obs)
@@ -202,15 +210,17 @@ const textParts = (content: unknown): string[] =>
       ? content.map((c) => (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : ''))
       : []
 
-/** Claude Code: strumento Skill, strumenti mcp__<server>__… o comando /nome scritto dall'utente. */
+/** Claude Code: strumento Skill, SKILL.md letto direttamente (come Codex), strumenti mcp__<server>__… o comando /nome scritto dall'utente. */
 function claudeLine(o: Record<string, unknown>, state: FileState) {
   const cwd = typeof o.cwd === 'string' ? o.cwd : undefined
   if (o.type === 'attachment') return observe(state, claudeListing(o), cwd, o.timestamp)
   const msg = o.message as { content?: unknown } | undefined
   if (o.type === 'assistant' && Array.isArray(msg?.content)) {
-    for (const c of msg.content as { type?: string; name?: string; input?: { skill?: unknown } }[]) {
+    for (const c of msg.content as { type?: string; name?: string; input?: { skill?: unknown; file_path?: unknown; command?: unknown } }[]) {
       if (c?.type !== 'tool_use') continue
       if (c.name === 'Skill' && typeof c.input?.skill === 'string') add(state, c.input.skill, cwd, o.timestamp)
+      const read = c.name === 'Read' ? c.input?.file_path : c.name === 'Bash' || c.name === 'PowerShell' ? c.input?.command : undefined
+      if (typeof read === 'string') for (const m of read.matchAll(SKILL_PATH)) add(state, m[1], cwd, o.timestamp)
       const server = typeof c.name === 'string' ? mcpServerOf(c.name) : undefined
       if (server) add(state, server, cwd, o.timestamp, 'mcp')
     }

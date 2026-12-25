@@ -238,6 +238,11 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   )
   await wait(300)
   await shot('06b-impostazioni-valutatore')
+  await win.webContents.executeJavaScript(
+    `[...document.querySelectorAll('h2')].find((h) => h.textContent === ${JSON.stringify(tr('Elementi protetti', 'Protected items'))})?.scrollIntoView({ block: 'start' })`
+  )
+  await wait(300)
+  await shot('06d-impostazioni-protetti')
   // L'avviso di aggiornamento sopra la versione: stati finti, nessuna richiesta a GitHub.
   const release = { tag: 'v9.9.9', url: 'https://github.com/MarcorOnline/polycontext-ai-manager/releases', installer: true as const }
   const updateShots: [string, UpdateStatus['download']][] = [['disponibile', undefined], ['scaricamento', { state: 'running', percent: 42 }], ['pronto', { state: 'ready' }], ['errore', { state: 'error' }]]
@@ -300,6 +305,9 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   await win.webContents.executeJavaScript(`document.querySelector('tr.detail .btn.primary')?.scrollIntoView({ block: 'end' })`)
   await wait(400)
   await shot('12-progetti-suggerimenti-totali')
+  await click('tr.detail thead input[type=checkbox]', '')
+  await wait(300)
+  await shot('12b-progetti-suggerimenti-tutti')
   if (await click('tr.detail .btn.primary', lang() === 'en' ? ['Preview', 'Switches preview'] : 'Anteprima')) {
     await wait(1500)
     await shot('13-progetti-suggerimenti-anteprima')
@@ -315,6 +323,8 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   await win.webContents.executeJavaScript(`[...document.querySelectorAll('.userdefaults h3')].find((h) => h.textContent === 'Plugin')?.scrollIntoView({ block: 'start' })`)
   await wait(400)
   await shot('15-progetti-default-plugin')
+  await click('.userdefaults thead input[type=checkbox]', '')
+  await wait(200)
   if (await click('.userdefaults .btn.primary', lang() === 'en' ? ['Preview', 'Switches preview'] : 'Anteprima')) {
     await wait(1500)
     await shot('16-progetti-default-anteprima')

@@ -92,6 +92,7 @@ export function copilotHint(engine: CopilotEngine): string {
     'Se installati, OpenCode, Cursor, GitHub Copilot e Antigravity compaiono come app in sola lettura: PolyContext legge le loro cartelle e stima il contesto, con le sole eccezioni dei piani per opencode.json(c) di progetto e di Poly Bridge, che gestisce i propri collegamenti in .opencode/skills e i propri hook in .opencode/plugins/poly-bridge.js. La stima conta una skill e un server MCP per nome. Per Cursor conta una skill per nome per utente, progetto e singolo plugin locale o importato da Claude Code se attivo. I collegamenti alla stessa cartella contano una volta sola. La stima presume attiva l’importazione da terze parti e non deduce i plugin attivi dalla sola cache del marketplace.',
     'Per sapere quali skill arrivano al modello usa stato_skill per progetto e motore. Distingui inventario, previsione, catalogo CLI e nomi iniettati nella sessione. Controlla date e copertura prima di suggerire modifiche. Un nome in contesto non prova un’invocazione (uso_skill) o un doppio caricamento. Solo l’utente può avviare la sonda, dal menu o in Sonda › Skill.',
     'Per adattare skill tra Claude e Codex in entrambi i sensi o da entrambi verso OpenCode usa proponi_skill_codex nella repo con destinazione codex, claude o opencode. Per le synced e Blueprints mai adozione o copie manuali. Rispetta plugin nativi, varianti locali e impostazioni del team. Poly Bridge adatta percorsi, domande e riferimenti agli strumenti. Spiega i limiti e proponi soluzioni per i casi manuali a partire dalle dipendenze rilevate. Gli hook SessionStart, UserPromptSubmit, PreToolUse e PostToolUse sono una scelta separata per tutta la repo. Spiega che gli script possono leggere prompt, comandi o argomenti MCP, bloccare azioni e fornire contesto al modello. Non autorizzare hook o installare MCP per conto del cliente.',
+    'Poco uso non vuol dire inutile. Prima di proporre di spegnere, unire o togliere una skill perché non risulta usata, chiama esamina_skill e leggi le skill dubbie con dettaglio_elemento. Valuta se serve allo scopo del progetto anche di rado, se altre skill o istruzioni la richiamano, se è scritta bene (una descrizione vaga spiega il mancato uso: allora conviene correggerla) e se si sovrappone ad altre. Dai a ognuna un verdetto motivato: tenere, migliorare, unire, spegnere. Nel dubbio si tiene. Non proporre di spegnere gli elementi protetti (protetto: true): l’utente gestisce l’elenco in Impostazioni › Elementi protetti o con «Proteggi» nei suggerimenti.',
     'I token sono stime: o200k per Codex e per gli altri strumenti, o200k per un fattore per Claude.',
     [
       'Valutare skill trovate in rete. Quando l’utente ti mostra un link, un testo, un video o uno screenshot con delle skill e chiede se valgono la pena:',
@@ -138,6 +139,8 @@ function toolLabel(name: string): string | undefined {
       return tr('Confronta le skill di', 'Compares skills for')
     case 'uso_skill':
       return tr('Legge l’uso delle skill', 'Reads skill usage')
+    case 'esamina_skill':
+      return tr('Esamina le skill', 'Examines the skills')
     case 'suggerimenti':
       return tr('Legge i suggerimenti', 'Reads the suggestions')
     case 'profili_mcp':

@@ -33,6 +33,14 @@ describe('applicazione automatica dei piani a basso rischio', () => {
 })
 
 describe('strumenti nascosti', () => {
+  it('elementi protetti: solo le righe dell’utente, ripulite; i file di prima partono vuoti', async () => {
+    const file = await fileWith({ onboarded: true })
+    const store = new SettingsStore(file)
+    expect((await store.load()).keep).toEqual([])
+    await store.update({ keep: [' skill:a ', '', '!', 'skill:a', '!skill:skill-evaluator'] })
+    expect((await new SettingsStore(file).load()).keep).toEqual(['skill:a', '!skill:skill-evaluator'])
+  })
+
   it('di default nessuno, la scelta resta e i valori sconosciuti si scartano', async () => {
     const file = await fileWith({ onboarded: true })
     const store = new SettingsStore(file)

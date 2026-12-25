@@ -47,7 +47,7 @@ PolyContext brings these files together in one view and suggests fixes. See [Saf
 | 🧪 **Probe → MCP servers** | Starts an MCP server only when you ask, reads its tools and measures how much their schemas weigh. It uses a timeout and closes all the server's processes at the end. In the menu, the number next to **Probe** shows how many projects and servers are left: one click reads them all, with no further confirmation. If a server fails, **Ask Poly** prepares a chat request with the error and its configuration. |
 | 🔎 **Probe → Skills** | For Claude Code and Codex, compare **installed** skills in the inventory, including disabled ones, skills **available** in the standard CLI catalog and names **injected** into the latest context list recorded in the same folder over the past 30 days. For OpenCode, compare inventory and CLI catalog by enabling **Settings → Tools to show → Enable the OpenCode skill probe**. It is off by default. Even from the quick counter, OpenCode can run global and project plugins with your permissions. |
 | 🔗 **Items → Library and backups** | Manage skills, instructions and MCP servers for Claude Code and Codex in one library (`~/polycontext`, with local commits if Git is available). Remove a managed server from its writable destinations in one plan. |
-| 🎚️ **Per-project switches** | Enable or disable skills, plugins and MCP servers where the client supports it. Suggestions use rules (`rules.yaml`) and usage from local chat histories. |
+| 🎚️ **Per-project switches** | Enable or disable skills, plugins and MCP servers where the client supports it. Suggestions use rules (`rules.yaml`) and usage recorded in local chat histories over the last 90 days. Those based only on low usage start unselected: **Have Poly evaluate** checks purpose, quality, references and overlaps. |
 | 🤖 **Poly · AI Assistant** | Ask about your setup using your Claude Code or Codex subscription, with **no API keys**. Poly reads supported configuration files with secrets masked and prepares plans with diffs for file edits. |
 | 🛡️ **Skill evaluator** | Found a skill online, in a repo or in a video? Poly downloads it into quarantine without running it, compares it with the skills you already have and checks its safety, also with NVIDIA's [SkillSpector](https://github.com/NVIDIA/SkillSpector). It listens to videos too, transcribing them on your computer, and reads the screenshots you paste. Then it proposes installing it, with the recommended ones already ticked. |
 
@@ -142,6 +142,10 @@ Poly reads recognized migration notices as text only when the source cache match
 Agents and Items group bundled Codex skills, skills synced from claude.ai and official marketplace skills under Native. Click to expand. Their tokens still count towards context totals. Native versions can differ between agents. A personal copy with the same name still triggers a warning.
 
 In Settings → Native items, edit the rules in the text box, one rule per line. Rules accept sources (source:system), marketplaces (marketplace:claude-plugins-official), keys (skill:example) and path globs (`~/.agents/skills/team-*`). The last match wins. Prefix a rule with ! to exclude. The item detail button applies to all copies of the key. These rules leave agent files unchanged.
+
+### Protected items
+
+PolyContext never suggests turning off protected items, even with no recorded use. The built-in list (`skill-evaluator`, `skill-creator`) updates with the app. Add your own with **protect** next to a suggestion or in Settings → Protected items, one key per line, wildcards allowed. Prefix a line with `!` to remove protection.
 
 ## Local diagnostics
 

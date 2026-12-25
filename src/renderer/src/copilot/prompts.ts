@@ -1,4 +1,4 @@
-import { ALL_APPS, APP_LABELS, type AppId, type DriftNote, type Entity, type EntityStatus, type Inventory, type McpProfileResult, type ScanIssue, type SkillUsage } from '@shared/types'
+import { ALL_APPS, APP_LABELS, type AppId, type DriftNote, type Entity, type EntityStatus, type Inventory, type McpProfileResult, type RepoSuggestion, type Rule, type ScanIssue, type SkillUsage } from '@shared/types'
 import { locale, tr } from '@shared/i18n'
 import { appBudget, entityCopies, entityWeight, inProject, instMap, isClaudeApp, locMap, skillUseCounts, usageName, type ProfileMap } from '@shared/budget'
 
@@ -314,6 +314,45 @@ export function askMcpError(inv: Inventory, p: McpProfileResult): string {
       )
     )
   return lines.join('\n')
+}
+
+/** Elementi segnalati perché poco usati: Poly li valuta uno per uno prima di qualunque modifica. Senza progetto vale per tutti. */
+export function askEvaluate(items: RepoSuggestion[], project?: { name: string; path: string }): string {
+  const one = items.length === 1
+  return [
+    project
+      ? tr(
+          `Aiutami a valutare ${one ? 'questo elemento' : `questi ${items.length} elementi`} per il progetto ${project.name} (${project.path}). PolyContext ${one ? 'lo' : 'li'} segnala in base a regole e uso, ma non basta per spegnere qualcosa.`,
+          `Help me evaluate ${one ? 'this item' : `these ${items.length} items`} for the project ${project.name} (${project.path}). PolyContext flags ${one ? 'it' : 'them'} from rules and usage, but that is not enough to turn something off.`
+        )
+      : tr(
+          `Aiutami a valutare ${one ? 'questo elemento, acceso' : `questi ${items.length} elementi, accesi`} in ogni progetto. PolyContext ${one ? 'lo' : 'li'} segnala in base all’uso, ma non basta per spegnere qualcosa.`,
+          `Help me evaluate ${one ? 'this item, which is' : `these ${items.length} items, which are`} on in every project. PolyContext flags ${one ? 'it' : 'them'} from usage, but that is not enough to turn something off.`
+        ),
+    items.map((s) => `- ${s.name} (${KIND[s.kind]}): ${s.reason}`).join('\n'),
+    '',
+    tr('Per ognuno dimmi:', 'For each one tell me:'),
+    bullets([
+      tr('se serve allo scopo del progetto, anche solo di rado', 'whether it serves the purpose of the project, even if only rarely'),
+      tr('se altre skill o istruzioni lo richiamano', 'whether other skills or instructions refer to it'),
+      tr('se è scritto bene, a partire dalla descrizione che dovrebbe farlo partire', 'whether it is well written, starting with the description that should trigger it'),
+      tr('se si sovrappone ad altro che ho già', 'whether it overlaps with something I already have')
+    ]),
+    '',
+    tr(
+      'Chiudi con un verdetto motivato: tenere, migliorare, unire o spegnere. Nel dubbio si tiene. Prepara i piani solo dove il verdetto è chiaro, e dimmi quali conviene proteggere perché non vengano più segnalati.',
+      'End with a reasoned verdict: keep, improve, merge or turn off. When in doubt, keep. Prepare plans only where the verdict is clear, and tell me which ones to protect so they are no longer flagged.'
+    )
+  ].join('\n')
+}
+
+/** Regole sull'uso scritte quando le cronologie lette erano meno: Poly prepara il piano di rules.yaml. */
+export function askWiderWindow(rules: Rule[], days: number): string {
+  const names = and(rules.map((r) => `«${r.name}»`))
+  return tr(
+    `In rules.yaml porta a ${days} giorni la finestra (unused) di ${names} e lascia il resto com’è.`,
+    `In rules.yaml set the window (unused) of ${names} to ${days} days and leave the rest as it is.`
+  )
 }
 
 /** Le segnalazioni della scansione (file illeggibili, configurazioni non valide). */

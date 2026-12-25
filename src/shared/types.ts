@@ -204,6 +204,11 @@ export interface SkillProbeResult extends SkillList {
   error?: 'untrusted' | 'missing' | 'timeout' | 'failed' | 'cancelled' | 'partial'
 }
 
+/** Giorni di cronologie letti: una skill può servire di rado. È anche il massimo di `unused` nelle regole. */
+export const USAGE_DAYS = 90
+/** Gli elenchi iniettati nel contesto descrivono la configurazione di quel giorno: oltre questi giorni non si usano. */
+export const LISTING_DAYS = 30
+
 export interface SkillUsage {
   observations?: SkillObservation[]
   days: number
@@ -354,6 +359,8 @@ export interface McpProfileResult {
 
 export interface Settings {
   native?: string[]
+  /** Elementi che PolyContext non propone mai di spegnere: solo le righe dell'utente, dopo BUILTIN_KEEP (src/shared/keep.ts). */
+  keep: string[]
   onboarded: boolean
   projectRoots: string[]
   excludeDirs: string[]

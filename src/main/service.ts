@@ -19,6 +19,8 @@ import { resolvePaths, transcriptDirs } from './paths/resolver'
 import { RepoFacts } from './rules/facts'
 import { loadRules } from './rules/rules'
 import { suggest } from './rules/suggest'
+import { USAGE_DAYS } from '@shared/types'
+import { keepMatcher } from '@shared/keep'
 import { scan } from './scanner'
 import { AGENT_SKILL, agentSkillText, inboxDir, OLD_AGENT_SKILL, parseInbox, stageAgentSkill } from './scout/agentSkill'
 import { Scout } from './scout/scout'
@@ -32,7 +34,6 @@ import { collectSkillUsage, emptyUsageCache, type UsageCache } from './usage/ski
 import { pickLang, setLang, tr } from '@shared/i18n'
 
 /** Finestra dell'uso delle skill. */
-const USAGE_DAYS = 30
 
 export interface ServiceEvents {
   scanStatus: [ScanStatus]
@@ -309,7 +310,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     const usage = await this.getSkillUsage().catch(() => undefined)
     const manifest = await loadManifest(s.ssotPath).catch(() => null)
     const facts = (this.facts ??= new RepoFacts(s.excludeDirs))
-    return suggest({ inv, usage, manifest, rules: info, evidence: (repo, w) => facts.evidence(repo, w), ignored: await this.loadIgnored() })
+    return suggest({ inv, usage, manifest, rules: info, evidence: (repo, w) => facts.evidence(repo, w), ignored: await this.loadIgnored(), keep: keepMatcher(s.keep) })
   }
 
   /** Anteprima di un piano delle regole: quanti suggerimenti darebbero le regole proposte, rispetto a quelle di adesso. */
@@ -411,6 +412,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
       skillUsage: () => this.getSkillUsage(),
       skillProbes: () => this.skillProbes.results(),
       suggestions: () => this.getSuggestions(),
+      keep: () => this.settings.get().keep,
       profiles: () => this.getProfiles(),
       syncStatus: () => this.sync.getStatus(),
       repoScope: (repo) => this.sync.repoScope(repo),

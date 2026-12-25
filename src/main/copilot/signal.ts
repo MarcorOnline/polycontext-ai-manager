@@ -67,7 +67,7 @@ export function computeSignal(sugg: SuggestionsResult, cands: AdoptCandidate[], 
   }
   if (user.length) {
     const n = plural(user.length, tr('elemento mai usato', 'item never used'), tr('elementi mai usati', 'items never used'))
-    reasons.push(tr(`${n} in nessun repo, da spegnere per l'utente`, `${n} in any repo, to turn off for the user`) + tag(fUser, user.length))
+    reasons.push(tr(`${n} in nessun repo: da valutare, non per forza da spegnere`, `${n} in any repo: to evaluate, not necessarily to turn off`) + tag(fUser, user.length))
   }
   if (adopt.length) {
     const n = plural(adopt.length, tr('candidato', 'adoption candidate'), tr('candidati', 'adoption candidates'))
@@ -92,8 +92,8 @@ export function analysisPrompt(s: CopilotSignal): string {
       ? tr(`PolyContext ha già trovato, senza agente:\n${s.reasons.map((r) => `- ${r}`).join('\n')}`, `PolyContext already found, without an agent:\n${s.reasons.map((r) => `- ${r}`).join('\n')}`)
       : tr('PolyContext non ha trovato suggerimenti nuovi: guarda tu pesi, uso e duplicati.', 'PolyContext found no new suggestions: look at weights, usage and duplicates yourself.'),
     tr(
-      'Mettile in ordine di utilità (token risparmiati, rischio, quanto spesso uso quei progetti) e per ognuna di\' cosa faresti e perché. Se vedi uno schema che torna in più progetti, proponi una regola per rules.yaml invece di tanti interruttori. Prepara subito in anteprima i piani che puoi raccomandare con sicurezza.',
-      'Rank them by usefulness (tokens saved, risk, how often I use those projects) and for each one say what you would do and why. If you see a pattern that repeats across projects, propose a rule for rules.yaml instead of many switches. Prepare previews now for the changes you can confidently recommend.'
+      'Mettile in ordine di utilità (token risparmiati, rischio, quanto spesso uso quei progetti) e per ognuna di\' cosa faresti e perché. Se vedi uno schema che torna in più progetti, proponi una regola per rules.yaml invece di tanti interruttori. Un elemento poco usato può servire comunque: prima di proporre di spegnerlo esaminalo con esamina_skill. Prepara subito in anteprima i piani che puoi raccomandare con sicurezza.',
+      'Rank them by usefulness (tokens saved, risk, how often I use those projects) and for each one say what you would do and why. If you see a pattern that repeats across projects, propose a rule for rules.yaml instead of many switches. A rarely used item can still be useful: examine it with esamina_skill before proposing to turn it off. Prepare previews now for the changes you can confidently recommend.'
     )
   ].join('\n\n')
 }
