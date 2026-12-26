@@ -275,7 +275,7 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); overflow: hidden; over
 .cp-h { margin: 10px 0 6px; font-size: 13px; }
 .cp-code-wrap { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 8px; background: var(--panel-2); overflow: hidden; }
 .cp-code-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 2px 8px; border-bottom: 1px solid var(--line); }
-.cp-code-lang { font-size: 11px; color: var(--muted); }
+.cp-code-lang { font-size: 11px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cp-code-wrap .cp-code { border: 0; border-radius: 0; margin: 0; }
 .cp-code { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow: auto; margin: 0 0 8px; }
 .cp-code code { background: none; padding: 0; }
@@ -381,7 +381,7 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); overflow: hidden; over
 .cp-user-shots { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .cp-user-shots img { height: 90px; max-width: 100%; object-fit: cover; border-radius: 6px; cursor: zoom-in; }
 .cp-user-shots img.big { height: auto; width: 100%; object-fit: contain; cursor: zoom-out; }
-.cp-code-actions { display: flex; gap: 2px; }
+.cp-code-actions { display: flex; flex: none; gap: 2px; }
 .cp-code-out { border-top: 1px solid var(--line); padding: 6px 8px; font-size: 12px; }
 .cp-code-out.err .cp-code-status, .cp-code-out.err:not(:has(.cp-code-status)) { color: var(--err); }
 .cp-code-status { color: var(--muted); margin-bottom: 2px; }
@@ -473,3 +473,21 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); overflow: hidden; over
 .mcp-view summary { cursor: pointer; margin-top: 6px; }
 .mcp-view .table-wrap { overflow-x: auto; }
 .mcp-view .trow .ask-btn { display: block; margin: 6px 0 0 auto; }
+
+/* Console */
+.console-form { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; background: var(--panel-2); display: grid; gap: 10px; }
+.console-form p { margin: 0; }
+.console-form label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
+.console-where { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.console-folder { flex: 1 1 220px; }
+.console-folder select { width: 100%; text-overflow: ellipsis; }
+.console-command textarea { field-sizing: content; min-height: 4lh; max-height: 40vh; width: 100%; box-sizing: border-box; resize: vertical; font: 13px/1.5 ui-monospace, Consolas, Menlo, monospace; tab-size: 2; }
+.console-form .row > .btn { flex: none; margin-left: auto; }
+.console-run { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--panel); display: grid; gap: 6px; min-width: 0; }
+.console-run header .btn { margin-left: auto; }
+.console-run pre { margin: 0; font: 12px/1.5 ui-monospace, Consolas, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.console-cmd { font-weight: 600; max-height: 9lh; overflow: auto; }
+.console-cmd code { background: none; padding: 0; }
+.console-cwd { overflow-wrap: anywhere; }
+.console-out { background: var(--panel-2); border-radius: 6px; padding: 8px; max-height: 45vh; overflow: auto; }
+.pill.ok { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }

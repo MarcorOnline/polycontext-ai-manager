@@ -2,6 +2,9 @@ import { EventEmitter } from 'node:events'
 import fsSync, { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { ExtraResult, ExtraTool, ScoutTools, AdoptCandidate, CopilotEvent, CopilotPlanRequest, CopilotSignal, InstallRequest, ScoutRisk, ScoutSkill, SyncApplyResult, SyncPlan, Inventory, McpProfileResult, McpServerDef, ProfileProgress, Rule, ScanPhase, ScanStatus, Settings, SkillUsage, SuggestionsResult } from '@shared/types'
+import type { ConsoleRequest } from '@shared/console'
+import { CommandConsole } from './console/console'
+import { knownSecrets } from './console/mask'
 import { copilotWorkDir, createCopilot, type Copilot, type CopilotDeps } from './copilot/chat'
 import { claudeEnv, findClaude, runClaudeCommand } from './copilot/claudeCode'
 import { approvalOps, ClaudeMcp } from './mcp/claudeMcp'
@@ -61,9 +64,13 @@ export class AppService extends EventEmitter<ServiceEvents> {
   readonly claudeMcp: ClaudeMcp
   /** Piani di approvazione in anteprima: applicati, lo stato di quel server si rilegge. */
   private approvals = new Map<string, string>()
+  /** La Console: comandi dell'utente, uno alla volta, sempre con conferma. */
+  readonly console: CommandConsole
   private mcp?: Promise<CopilotMcp>
   private inventory: Inventory | null = null
   private mcpDefs = new Map<string, McpServerDef>()
+  /** Le definizioni MCP sono di una scansione fatta da quando l'app è aperta. */
+  private defsRead = false
   private status: ScanStatus = { running: false }
   private newsSeen?: Set<string>
   private timer?: NodeJS.Timeout
@@ -80,7 +87,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
   /** copilot: in sviluppo, motore finto al posto di Claude Code (snapshot della UI). */
   constructor(
     private userData: string,
-    private opts: { version: string; diagnostics?: Diagnostics; copilot?: Partial<CopilotDeps>; systemLanguages?: string[]; confirmMcp?: (where: string, commands: string[]) => Promise<boolean>; openUrl?: (url: string) => Promise<void> } = { version: '0.0.0' }
+    private opts: { version: string; diagnostics?: Diagnostics; copilot?: Partial<CopilotDeps>; systemLanguages?: string[]; confirmMcp?: (where: string, commands: string[]) => Promise<boolean>; openUrl?: (url: string) => Promise<void>; confirmCommand?: (req: ConsoleRequest) => Promise<boolean> } = { version: '0.0.0' }
   ) {
     super()
     this.settings = new SettingsStore(path.join(userData, 'settings.json'))
@@ -114,6 +121,14 @@ export class AppService extends EventEmitter<ServiceEvents> {
       onChange: (r) => this.emit('claudeMcp', r),
       workDir: path.join(userData, 'mcp-login')
     })
+    this.console = new CommandConsole({
+      dir: path.join(userData, 'console'),
+      env: () => claudeEnv(),
+      secrets: () => this.commandSecrets(),
+      confirm: opts.confirmCommand,
+      onChange: (r) => this.emit('console', r),
+      diagnostics: opts.diagnostics
+    })
     this.copilot = createCopilot({
       dir: this.copilotDir,
       diagnostics: opts.diagnostics,
@@ -143,6 +158,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
         return this.claudeMcp.signIn(id)
       },
       cancelMcpLogin: () => this.claudeMcp.cancel(),
+      outputSecrets: () => this.commandSecrets(),
       installTool: async (tool) => void (tool === 'whisper' ? await installWhisper(claudeEnv()) : await installSpector(claudeEnv())),
       ...opts.copilot
     })
@@ -167,6 +183,12 @@ export class AppService extends EventEmitter<ServiceEvents> {
     } catch {
       this.inventory = null
     }
+  }
+
+  /** I valori da mascherare nell'uscita dei comandi. Dopo l'avvio l'inventario viene dalla cache, senza le definizioni MCP: si rilegge. */
+  private async commandSecrets(): Promise<string[]> {
+    if (!this.defsRead && this.settings.get().onboarded) await this.scanNow()
+    return knownSecrets(this.mcpDefs.values(), process.env)
   }
 
   private get inventoryFile() {
@@ -212,6 +234,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
       step = undefined
       this.inventory = inventory
       this.mcpDefs = mcpDefs
+      this.defsRead = true
       this.facts = undefined
       await fs.writeFile(this.inventoryFile, JSON.stringify(inventory))
       this.emit('inventory', inventory)
@@ -856,6 +879,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
   dispose(): void {
     this.skillProbes.cancel()
     this.claudeMcp.cancel()
+    this.console.dispose()
     clearTimeout(this.timer)
     this.copilot.close()
     this.inboxWatch?.close()

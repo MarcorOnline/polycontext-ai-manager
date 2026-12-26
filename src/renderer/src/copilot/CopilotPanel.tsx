@@ -5,7 +5,7 @@ import { PLACEHOLDER } from './prompts'
 import { checkGroup, defaultChecks, DiffView, PlanChecklist, RiskConfirm, riskyChecked, toggleCheck, type PlanChecks } from '../views/SyncView'
 import { applyLabel, canUndo, checkedItems, checkHint, planLabel } from '@shared/plans'
 import { SetIcon } from '../views/InventorySets'
-import { Markdown } from './Markdown'
+import { Markdown, type OpenCommand } from './Markdown'
 import { hasExternalContent } from '@shared/script'
 
 const EFFORT_LABEL: Record<CopilotEffort, string> = {
@@ -114,6 +114,8 @@ interface PanelProps {
   onClose: () => void
   signal?: CopilotSignal
   onAnalyzed: () => void
+  /** Un blocco di codice aperto nella Console: lo controlla e lo esegue l'utente. */
+  onConsole: (d: OpenCommand) => void
   /** Domande iniziali, calcolate da quello che PolyContext vede installato (prompts.ts). */
   starters: string[]
   /** Testo da mettere nella casella (pulsanti «Chiedi a Poly»): n cambia a ogni richiesta. */
@@ -122,7 +124,7 @@ interface PanelProps {
   examples?: string[]
 }
 
-export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, draft, examples }: PanelProps) {
+export function CopilotPanel({ context, onClose, signal, onAnalyzed, onConsole, starters, draft, examples }: PanelProps) {
   const { state, setState, error, models, modelsError, call } = useCopilot()
   // Ha letto contenuti da fuori (web, skill scaricate, video, screenshot): niente tasto Esegui.
   const readOutside = !!state && hasExternalContent(state.items)
@@ -408,7 +410,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, d
               </div>
             )}
             {state.items.map((i) => (
-              <Item key={i.id} item={i} call={call} checks={checksFor} locked={bulk} runnable={!readOutside} />
+              <Item key={i.id} item={i} call={call} checks={checksFor} locked={bulk} runnable={!readOutside} open={(d) => onConsole({ ...d, from: readOutside ? 'poly-outside' : 'poly' })} />
             ))}
             {running && <div className="cp-working muted small">{tr(`${eng.who} sta lavorando…`, `${eng.who} is working…`)}</div>}
           </>
@@ -747,8 +749,9 @@ function PlanQueue({ plans, checksFor, picked, setPicked, busy, onApply, onShow 
 }
 
 /** call assente: conversazione archiviata, in sola lettura. */
+/** open: blocchi con «Apri nella Console» (conversazione aperta, risposta finita). */
 /** runnable: blocchi con il tasto Esegui (conversazione aperta senza contenuti da fuori, risposta finita). */
-function Item({ item, call, checks, locked, runnable }: { item: CopilotItem; call?: Call; checks?: (plan: SyncPlan) => PlanChecks; locked?: boolean; runnable?: boolean }) {
+function Item({ item, call, checks, locked, runnable, open: openCommand }: { item: CopilotItem; call?: Call; checks?: (plan: SyncPlan) => PlanChecks; locked?: boolean; runnable?: boolean; open?: (d: OpenCommand) => void }) {
   const [open, setOpen] = useState(false)
   switch (item.kind) {
     case 'plan':
@@ -763,7 +766,7 @@ function Item({ item, call, checks, locked, runnable }: { item: CopilotItem; cal
     case 'assistant':
       return (
         <div className="cp-assistant">
-          <Markdown text={item.text} run={runnable && item.done ? (lang, code) => window.api.copilotRunScript(item.id, lang, code) : undefined} />
+          <Markdown text={item.text} run={runnable && item.done ? (lang, code) => window.api.copilotRunScript(item.id, lang, code) : undefined} open={item.done ? openCommand : undefined} />
         </div>
       )
     case 'tool':

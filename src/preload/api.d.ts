@@ -37,6 +37,7 @@ import type {
 } from '../shared/types'
 import type { ClaudeMcpReport } from '../shared/claudeMcp'
 import type { ScriptRunResult } from '../shared/script'
+import type { ConsoleRequest, ConsoleRun, ConsoleState } from '../shared/console'
 
 /** API esposta al renderer come `window.api`. Unica dichiarazione: preload e renderer la condividono. */
 export interface PolyApi {
@@ -51,7 +52,8 @@ export interface PolyApi {
   onUpdateStatus(cb: (s: UpdateStatus) => void): () => void
   getSettings(): Promise<Settings>
   updateSettings(patch: Partial<Settings>): Promise<Settings>
-  pickFolders(): Promise<string[]>
+  /** single: una sola cartella (Console). */
+  pickFolders(single?: boolean): Promise<string[]>
   getInventory(): Promise<Inventory | null>
   getScanStatus(): Promise<ScanStatus>
   scanNow(): Promise<void>
@@ -83,6 +85,13 @@ export interface PolyApi {
   getExtras(): Promise<ExtraTool[]>
   /** Installa con pip, winget o brew gli strumenti proposti. Solo su clic dell'utente. */
   installExtras(ids: string[]): Promise<ExtraResult>
+  consoleState(): Promise<ConsoleState>
+  /** Esegue un comando nella Console, dopo la finestra di conferma del main. started false: l'utente ha detto no. */
+  consoleRun(req: ConsoleRequest): Promise<{ started: boolean } | { error: string }>
+  /** Ferma il comando in corso, con tutti i suoi processi. */
+  consoleStop(): Promise<void>
+  consoleClear(): Promise<ConsoleState>
+  onConsole(cb: (run: ConsoleRun) => void): () => void
   reveal(path: string): Promise<void>
   // Copilota (M4): il Claude Code installato, isolato, che legge tramite il server MCP di PolyContext e non scrive.
   // Gli errori attesi tornano come { error } (testo da mostrare).

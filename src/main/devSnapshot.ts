@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { BrowserWindow } from 'electron'
 import type { Mascot } from './mascot/mascot'
 import { lang, tr } from '@shared/i18n'
+import type { ConsoleRun } from '@shared/console'
 import type { UpdateStatus } from '@shared/types'
 
 /**
@@ -233,6 +234,25 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   await click('.nav', tr('Valutatore di skill', 'Skill evaluator'))
   await wait(600)
   await shot('01b-valutatore')
+  // La Console: comandi finti mandati alla UI, nessun processo.
+  await click('.nav', 'Console')
+  await wait(400)
+  await shot('01c-console')
+  const at = Date.now()
+  const cmd = (id: string, x: Partial<ConsoleRun>): ConsoleRun => ({
+    id, shell: 'powershell', command: 'claude mcp list', cwd: 'C:\\progetti\\sito', minutes: 5, startedAt: new Date(at - 4200).toISOString(), status: 'done', code: 0, out: '', cut: false, ...x
+  })
+  for (const r of [
+    cmd('a', { endedAt: new Date(at).toISOString(), out: 'Checking MCP server health...\n\nfigma: https://mcp.figma.com/mcp (HTTP) - ! Needs authentication\nFIGMA_TOKEN=***\n' }),
+    cmd('b', { shell: 'bash', command: 'npm test', endedAt: new Date(at).toISOString(), code: 1, out: Array.from({ length: 60 }, (_, i) => `riga ${i + 1}`).join('\n') + '\n', cut: true }),
+    cmd('c', { command: 'npm run build', status: 'running', code: null, out: 'vite v7 building for production...\n' })
+  ]) win.webContents.send('ev:console', r)
+  await wait(400)
+  await shot('01d-console-comandi')
+  win.setSize(960, height)
+  await wait(300)
+  await shot('01e-console-small')
+  win.setSize(width, height)
   await click('.nav', tr('Impostazioni', 'Settings'))
   await wait(300)
   await win.webContents.executeJavaScript(
@@ -430,6 +450,13 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await win.webContents.executeJavaScript(`document.querySelector('.cp-code-out')?.scrollIntoView({ block: 'center' })`)
     await wait(200)
     await shot('20a-assistente-script-eseguito')
+    // Lo stesso blocco nella Console: il comando va nel modulo, non parte.
+    if (await click('.cp-code-bar .btn', tr('Apri nella Console', 'Open in Console'))) {
+      await wait(400)
+      await shot('20a2-assistente-console')
+      await click('.nav', tr('Agenti', 'Agents'))
+      await wait(300)
+    }
     await win.webContents.executeJavaScript(`document.querySelector('.cp-plan')?.scrollIntoView({ block: 'center' })`)
     await wait(300)
     await shot('20b-assistente-piano')

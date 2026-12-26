@@ -12,7 +12,7 @@ import { findTool, runTool, type RunResult } from '../scout/proc'
 
 export const SCRIPT_TIMEOUT_MS = 5 * 60_000
 
-interface ShellCmd {
+export interface ShellCmd {
   cmd: string
   args: (file: string) => string[]
   ext: string
@@ -29,6 +29,10 @@ export function findShell(shell: ScriptShell, env: NodeJS.ProcessEnv = process.e
     if (!win) return null
     return { cmd: env.ComSpec ?? path.join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'), ext: '.cmd', args: (f) => ['/d', '/c', f] }
   }
+  if (shell === 'zsh') {
+    const cmd = win ? undefined : ['/bin/zsh', '/usr/bin/zsh'].find((p) => existsSync(p))
+    return cmd ? { cmd, ext: '.zsh', args: (f) => [f] } : null
+  }
   if (!win) {
     const cmd = ['/bin/bash', '/usr/bin/bash', '/bin/sh'].find((p) => existsSync(p))
     return cmd ? { cmd, ext: '.sh', args: (f) => [f] } : null
@@ -40,14 +44,27 @@ export function findShell(shell: ScriptShell, env: NodeJS.ProcessEnv = process.e
   return onPath && !/[\\/]system32[\\/]/i.test(onPath) ? { cmd: onPath, ext: '.sh', args: (f) => [f] } : null
 }
 
+/** Scrive lo script nel file temporaneo che la shell eseguirà. Lo cancella chi lo ha chiesto. */
+export async function writeScript(sh: ShellCmd, code: string, dir: string): Promise<string> {
+  await fs.mkdir(dir, { recursive: true })
+  const file = path.join(dir, `${randomUUID()}${sh.ext}`)
+  let body = code.replace(/\r\n/g, '\n') + '\n'
+  if (sh.ext === '.ps1') {
+    // Windows PowerShell 5.1 legge i .ps1 senza BOM come ANSI: con il BOM le lettere accentate restano giuste.
+    // L'uscita in UTF-8, salvo uno script con param(), che deve restare in cima.
+    const utf8 = /^\s*(param\s*\(|\[CmdletBinding)/i.test(code) ? '' : '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n'
+    // Con -File il codice di uscita è 0 anche se l'ultimo comando fallisce: lo si riporta.
+    body = '\uFEFF' + utf8 + body + 'if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 } }\n'
+  } else if (sh.ext === '.cmd') {
+    // Senza UTF-8 le lettere accentate del comando e dell'uscita si rovinano.
+    body = `@echo off\nchcp 65001>nul\n${body}`.replace(/\n/g, '\r\n')
+  }
+  await fs.writeFile(file, body, 'utf8')
+  return file
+}
+
 export async function runScript(sh: ShellCmd, code: string, opts: { dir: string; env: Record<string, string>; cwd: string; timeoutMs?: number }): Promise<RunResult> {
-  await fs.mkdir(opts.dir, { recursive: true })
-  const file = path.join(opts.dir, `${randomUUID()}${sh.ext}`)
-  // Windows PowerShell 5.1 legge i .ps1 senza BOM come ANSI: con il BOM le lettere accentate restano giuste.
-  // L'uscita in UTF-8, salvo uno script con param(), che deve restare in cima.
-  const utf8 = /^\s*(param\s*\(|\[CmdletBinding)/i.test(code) ? '' : '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n'
-  const body = sh.ext === '.ps1' ? '\uFEFF' + utf8 + code : sh.ext === '.cmd' ? code.replace(/\r?\n/g, '\r\n') : code.replace(/\r\n/g, '\n')
-  await fs.writeFile(file, body + (sh.ext === '.cmd' ? '\r\n' : '\n'), 'utf8')
+  const file = await writeScript(sh, code, opts.dir)
   try {
     return await runTool(sh.cmd, sh.args(file), { timeoutMs: opts.timeoutMs ?? SCRIPT_TIMEOUT_MS, env: opts.env, cwd: opts.cwd })
   } finally {

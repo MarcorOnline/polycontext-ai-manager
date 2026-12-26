@@ -1,18 +1,28 @@
 // Un renderer markdown piccolo e sicuro, che costruisce elementi React (niente HTML grezzo).
 import { useState, type ReactNode } from 'react'
 import { tr } from '@shared/i18n'
-import { fenceLang, scriptShell, SHELL_NAME, type ScriptRunResult } from '@shared/script'
+import type { ConsoleOrigin } from '@shared/console'
+import { fenceCwd, fenceLang, scriptShell, SHELL_NAME, type ScriptRunResult, type ScriptShell } from '@shared/script'
 
 /** Esegue uno script di un blocco: il main controlla, chiede conferma ed esegue. Assente: niente tasto Esegui. */
 export type RunScript = (lang: string, code: string) => Promise<ScriptRunResult | { error: string }>
 
+/** Porta un comando nella Console, senza eseguirlo. */
+export interface OpenCommand {
+  shell: ScriptShell
+  command: string
+  cwd?: string
+  from?: ConsoleOrigin
+}
+type Open = (d: OpenCommand) => void
+
 const platform = navigator.userAgent.includes('Windows') ? 'win32' : navigator.userAgent.includes('Mac') ? 'darwin' : 'linux'
 
-function CodeBlock({ code, lang, run }: { code: string; lang: string; run?: RunScript }) {
+function CodeBlock({ code, lang, cwd, run, open }: { code: string; lang: string; cwd?: string; run?: RunScript; open?: Open }) {
   const [copied, setCopied] = useState(false)
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<ScriptRunResult | { error: string } | null>(null)
-  const shell = run ? scriptShell(lang, platform) : null
+  const shell = run || open ? scriptShell(lang, platform) : null
   const copy = () => {
     navigator.clipboard.writeText(code).then(() => {
       setCopied(true)
@@ -35,9 +45,15 @@ function CodeBlock({ code, lang, run }: { code: string; lang: string; run?: RunS
   return (
     <div className="cp-code-wrap">
       <div className="cp-code-bar">
-        <span className="cp-code-lang">{lang}</span>
+        <span className="cp-code-lang" title={cwd}>{lang}{cwd && ` · ${cwd}`}</span>
         <span className="cp-code-actions">
-          {shell && (
+          {shell && open && (
+            <button type="button" className="btn small ghost" onClick={() => open({ shell, command: code, cwd })} disabled={!code.trim()} title={tr('Lo porta nella Console, senza eseguirlo', 'Takes it to the Console, without running it')}>
+              {tr('Apri nella Console', 'Open in Console')}
+            </button>
+          )}
+          {/* Esegui parte dalla home: un comando con una sua cartella si apre nella Console, che la mostra. */}
+          {shell && run && !cwd && (
             <button type="button" className="btn small ghost" onClick={() => void exec()} disabled={running || !code.trim()} title={tr(`Esegui con ${SHELL_NAME[shell]}, dopo una conferma`, `Run with ${SHELL_NAME[shell]}, after a confirmation`)}>
               {running ? tr('In esecuzione…', 'Running…') : tr('Esegui', 'Run')}
             </button>
@@ -88,7 +104,7 @@ const isTableSep = (l: string) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?
 const cells = (l: string) => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim())
 const BLOCK_START = /^(\s*```|#{1,6}\s|\s*[-*+]\s|\s*\d+[.)]\s|\s*\|)/
 
-export function Markdown({ text, run }: { text: string; run?: RunScript }) {
+export function Markdown({ text, run, open }: { text: string; run?: RunScript; open?: Open }) {
   const lines = text.split('\n')
   const out: ReactNode[] = []
   let i = 0
@@ -99,11 +115,12 @@ export function Markdown({ text, run }: { text: string; run?: RunScript }) {
 
     if (/^\s*```/.test(line)) {
       const lang = fenceLang(line)
+      const cwd = fenceCwd(line)
       const code: string[] = []
       i++
       while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++])
       i++ // la chiusura (può mancare mentre il testo arriva)
-      out.push(<CodeBlock key={key} code={code.join('\n')} lang={lang} run={run} />)
+      out.push(<CodeBlock key={key} code={code.join('\n')} lang={lang} cwd={cwd} run={run} open={open} />)
       continue
     }
 

@@ -13,11 +13,13 @@ import { withToolDirs } from './core/toolPath'
 import { probeProfiles } from './profiler/orcaProfiles'
 import { resolvePaths, suggestProjectRoots } from './paths/resolver'
 import { CopilotError } from './copilot/chat'
+import { confirmText } from './console/console'
 import { AppService } from './service'
 import { UpdateChecker } from './updates'
 import { Mascot } from './mascot/mascot'
 import { lang, locale, tr } from '@shared/i18n'
 import { SHELL_NAME, type ScriptShell } from '@shared/script'
+import { visibleText, type ConsoleRequest } from '@shared/console'
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -52,7 +54,7 @@ if (!app.requestSingleInstanceLock()) {
 
 /** La conferma del tasto Esegui: una finestra di sistema, che il renderer non può saltare. Predefinito Annulla. */
 async function confirmScript(sh: ScriptShell, code: string): Promise<boolean> {
-  const lines = code.split('\n')
+  const lines = visibleText(code).split('\n')
   const shown = lines.length > 40 ? [...lines.slice(0, 40), tr(`… altre ${lines.length - 40} righe, le vedi nella chat`, `… ${lines.length - 40} more lines, shown in the chat`)] : lines
   const opts = {
     type: 'warning' as const,
@@ -63,6 +65,21 @@ async function confirmScript(sh: ScriptShell, code: string): Promise<boolean> {
     title: 'PolyContext',
     message: tr(`Eseguire questo script ${SHELL_NAME[sh]} sul tuo PC?`, `Run this ${SHELL_NAME[sh]} script on your computer?`),
     detail: `${shown.join('\n')}\n\n${tr('L’ha scritto l’assistente AI: parte con i tuoi permessi, dalla tua home, per al massimo 5 minuti. Eseguilo solo se sai cosa fa.', 'The AI assistant wrote it: it runs with your permissions, from your home folder, for at most 5 minutes. Run it only if you know what it does.')}`
+  }
+  const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
+  return r.response === 1
+}
+
+/** La conferma della Console, per ogni comando. Predefinito sempre Annulla: un Invio battuto altrove, o Ctrl+Invio tenuto premuto, non deve confermare. */
+async function confirmCommand(req: ConsoleRequest): Promise<boolean> {
+  const opts = {
+    type: 'warning' as const,
+    title: 'PolyContext',
+    ...confirmText(req),
+    buttons: [tr('Annulla', 'Cancel'), tr('Esegui', 'Run')],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true
   }
   const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
   return r.response === 1
@@ -155,7 +172,7 @@ async function start(): Promise<void> {
   app.setAppUserModelId('dev.polycontext.manager')
   // Solo sviluppo: POLYCONTEXT_FAKE_COPILOT=1 sostituisce Claude Code con un motore finto (snapshot della UI).
   const fake = !app.isPackaged && process.env.POLYCONTEXT_FAKE_COPILOT === '1' ? (await import('./copilot/fake')).fakeCopilot((t, r, p) => service.copilot.addPlan(t, r, p, true), (t) => service.copilot.askSetup(t)) : undefined
-  service = new AppService(app.getPath('userData'), { diagnostics, version: app.getVersion(), copilot: { confirmScript, confirmRepo, ...fake }, systemLanguages: app.getPreferredSystemLanguages(), confirmMcp, openUrl: (url) => shell.openExternal(url) })
+  service = new AppService(app.getPath('userData'), { diagnostics, version: app.getVersion(), copilot: { confirmScript, confirmRepo, ...fake }, systemLanguages: app.getPreferredSystemLanguages(), confirmMcp, confirmCommand, openUrl: (url) => shell.openExternal(url) })
   await service.init()
   updates = new UpdateChecker(app.getVersion(), (status) => {
     send('ev:updates', status)
@@ -325,6 +342,7 @@ function forwardEvents(): void {
   service.on('skillUsage', (u) => send('ev:skillUsage', u))
   service.on('copilot', (e) => send('ev:copilot', e))
   service.on('claudeMcp', (r) => send('ev:claudeMcp', r))
+  service.on('console', (r) => send('ev:console', r))
   service.sync.on('status', (s) => send('ev:syncStatus', s))
   service.sync.on('notice', (n) => {
     send('ev:syncNotice', n)
@@ -360,8 +378,10 @@ function registerIpc(): void {
     if (prev.language !== next.language) refreshTray()
     return next
   })
-  ipcMain.handle('dialog:pickFolder', async () => {
-    const r = await dialog.showOpenDialog(win ?? undefined!, { properties: ['openDirectory', 'multiSelections'], title: tr('Cartelle dei progetti', 'Project folders') })
+  ipcMain.handle('dialog:pickFolder', async (_e, single: unknown) => {
+    const r = await dialog.showOpenDialog(win ?? undefined!, single === true
+      ? { properties: ['openDirectory'], title: tr('Cartella del comando', 'Command folder') }
+      : { properties: ['openDirectory', 'multiSelections'], title: tr('Cartelle dei progetti', 'Project folders') })
     return r.canceled ? [] : r.filePaths
   })
   ipcMain.handle('inv:get', () => service.getInventory())
@@ -397,6 +417,17 @@ function registerIpc(): void {
   ipcMain.handle('claudeMcp:login', async (_e, id: unknown) => void (await service.mcpSignIn(String(id))))
   ipcMain.handle('claudeMcp:cancelLogin', () => service.claudeMcp.cancel())
   ipcMain.handle('claudeMcp:planApproval', (_e, id: unknown) => service.planMcpApproval(String(id)))
+  // La Console: controlli e conferma nel main, prima che parta qualcosa.
+  ipcMain.handle('console:state', () => service.console.state())
+  ipcMain.handle('console:run', async (_e, req: unknown) => {
+    try {
+      return { started: await service.console.run(req) }
+    } catch (e) {
+      return { error: (e as Error).message }
+    }
+  })
+  ipcMain.handle('console:stop', () => service.console.stop())
+  ipcMain.handle('console:clear', () => service.console.clear())
   ipcMain.handle('sync:status', () => service.sync.getStatus())
   ipcMain.handle('sync:verify', () => service.sync.verifyAndHeal('utente'))
   ipcMain.handle('sync:candidates', () => service.adoptCandidates())

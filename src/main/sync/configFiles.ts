@@ -263,7 +263,7 @@ const CONVERSATION_KEYS = new Set(['history', 'pastedContents'])
 export const MASK = '***'
 
 const plainObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)
-function sensitive(key: string): boolean {
+export function sensitive(key: string): boolean {
   return SENSITIVE_KEY.test(key) && !NAME_ONLY.test(key)
 }
 

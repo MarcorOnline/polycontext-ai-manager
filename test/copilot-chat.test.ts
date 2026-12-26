@@ -800,6 +800,20 @@ describe('copilota: tasto Esegui dei blocchi di codice', () => {
     expect((await copilot.runScript(id, 'bash', 'ls ~ | head -3')).shell).toBe('bash')
   })
 
+  it('un comando con una sua cartella si apre nella Console, non parte dalla home', async () => {
+    const { copilot, asked, id } = await withReply(() => [init(), text('m1', '```powershell cwd=C:\\sito\ngit status\n```'), done()])
+    await expect(copilot.runScript(id, 'powershell', 'git status')).rejects.toThrow(/aprilo nella Console/)
+    expect(asked).toEqual([])
+  })
+
+  it('l’uscita arriva con i segreti mascherati', async () => {
+    const { copilot, id } = await withReply(() => [init(), text('m1', REPLY), done()], {
+      outputSecrets: async () => ['valore-noto-1'],
+      execScript: async () => ({ code: 0, out: 'x valore-noto-1\n', err: 'API_TOKEN=abcd1234efgh', timedOut: false })
+    })
+    expect(await copilot.runScript(id, 'powershell', SCRIPT)).toMatchObject({ out: 'x ***\n', err: 'API_TOKEN=***' })
+  })
+
   it('con Annulla non parte niente', async () => {
     const { copilot, ran, id } = await withReply(() => [init(), text('m1', REPLY), done()])
     confirm = false

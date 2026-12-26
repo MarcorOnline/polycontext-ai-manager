@@ -8,7 +8,7 @@ type Event =
   | 'app' | 'renderer' | 'scan' | 'usage' | 'profile' | 'updates'
   | 'sync.verify' | 'sync.apply' | 'sync.action' | 'sync.commit'
   | 'chat.load' | 'chat.save' | 'chat.request' | 'chat.turn' | 'chat.retry' | 'chat.restart' | 'chat.probe' | 'chat.models'
-  | 'chat.error' | 'chat.tool' | 'chat.plan' | 'chat.undo' | 'chat.setup' | 'chat.script'
+  | 'chat.error' | 'chat.tool' | 'chat.plan' | 'chat.undo' | 'chat.setup' | 'chat.script' | 'console'
   | 'video.retry' | 'video.frames' | 'video.transcribe'
 type Outcome = 'start' | 'ok' | 'error' | 'partial' | 'cancelled' | 'available' | 'ready' | 'applied' | 'discarded' | 'expired' | 'manual' | 'skipped' | 'running' | 'ask' | 'done'
 

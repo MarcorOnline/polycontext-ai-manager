@@ -8,6 +8,7 @@ import { engines, jobProjects, pendingProbes, type PendingProbes } from './lib/p
 import { useProbes, type Probes } from './lib/useProbes'
 import { AgentSkillOffer } from './views/AgentSkill'
 import { AgentsView } from './views/AgentsView'
+import { ConsoleView, EMPTY_DRAFT, type ConsoleDraft } from './views/ConsoleView'
 import { Guide } from './views/Guide'
 import { InventoryView } from './views/InventoryView'
 import { McpView } from './views/McpView'
@@ -27,6 +28,7 @@ const LABELS = {
   projects: tr('Progetti', 'Projects'),
   sync: tr('Archivio e backup', 'Library and backups'),
   scout: tr('Valutatore di skill', 'Skill evaluator'),
+  console: tr('Console', 'Console'),
   settings: tr('Impostazioni', 'Settings')
 }
 type Tab = keyof typeof LABELS | 'mcp'
@@ -37,12 +39,14 @@ const ICONS: Record<keyof typeof LABELS, string> = {
   projects: 'M3 19V5h7l2 3h9v11z M3 11h18',
   sync: 'M3 10a9 9 0 0 1 16-3l1 2 M15 9h5V4 M21 14a9 9 0 0 1-16 3l-1-2 M9 15H4v5',
   scout: 'M8 3h8 M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3 M7 14h10',
+  console: 'M3 5h18v14H3z M7 10l3 2.5L7 15 M12.5 15h4',
   settings: 'M3 6h4m4 0h10 M3 12h10m4 0h4 M3 18h4m4 0h10 M7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M13 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M7 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0'
 }
 const HINTS: Partial<Record<keyof typeof LABELS, string>> = {
   agents: tr('Cosa ha ogni agente: istruzioni, skill e server MCP', 'What each agent has: instructions, skills and MCP servers'),
   inventory: tr('Ogni skill, plugin e server MCP: dove è acceso e quanto pesa', 'Every skill, plugin and MCP server: where it is on and how much it weighs'),
-  probe: tr('Avvia agenti e server MCP per leggere quali skill sono disponibili e quanto pesano gli strumenti', 'Starts agents and MCP servers to read which skills are available and how much the tools weigh')
+  probe: tr('Avvia agenti e server MCP per leggere quali skill sono disponibili e quanto pesano gli strumenti', 'Starts agents and MCP servers to read which skills are available and how much the tools weigh'),
+  console: tr('Esegui un comando, con conferma, e fallo leggere a Poly', 'Run a command, with confirmation, and let Poly read it')
 }
 /** Viste su agenti e progetti; sotto, gli strumenti. */
 const VIEWS = ['agents', 'inventory', 'projects'] as const
@@ -91,6 +95,7 @@ export function App() {
   // L'assistente AI parte aperto; chiuso resta chiuso fino al prossimo avvio.
   const [copilot, setCopilot] = useState<boolean>()
   const [draft, setDraft] = useState<{ text: string; n: number }>()
+  const [command, setCommand] = useState<ConsoleDraft>(EMPTY_DRAFT)
   const [signal, setSignal] = useState<CopilotSignal | null>()
   // skill-evaluator installata ma con una versione nuova in questa app: un punto sulla voce del valutatore.
   const [skillOutdated, setSkillOutdated] = useState(false)
@@ -252,6 +257,7 @@ export function App() {
             <ProbeButton probes={probes} pending={pending} onRun={(p) => void probeAll(p)} />
           </div>
           {nav('scout')}
+          {nav('console')}
         </div>
         <div className="side-foot">
           {nav('settings')}
@@ -298,6 +304,8 @@ export function App() {
             <SettingsView ctx={ctx} updates={updates} />
           ) : tab === 'scout' ? (
             <ScoutView ctx={ctx} />
+          ) : tab === 'console' ? (
+            <ConsoleView ctx={ctx} draft={command} setDraft={setCommand} />
           ) : tab === 'sync' ? (
             <SyncView ctx={ctx} />
           ) : !inventory ? (
@@ -321,6 +329,10 @@ export function App() {
           onClose={() => setCopilot(false)}
           signal={signal ?? undefined}
           onAnalyzed={refreshSignal}
+          onConsole={(d) => {
+            setCommand({ ...d, minutes: command.minutes })
+            goto('console')
+          }}
           starters={starts}
           draft={draft}
           examples={tab === 'scout' ? examples : undefined}
