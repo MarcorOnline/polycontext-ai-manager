@@ -84,6 +84,15 @@ export interface Instance {
   synced?: boolean
   organization?: boolean
   requiredPlugin?: boolean
+  /** Plugin di Claude e i suoi elementi: `name` del manifest (o dell'id, se manca). Claude confronta questo, non l'id. */
+  pluginName?: string
+  /** Solo plugin di Claude senza un'installazione utente: i progetti (scope project o local) in cui è installato. Altrove non si carica. */
+  installedIn?: string[]
+  /**
+   * Plugin @synced e i suoi elementi: id del plugin marketplace omonimo che a livello utente si carica al suo posto.
+   * Non è uno spegnimento (`enabled` resta vero). In un progetto l'esito può cambiare: lo dice `claudePluginStates`.
+   */
+  shadowedBy?: string
   referenceTo?: string
   referenceStale?: boolean
   native?: boolean
@@ -879,6 +888,8 @@ export interface RepoScopeItem {
   apps: RepoScopeApp[]
   /** Skill fuori dall'archivio con un'eccezione scritta nei file del repo (skillOverrides di Claude). */
   outside?: boolean
+  /** Plugin @synced che Claude non carica in questo repo: id del plugin marketplace omonimo che prevale. */
+  shadowedBy?: string
 }
 
 export interface RepoScopeStatus {

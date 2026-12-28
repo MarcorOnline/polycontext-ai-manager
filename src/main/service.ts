@@ -17,6 +17,7 @@ import type { Diagnostics } from './core/diagnostics'
 import { setClaudeEstimateFactor } from './core/tokens'
 import { extraTools, installExtras } from './extras/extras'
 import { ProfileCache } from './profiler/cache'
+import { isLoaded } from '@shared/budget'
 import { skillMatrix } from '@shared/skillProbe'
 import { probeCatalog, SkillProbes } from './profiler/skillProbe'
 import { profileServer } from './profiler/mcpProfiler'
@@ -688,7 +689,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
   /** Dopo una sonda ferma all'accesso: come sta quel server in Claude, chiesto a Claude. */
   private checkMeasured(hash: string): void {
     const inv = this.inventory
-    const inst = inv?.instances.find((i) => i.mcpConfigHash === hash && i.enabled && claudeMcpTarget(inv, i))
+    const inst = inv?.instances.find((i) => i.mcpConfigHash === hash && isLoaded(i) && claudeMcpTarget(inv, i))
     if (inst) this.recheck(inst.id)
   }
 

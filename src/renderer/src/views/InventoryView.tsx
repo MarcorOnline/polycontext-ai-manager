@@ -4,7 +4,7 @@ import { tr } from '@shared/i18n'
 import { APP_LABELS, bridgeAvailable, presentApps, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location } from '@shared/types'
 import type { Ctx } from '../App'
 import { useInventoryPlan } from './useInventoryPlan'
-import { activeText, entityCopies, entityWeight, fmtTokens, instanceWeight, instMap, KIND_LABEL, locMap, mcpSchemas, mcpUseCounts, mcpUseOf, reasonText, relTime, skillUseCounts, STATUS_LABEL, toolSearchMode, usageName } from '../lib/model'
+import { activeText, claudePluginState, claudePluginStates, entityCopies, entityWeight, fmtTokens, instanceWeight, instMap, isLoaded, KIND_LABEL, locMap, mcpSchemas, mcpUseCounts, mcpUseOf, reasonText, relTime, shadowText, skillUseCounts, STATUS_LABEL, toolSearchMode, usageName } from '../lib/model'
 import { Connectors } from './ClaudeMcpStatus'
 import { AskButton } from '../copilot/AskButton'
 import { askEntity, askStatus } from '../copilot/prompts'
@@ -66,7 +66,12 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
 
   const natives = rows.filter(e => e.native && !managed.has(e.key))
   const regular = rows.filter(e => !e.native || managed.has(e.key)).sort((a, b) => Number(managed.has(b.key)) - Number(managed.has(a.key)))
-  const cloud = inv.instances.filter(i => i.synced && locs.get(i.locationId)?.consumers.includes('claude'))
+  // Poly Bridge collega solo ciò che Claude carica davvero: niente skill di un plugin @synced oscurato nel progetto scelto.
+  const plugins = useMemo(() => claudePluginStates(inv, 'claude', repo), [inv, repo])
+  const cloud = inv.instances.filter(i => {
+    const loc = locs.get(i.locationId)
+    return i.synced && loc?.consumers.includes('claude') && !claudePluginState(plugins, i, loc)?.shadowedBy
+  })
   const refs = inv.instances.filter(i => i.referenceTo && project && locs.get(i.locationId)?.project === project.path)
   const total = natives.reduce((sum, e) => sum + (e.kind === 'plugin' ? 0 : entityWeight(e, inv, ctx.profiles)?.openai ?? 0), 0)
   return (
@@ -199,7 +204,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                   </td>
                   <td className="inv-origin">
                     <span className={`tag ${e.kind}`}>{KIND_LABEL[e.kind]}</span>
-                    {item ? <strong>Poly</strong> : locked ? <span>{source ? 'claude.ai' : skills[0]?.source?.slice(7).split('@')[0] || 'claude.ai'}</span>
+                    {item ? <strong>Poly</strong> : locked ? <span>{source ? 'claude.ai' : (skills[0] ?? copies.find(i => i.source?.startsWith('plugin:') && isLoaded(i)))?.source?.slice(7).split('@')[0] || 'claude.ai'}</span>
                       : <ScopeTags e={e} insts={insts} locs={locs} />}
                   </td>
                   <td onClick={ev => ev.stopPropagation()}>
@@ -216,14 +221,16 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                   </td>
                   {apps.map(a => {
                     const active = e.apps.includes(a)
+                    const shadow = copies.find(i => i.enabled && i.shadowedBy && locs.get(i.locationId)?.consumers.includes(a))?.shadowedBy
+                    const off = shadow ? shadowText(shadow) : undefined
                     const label = e.name + ' · ' + APP_LABELS[a] + ' · '
                     const control = (on: boolean, text: string, run: () => void) =>
                       <button className="dist-dot" data-on={on} aria-pressed={on} title={text} aria-label={label + text}
                         disabled={busy} onClick={ev => { ev.stopPropagation(); run() }} />
                     let cell = <span className="observed" data-on={active} data-present={present.has(a)}
-                      role="img" aria-label={label + (active ? tr('Attivo', 'Active') : present.has(a) ? tr('Spento', 'Off') : tr('Assente', 'Absent'))}
-                      title={active ? tr('Rilevato come attivo', 'Detected as active') : present.has(a) ? tr('Presente ma spento', 'Present but off') : tr('Assente', 'Absent')} />
-                    if (locked && a === 'claude') {
+                      role="img" aria-label={label + (active ? tr('Attivo', 'Active') : off ?? (present.has(a) ? tr('Spento', 'Off') : tr('Assente', 'Absent')))}
+                      title={active ? tr('Rilevato come attivo', 'Detected as active') : off ?? (present.has(a) ? tr('Presente ma spento', 'Present but off') : tr('Assente', 'Absent'))} />
+                    if (locked && a === 'claude' && !shadow) {
                       const msg = tr('Sorgente gestita su claude.ai', 'Source managed on claude.ai') + ' · ' + (active ? tr('attiva', 'active') : tr('spenta', 'off'))
                       cell = <span className={active ? 'check' : 'muted'} role="img" aria-label={label + msg} title={msg}><SetIcon icon="lock" /></span>
                     } else if (item && (a === 'claude' || a === 'codex')) {

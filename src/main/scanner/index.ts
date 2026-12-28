@@ -4,10 +4,10 @@ import { toolChoice, type ToolChoice, USER_SKILL_OFF, type AppId, type ToolAppId
 import type { ClaudeConnector } from '@shared/claudeMcp'
 import { exists, isDir, listDirs, normalize, readJson, readJsonc, readText, realPath } from '../core/fsutil'
 import { resolvePaths, type ResolvedPaths } from '../paths/resolver'
-import { appBudget, pluginOffReason } from '@shared/budget'
+import { appBudget, installedHere, pluginNameOf, pluginOffReason, shadowedPlugins } from '@shared/budget'
 import { tr } from '@shared/i18n'
 import { Collector } from './collector'
-import { scanCursorPlugins, type PluginEntry } from './cursorPlugins'
+import { projectInstalls, scanCursorPlugins, type PluginEntry } from './cursorPlugins'
 import { classifySyncedSkill, pluginSkills, syncedPlugins } from './synced'
 import { parseClaudeMcpMap, parseCodexToml, parseMcpServersFile, parseOpenCodeMcp, type CodexConfig } from './parsers'
 
@@ -448,14 +448,16 @@ async function scanClaudeHome(
   const synced = new Map((await syncedPlugins(home, (p, msg) => c.issue(p, msg))).map(p => [p.id, p]))
   const all = new Map<string, PluginEntry | PluginEntry[]>(Object.entries(installed?.plugins ?? {}))
   for (const [id, plugin] of synced) all.set(id, plugin)
+  const found = new Map<string, { plugin: Instance; children: Instance[] }>()
   for (const [id, raw] of all) {
     const entries = Array.isArray(raw) ? raw : [raw]
+    const installedIn = projectInstalls(entries)
     const entry = entries.find((e) => e?.scope === 'user') ?? entries[0]
     if (typeof entry?.installPath !== 'string' || !entry.installPath) continue
     const declared = res.settings?.enabledPlugins?.[id]
     const cloud = synced.get(id)
     const enabled = cloud?.required || (declared ?? cloud?.defaultEnabled ?? true)
-    if (!cloud && declared === undefined) c.issue(path.join(home, 'settings.json'), tr(`${label}: plugin ${id} installato ma non dichiarato in enabledPlugins (assunto attivo)`, `${label}: plugin ${id} installed but not declared in enabledPlugins (assumed on)`))
+    if (!cloud && !installedIn && declared === undefined) c.issue(path.join(home, 'settings.json'), tr(`${label}: plugin ${id} installato ma non dichiarato in enabledPlugins (assunto attivo)`, `${label}: plugin ${id} installed but not declared in enabledPlugins (assumed on)`))
     res.pluginIds.set(id, enabled)
     const dir = entry.installPath
     const children: Instance[] = []
@@ -478,6 +480,16 @@ async function scanClaudeHome(
     }
     const plugin = c.plugin(id, dir, pluginsLoc, enabled, children, await realPath(dir))
     if (cloud?.required) plugin.requiredPlugin = true
+    if (installedIn) plugin.installedIn = installedIn
+    const manifest = await readJson<{ name?: unknown }>(path.join(dir, '.claude-plugin', 'plugin.json'))
+    for (const i of [plugin, ...children]) i.pluginName = pluginNameOf(id, manifest?.name)
+    found.set(id, { plugin, children })
+  }
+  // Oscurati a livello utente, in questa home. Resta distinto da "spento": un progetto può spegnere il marketplace e riportarli attivi.
+  const active = [...found.values()].filter(({ plugin }) => plugin.enabled && installedHere(plugin.installedIn))
+  for (const [id, by] of shadowedPlugins(active.map(({ plugin }) => ({ id: plugin.name, name: plugin.pluginName! })))) {
+    const { plugin, children } = found.get(id)!
+    for (const i of [plugin, ...children]) i.shadowedBy = by
   }
   return res
 }

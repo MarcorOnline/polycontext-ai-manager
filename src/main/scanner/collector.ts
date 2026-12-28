@@ -6,7 +6,7 @@ import { contentHash, exists, isDir, linkInfo, normalize, readText, sha256 } fro
 import { maskDef } from '../core/secrets'
 import { addWeights, estimateWeight } from '../core/tokens'
 import { isTracked } from '../core/gitIndex'
-import { pluginOffReason } from '@shared/budget'
+import { isLoaded, isSyncedPlugin, pluginOffReason } from '@shared/budget'
 import { tr } from '@shared/i18n'
 import { originText, skillOrigin } from './origin'
 import { mcpConfigHash, mcpShapeHash, parseFrontmatter, resolveInstructions, type ParsedMcp } from './parsers'
@@ -218,14 +218,17 @@ export class Collector {
   /**
    * Doppione vero: due copie accese, da posti diversi, che la stessa sessione carica insieme.
    * Stessa app (gli strumenti in sola lettura tengono la prima per nome), stesso account di Orca
-   * o una copia senza account, e non due progetti diversi.
+   * o una copia senza account, e non due progetti diversi. Un plugin @synced e uno marketplace con lo stesso nome non
+   * si caricano mai insieme (`shadowedPlugins`), qualunque siano le eccezioni dei progetti.
    */
   private loadedTwice(insts: Instance[]): boolean {
     const on = insts
-      .filter((i) => i.enabled)
+      .filter(isLoaded)
       .map((i) => {
         const loc = this.locations.get(i.locationId)
         return {
+          plugin: i.pluginName,
+          synced: isSyncedPlugin(i.source ?? ''),
           where: i.kind === 'mcp' ? i.id : normalize(i.realPath).toLowerCase(),
           apps: new Set((loc?.consumers ?? []).filter((a) => !isToolApp(a))),
           account: loc?.account,
@@ -236,6 +239,7 @@ export class Collector {
       on.slice(n + 1).some(
         (b) =>
           a.where !== b.where &&
+          !(a.plugin && a.plugin === b.plugin && a.synced !== b.synced) &&
           [...a.apps].some((x) => b.apps.has(x)) &&
           (!a.account || !b.account || a.account === b.account) &&
           (!a.project || !b.project || a.project === b.project)
@@ -273,7 +277,9 @@ export class Collector {
       const distinct = new Map<string, Instance>()
       // Un override di progetto non è una copia: resta fra le istanze, ma non si confronta.
       const defs = insts.filter((i) => !i.override)
-      for (const i of defs) {
+      // Nemmeno la copia di un plugin @synced oscurato si confronta: resta visibile fra le istanze, ma a livello utente non si carica.
+      const compared = defs.filter((i) => !i.shadowedBy)
+      for (const i of compared) {
         const loc = this.locations.get(i.locationId)
         const k = loc?.account ? `${loc.consumers.join(',')}|${withoutAccount(i.path, loc.account)}|${i.contentHash}` : i.id
         if (!distinct.has(k)) distinct.set(k, i)
@@ -283,7 +289,7 @@ export class Collector {
       const hashes = new Set(copies.map((i) => i.contentHash))
       let status: EntityStatus = 'ok'
       const native = (defs.length ? defs : insts).every(i => i.native)
-      const mixed = !native && defs.some(i => i.native)
+      const mixed = compared.some(i => i.native) && compared.some(i => !i.native)
       const nativeVariants = native && hashes.size > 1 && insts.some(i => i.source === 'system') && insts.some(i => i.source === 'claude.ai')
       if (mixed) status = hashes.size > 1 ? 'divergent' : 'duplicate'
       else if (!native && copies.length > 1) {
@@ -296,8 +302,8 @@ export class Collector {
         else if (reals.size === 1) status = 'linked'
       }
       const apps = new Set<AppId>()
-      for (const i of insts) if (i.enabled) for (const a of this.locations.get(i.locationId)?.consumers ?? []) apps.add(a)
-      const active = insts.filter((i) => i.enabled && i.weight)
+      for (const i of insts) if (isLoaded(i)) for (const a of this.locations.get(i.locationId)?.consumers ?? []) apps.add(a)
+      const active = insts.filter((i) => isLoaded(i) && i.weight)
       const weight = active.reduce<TokenWeight | undefined>((m, i) => (!m || (i.weight?.openai ?? 0) > m.openai ? i.weight : m), undefined)
       out.push({ key, native, nativeVariants, kind: insts[0].kind, name: insts[0].name, status, apps: [...apps], instanceIds: insts.map((i) => i.id), weight })
     }

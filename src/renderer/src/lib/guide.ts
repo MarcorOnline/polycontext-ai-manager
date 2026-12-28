@@ -1,5 +1,5 @@
 import type { CopilotSignal, Inventory } from '@shared/types'
-import { isFault, serverStart, type ProfileMap } from './model'
+import { isFault, isLoaded, serverStart, type ProfileMap } from './model'
 import { activeServers } from './probe'
 
 /** Solo dati locali. Ogni configurazione MCP attiva conta una volta, anche se condivisa fra app. */
@@ -23,7 +23,7 @@ export function guideFindings(inv: Inventory, profiles: ProfileMap, running: Set
     else if (!result.ok) continue
     else {
       measured++
-      const insts = inv.instances.filter((i) => i.enabled && i.mcpConfigHash === hash)
+      const insts = inv.instances.filter((i) => isLoaded(i) && i.mcpConfigHash === hash)
       codexTokens += serverStart(insts, inv, profiles, 'codex')?.openai ?? 0
       claudeTokens += serverStart(insts, inv, profiles, 'claude')?.claude ?? 0
       schemaTokens += result.total.openai

@@ -1,6 +1,6 @@
 import { projectKey } from '@shared/skillProbe'
 import { PROBE_ENGINES, presentApps, type Inventory, type ProjectInfo, type Settings, type SkillProbeResult } from '@shared/types'
-import type { ProfileMap } from './model'
+import { isLoaded, type ProfileMap } from './model'
 
 export type Family = SkillProbeResult['family']
 export type Job = { project: ProjectInfo; family: Family }
@@ -22,7 +22,7 @@ export const probeKey = (cwd: string, family: Family, platform: string): string 
 export function activeServers(inv: Inventory): Map<string, string> {
   const servers = new Map<string, string>()
   for (const i of inv.instances) {
-    if (i.kind === 'mcp' && i.enabled && i.mcpConfigHash && !i.override) servers.set(i.mcpConfigHash, i.name)
+    if (i.kind === 'mcp' && isLoaded(i) && i.mcpConfigHash && !i.override) servers.set(i.mcpConfigHash, i.name)
   }
   return servers
 }

@@ -6,6 +6,12 @@ import type { Collector } from './collector'
 
 export type PluginEntry = { scope?: string; installPath?: string; projectPath?: string }
 
+/** I progetti in cui il plugin è installato, se ogni voce ha scope project o local. undefined: installato per tutti. */
+export function projectInstalls(entries: PluginEntry[]): string[] | undefined {
+  if (!entries.length || !entries.every(e => e?.scope === 'project' || e?.scope === 'local')) return undefined
+  return [...new Set(entries.map(e => e.projectPath).filter((p): p is string => typeof p === 'string' && !!p))]
+}
+
 async function inside(root: string, file: string): Promise<boolean> {
   const resolved = await realpath(file).catch(() => undefined)
   if (!resolved) return false

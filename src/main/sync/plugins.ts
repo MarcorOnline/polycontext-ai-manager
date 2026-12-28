@@ -1,9 +1,11 @@
 import path from 'node:path'
 import { parse as parseToml } from 'smol-toml'
+import { installedHere, pluginNameOf, shadowedPlugins, shadowText } from '@shared/budget'
 import { tr } from '@shared/i18n'
+import { projectInstalls, type PluginEntry } from '../scanner/cursorPlugins'
 import { syncedPlugins } from '../scanner/synced'
 import type { ItemDefault, PluginScope, RepoScopeApp, RepoScopeItem, ScopeAppId, ScopeValue } from '@shared/types'
-import { exists, readText } from '../core/fsutil'
+import { exists, readJson, readText } from '../core/fsutil'
 import type { ResolvedPaths } from '../paths/resolver'
 import { claudeSettingEdits, claudeSettingValues, pickBool } from './claudeSettings'
 import { readJsonPath, readTomlTable } from './mcp'
@@ -26,6 +28,10 @@ export interface InstalledPlugin {
   /** Stato a livello utente per app; assente se il plugin non è installato in quell'app. */
   claude?: boolean
   codex?: boolean
+  /** `name` del manifest di Claude, solo se è diverso dalla parte dell'id prima di @. */
+  claudeName?: string
+  /** Installato in Claude solo in questi progetti (scope project o local). */
+  claudeIn?: string[]
 }
 
 export async function installedPlugins(paths: ResolvedPaths): Promise<InstalledPlugin[]> {
@@ -34,7 +40,17 @@ export async function installedPlugins(paths: ResolvedPaths): Promise<InstalledP
   const installed = await readJsonPath(path.join(paths.claude.home, 'plugins', 'installed_plugins.json'), ['plugins']).catch(() => undefined)
   const enabled = await readJsonPath(path.join(paths.claude.home, 'settings.json'), ['enabledPlugins']).catch(() => undefined)
   if (isObj(installed))
-    for (const id of Object.keys(installed)) get(id).claude = !(isObj(enabled) && enabled[id] === false)
+    for (const [id, raw] of Object.entries(installed)) {
+      const p = get(id)
+      p.claude = !(isObj(enabled) && enabled[id] === false)
+      const entries = (Array.isArray(raw) ? raw : [raw]).filter(isObj) as PluginEntry[]
+      const claudeIn = projectInstalls(entries)
+      if (claudeIn) p.claudeIn = claudeIn
+      const dir = (entries.find((e) => e.scope === 'user') ?? entries[0])?.installPath
+      const manifest = typeof dir === 'string' && dir ? await readJson<{ name?: unknown }>(path.join(dir, '.claude-plugin', 'plugin.json')) : undefined
+      const name = pluginNameOf(id, manifest?.name)
+      if (name !== pluginNameOf(id)) p.claudeName = name
+    }
   for (const p of await syncedPlugins(paths.claude.home)) {
     if (p.required) continue
     const declared = isObj(enabled) ? enabled[p.id] : undefined
@@ -104,6 +120,7 @@ const appName = (a: ScopeAppId) => (a === 'claude' ? 'Claude' : 'Codex')
 /** Stato dei plugin installati in un repo, letto dai file del progetto e dei suoi worktree. */
 export async function analyzePlugins(c: ScopeCtx, layout: GitLayout, plugins?: InstalledPlugin[]): Promise<RepoScopeItem[]> {
   const items: RepoScopeItem[] = []
+  const claudeOn: { id: string; name: string }[] = []
   for (const p of plugins ?? (await installedPlugins(c.paths))) {
     const per: { app: ScopeAppId; dflt: boolean; vals: (boolean | undefined)[]; where?: string; error?: string }[] = []
     if (p.claude !== undefined) {
@@ -115,6 +132,7 @@ export async function analyzePlugins(c: ScopeCtx, layout: GitLayout, plugins?: I
         if (i === 0) where = v.local !== undefined ? 'settings.local.json' : v.shared !== undefined ? 'settings.json' : undefined
       }
       per.push({ app: 'claude', dflt: p.claude, vals, where })
+      if ((vals[0] ?? p.claude) && installedHere(p.claudeIn, layout.project)) claudeOn.push({ id: p.id, name: p.claudeName ?? pluginNameOf(p.id) })
     }
     if (p.codex !== undefined) {
       const vals: (boolean | undefined)[] = []
@@ -139,6 +157,13 @@ export async function analyzePlugins(c: ScopeCtx, layout: GitLayout, plugins?: I
     })
     const defaultLabel = per.length > 1 && per[0].dflt !== per[1].dflt ? per.map((x) => `${appName(x.app)} ${word(x.dflt)}`).join(' · ') : undefined
     items.push({ key: `plugin:${p.id}`, kind: 'plugin', name: p.id, default: dflt, defaultLabel, override, active, apps })
+  }
+  // L'interruttore resta com'è: oscurato non vuol dire spento.
+  for (const [id, by] of shadowedPlugins(claudeOn)) {
+    const it = items.find((i) => i.name === id)!
+    it.shadowedBy = by
+    it.active = false
+    for (const a of it.apps) if (a.app === 'claude' && a.state === 'ok') a.detail = shadowText(by)
   }
   return items
 }

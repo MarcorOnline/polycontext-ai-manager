@@ -1,6 +1,6 @@
-import { ALL_APPS, APP_LABELS, type AppId, type DriftNote, type Entity, type EntityStatus, type Inventory, type McpProfileResult, type RepoSuggestion, type Rule, type ScanIssue, type SkillUsage } from '@shared/types'
+import { ALL_APPS, APP_LABELS, type AppId, type DriftNote, type Entity, type EntityStatus, type Instance, type Inventory, type McpProfileResult, type RepoSuggestion, type Rule, type ScanIssue, type SkillUsage } from '@shared/types'
 import { locale, tr } from '@shared/i18n'
-import { appBudget, entityCopies, entityWeight, inProject, instMap, isClaudeApp, locMap, skillUseCounts, usageName, type ProfileMap } from '@shared/budget'
+import { appBudget, entityCopies, entityWeight, inProject, instMap, isClaudeApp, isLoaded, locMap, shadowText, skillUseCounts, usageName, type ProfileMap } from '@shared/budget'
 
 /**
  * Testi per l'assistente AI, costruiti da quello che PolyContext vede installato:
@@ -38,6 +38,8 @@ export function appsPhrase(apps: AppId[]): string {
 }
 
 const kTok = (n: number) => (n >= 1000 ? `${(n / 1000).toLocaleString(locale(), { maximumFractionDigits: 1 })}k` : String(n))
+
+const stateText = (i: Instance) => (!i.enabled ? tr('spento', 'off') : i.shadowedBy ? shadowText(i.shadowedBy) : tr('acceso', 'on'))
 
 /** Elenco puntato, al massimo MAX_LIST righe. */
 function bullets(lines: string[]): string {
@@ -180,7 +182,7 @@ export function askDoubleLoaded(inv: Inventory, app: AppId, names: string[]): st
     const where = inv.entities
       .filter((x) => x.kind === 'skill' && x.name.toLowerCase() === n.toLowerCase())
       .flatMap((x) => x.instanceIds.map((id) => insts.get(id)))
-      .filter((i) => i?.enabled && locs.get(i.locationId)?.consumers.includes(app))
+      .filter((i) => i && isLoaded(i) && locs.get(i.locationId)?.consumers.includes(app))
       .map((i) => `${locs.get(i!.locationId)?.label}${i!.source ? ` · ${i!.source}` : ''}`)
     return where.length ? `${n} (${[...new Set(where)].join('; ')})` : n
   })
@@ -241,7 +243,7 @@ export function askEntity(inv: Inventory, e: Entity): string {
   const locs = locMap(inv)
   const copies = entityCopies(e, insts).map((i) => {
     const l = locs.get(i.locationId)
-    return `${l?.label ?? i.locationId}: ${i.path} (hash ${i.contentHash.slice(0, 8)}, ${i.enabled ? tr('acceso', 'on') : tr('spento', 'off')}${l?.readonly ? tr(', sola lettura', ', read-only') : ''})`
+    return `${l?.label ?? i.locationId}: ${i.path} (hash ${i.contentHash.slice(0, 8)}, ${stateText(i)}${l?.readonly ? tr(', sola lettura', ', read-only') : ''})`
   })
   const k = SUBJECT[e.kind]
   const head =
@@ -288,7 +290,7 @@ export function askMcpError(inv: Inventory, p: McpProfileResult): string {
   const def = insts[0]?.mcp
   const files = insts.map((i) => {
     const l = locs.get(i.locationId)
-    return `${l?.label ?? i.locationId}: ${i.path} (${i.enabled ? tr('acceso', 'on') : tr('spento', 'off')}${l?.readonly ? tr(', sola lettura', ', read-only') : ''})`
+    return `${l?.label ?? i.locationId}: ${i.path} (${stateText(i)}${l?.readonly ? tr(', sola lettura', ', read-only') : ''})`
   })
   const remote = !!def && def.transport !== 'stdio'
   if (p.errorKind === 'login')

@@ -32,7 +32,7 @@ import { maskSecrets } from '../core/secrets'
 import { ConfigPathError, configRoots, readConfig, type ConfigScope } from '../sync/configFiles'
 import { DocEditError } from '../sync/docEdit'
 import { isProbeEngine, presentApps, PROBE_ENGINES, USAGE_DAYS, type EditOp } from '@shared/types'
-import { entityWeight, historySince, inProject, mcpUseCounts, mcpWeight, measuredStart, usageName } from '@shared/budget'
+import { entityWeight, historySince, inProject, isLoaded, shadowText, mcpUseCounts, mcpWeight, measuredStart, usageName } from '@shared/budget'
 import { BUILTIN_KEEP, keepMatcher } from '@shared/keep'
 import { projectKey, skillMatrix } from '@shared/skillProbe'
 import { validSkillName } from '../usage/skillListings'
@@ -273,13 +273,19 @@ function where(inv: Inventory, i: Instance) {
     ...(loc?.project ? { progetto: loc.project } : {}),
     app: loc?.consumers,
     ...(loc?.readonly ? { solaLettura: true } : {}),
-    attivo: i.enabled,
-    ...(i.disabledReason ? { perché: i.disabledReason } : {}),
+    attivo: isLoaded(i),
+    ...(i.disabledReason ? { perché: i.disabledReason } : i.enabled && i.shadowedBy ? { perché: shadowText(i.shadowedBy), oscuratoDa: i.shadowedBy } : {}),
     ...(i.source ? { da: i.source } : {}),
     ...(i.origin ? { installatoDa: i.origin } : {}),
     ...(i.tracked ? { inGit: true } : {}),
     hash: i.contentHash.slice(0, 12)
   }
+}
+
+/** Copie accese che a livello utente Claude non carica, perché prevale un plugin con lo stesso nome. */
+function nonCaricato(insts: Instance[]): { nonCaricato?: string[] } {
+  const by = [...new Set(insts.flatMap((i) => (i.enabled && i.shadowedBy ? [`${i.source ?? i.name} · ${shadowText(i.shadowedBy)}`] : [])))]
+  return by.length ? { nonCaricato: by } : {}
 }
 
 function row(inv: Inventory, e: Entity, byId: Map<string, Instance>) {
@@ -293,7 +299,8 @@ function row(inv: Inventory, e: Entity, byId: Map<string, Instance>) {
     nativo: !!e.native,
     stato: e.status,
     app: e.apps,
-    attivo: insts.some((i) => i.enabled),
+    attivo: insts.some(isLoaded),
+    ...nonCaricato(insts),
     livelli: [...new Set(locs.map((l) => l?.level).filter(Boolean))],
     ...(projects.length ? { progetti: projects } : {}),
     ...(insts.find((i) => i.source)?.source ? { da: insts.find((i) => i.source)!.source } : {}),
@@ -380,7 +387,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         const profiles = new Map(src.profiles().map((p) => [p.configHash, p]))
         const usage = await src.skillUsage().catch(() => undefined)
         const heavy = inv.entities
-          .filter((e) => e.instanceIds.some((id) => byId.get(id)?.enabled))
+          .filter((e) => e.instanceIds.some((id) => { const i = byId.get(id); return !!i && isLoaded(i) }))
           .map((e) => ({ e, w: entityWeight(e, inv, profiles) }))
           .filter((x) => x.w)
           .sort((a, b) => b.w!.openai - a.w!.openai)
@@ -459,7 +466,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         // Gli override di progetto non hanno una definizione: elencati a parte, fuori dal confronto fra le copie.
         const copies = insts.filter((i) => !i.override)
         const overrides = insts.filter((i) => i.override)
-        const first = copies.find((i) => i.enabled) ?? copies[0] ?? insts[0]
+        const first = copies.find(isLoaded) ?? copies.find((i) => i.enabled) ?? copies[0] ?? insts[0]
         const contenuto: Record<string, unknown> = {}
         if (first) {
           if (e.kind === 'skill') contenuto.skill = await fileText(path.join(first.path, 'SKILL.md'))
@@ -493,7 +500,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'interruttori_progetto',
       description:
-        "Per un progetto: gli elementi gestiti da PolyContext e se sono accesi lì, per Claude e per Codex (default dell'elemento ed eccezione del repo), worktree, fiducia di Codex e note.",
+        "Per un progetto: gli elementi gestiti da PolyContext e se sono accesi lì, per Claude e per Codex (default dell'elemento ed eccezione del repo), i plugin @synced accesi ma non caricati perché ne prevale uno omonimo (shadowedBy), worktree, fiducia di Codex e note.",
       input: { progetto: z.string().describe('percorso di un progetto, come in panoramica') },
       async run(a) {
         const p = findProject(needInventory(src), String(a.progetto))
@@ -610,7 +617,7 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         const kept = keepMatcher(src.keep?.())
         const byId = new Map(inv.instances.map((i) => [i.id, i]))
         const instsOf = (e: Entity) => e.instanceIds.map((id) => byId.get(id)).filter((x): x is Instance => !!x)
-        const main = (e: Entity) => { const l = instsOf(e); return l.find((i) => i.enabled) ?? l[0] }
+        const main = (e: Entity) => { const l = instsOf(e); return l.find(isLoaded) ?? l.find((i) => i.enabled) ?? l[0] }
         const skills = inv.entities.filter((e) => e.kind === 'skill')
         const found = new Map<string, Entity>()
         const missing: string[] = []

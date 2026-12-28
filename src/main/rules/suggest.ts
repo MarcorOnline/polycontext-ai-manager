@@ -1,5 +1,5 @@
 import { CODEX_BUNDLED_KEY, type AppId, type Instance, type Inventory, type ProjectInfo, type ProjectOverride, type RepoSuggestion, type Rule, type RulesInfo, type RuleWhen, type SkillObservation, type SkillUsage, type SuggestionEffect, type SuggestionsResult } from '@shared/types'
-import { appBudget, inProject, mcpUsageKeys, mcpUsageName, usageName } from '@shared/budget'
+import { appBudget, claudePluginState, claudePluginStates, inProject, mcpUsageKeys, mcpUsageName, usageName } from '@shared/budget'
 import type { Manifest } from '../sync/store'
 import { isActive, overrideOf } from '../sync/scope'
 import { normalize } from '../core/fsutil'
@@ -177,7 +177,7 @@ export async function suggest(input: SuggestInput): Promise<SuggestionsResult> {
       for (const action of ['on', 'off'] as const) {
         const patterns = rule[action]
         if (!patterns?.length) continue
-        staticRule(rule, action, patterns, reason, p, skills(), m, plugins, add)
+        staticRule(rule, action, patterns, reason, p, skills(), m, plugins, inv, add)
       }
     }
     if (out.size) byRepo[repo] = [...out.values()]
@@ -559,6 +559,22 @@ function pluginStates(inv: Inventory): PluginState[] {
   return [...out.values()]
 }
 
+/**
+ * Nel repo Claude non carica il plugin @synced perché ne prevale uno omonimo, in ogni home in cui c'è: spegnerlo o accenderlo
+ * non cambierebbe niente. extra: l'eccezione che si sta per proporre.
+ */
+function shadowedHere(inv: Inventory, id: string, repo: string, extra: ProjectOverride[]): boolean {
+  const locs = new Map(inv.locations.map((l) => [l.id, l]))
+  const states = APPS.claude.flatMap((app) => {
+    const all = claudePluginStates(inv, app, repo, extra)
+    return inv.instances.flatMap((i) => {
+      const loc = locs.get(i.locationId)
+      return i.kind === 'plugin' && i.name === id && loc?.consumers.includes(app) ? [claudePluginState(all, i, loc)] : []
+    })
+  })
+  return states.length > 0 && states.every((s) => s?.shadowedBy)
+}
+
 function staticRule(
   rule: Rule,
   action: 'on' | 'off',
@@ -568,6 +584,7 @@ function staticRule(
   loaded: LoadedSkill[],
   m: Manifest | null,
   plugins: PluginState[],
+  inv: Inventory,
   add: (s: Omit<RepoSuggestion, 'id' | 'repo' | 'ignored'>) => void
 ) {
   const repo = p.path
@@ -618,13 +635,15 @@ function staticRule(
     if (!pick(key)) continue
     if ([...pl.fams].some((f) => projectOverride(p, 'plugin', pl.id, APPS[f]) !== undefined)) continue
     if ((action === 'off') !== pl.enabled) continue
+    const simulate: ProjectOverride[] = [{ apps: [...pl.fams].flatMap((f) => APPS[f]), kind: 'plugin', name: pl.id, value: action, file: '' }]
+    if (!pl.fams.has('codex') && shadowedHere(inv, pl.id, repo, action === 'on' ? simulate : [])) continue
     add({
       ...base,
       key,
       kind: 'plugin',
       name: pl.id,
       changes: [{ key, repo, value: action }],
-      simulate: [{ apps: [...pl.fams].flatMap((f) => APPS[f]), kind: 'plugin', name: pl.id, value: action, file: '' }],
+      simulate,
       effects: [...pl.fams].map((f) => ({ app: f, ok: true, detail: f === 'claude' ? (action === 'off' ? tr('spegni con enabledPlugins nei settings del repo', 'turn off with enabledPlugins in the repo settings') : tr('accendi con enabledPlugins nei settings del repo', 'turn on with enabledPlugins in the repo settings')) : codexRepo(action === 'on') }))
     })
   }

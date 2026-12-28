@@ -10,6 +10,84 @@ const isPluginOff = (r: string | undefined) => r === 'plugin disattivato' || r =
 
 export const isClaudeApp = (a: AppId) => a === 'claude' || a === 'orca-claude'
 
+// ---------------- Plugin di Claude con lo stesso nome ----------------
+
+/** Plugin sincronizzato da claude.ai (`<name>@synced`). */
+export const isSyncedPlugin = (id: string): boolean => id.toLowerCase().endsWith('@synced')
+
+/** Nome con cui Claude confronta i plugin: quello del manifest, o la parte dell'id prima di @. */
+export const pluginNameOf = (id: string, manifest?: unknown): string => (typeof manifest === 'string' && manifest ? manifest : id.split('@')[0])
+
+/**
+ * Regola di Claude Code (https://code.claude.com/docs/en/plugins/loading.md, "Name conflicts"): fra i plugin attivi nella stessa
+ * sessione, uno marketplace e uno @synced con lo stesso nome nel manifest non si caricano insieme, prevale il marketplace.
+ * Vale anche per i plugin obbligatori per l'organizzazione. Documentata per le sessioni da terminale.
+ * Riceve i plugin attivi di una sola home. Restituisce id della copia oscurata → id di quella che prevale.
+ */
+export function shadowedPlugins(active: { id: string; name: string }[]): Map<string, string> {
+  const own = new Map<string, string>()
+  for (const p of active) if (!isSyncedPlugin(p.id) && !own.has(p.name)) own.set(p.name, p.id)
+  return new Map(active.flatMap((p) => (isSyncedPlugin(p.id) && own.has(p.name) ? [[p.id, own.get(p.name)!] as const] : [])))
+}
+
+/** Acceso e non oscurato a livello utente. Per un progetto vedi claudePluginStates. */
+export const isLoaded = (i: Pick<Instance, 'enabled' | 'shadowedBy'>): boolean => i.enabled && !i.shadowedBy
+
+export const shadowText = (by: string): string => tr(`Non caricato: prevale ${by}`, `Not loaded: ${by} takes precedence`)
+
+/** Un plugin installato solo in alcuni progetti non esiste negli altri. */
+export const installedHere = (projects: string[] | undefined, projectPath?: string): boolean =>
+  !projects || (!!projectPath && projects.some((p) => normDir(p) === normDir(projectPath)))
+
+export interface ClaudePluginState {
+  /** Installato e acceso nella sessione, anche se oscurato. */
+  active: boolean
+  installed: boolean
+  shadowedBy?: string
+}
+
+const pluginKey = (id: string, account?: string) => `${account ?? ''}|${id.toLowerCase()}`
+
+/** Eccezioni che valgono per l'app nel progetto: quelle del repo, poi quelle simulate. */
+function projectOverrides(inv: Pick<Inventory, 'projects'>, app: AppId, projectPath: string | undefined, extra: ProjectOverride[]): Map<string, ProjectOverride['value']> {
+  const proj = projectPath?.toLowerCase()
+  const project = proj ? inv.projects.find((p) => p.path.toLowerCase() === proj) : undefined
+  const ov = new Map<string, ProjectOverride['value']>()
+  for (const o of [...(project?.overrides ?? []), ...extra]) if (o.apps.includes(app)) ov.set(`${o.kind}|${o.name.toLowerCase()}`, o.value)
+  return ov
+}
+
+/**
+ * I plugin di Claude in una sessione (a livello utente, o nel progetto con le sue eccezioni), una home alla volta:
+ * i plugin di un profilo di Orca non oscurano quelli di un altro. Si legge con claudePluginState. Vuoto per le altre app.
+ */
+export function claudePluginStates(inv: Pick<Inventory, 'instances' | 'locations' | 'projects'>, app: AppId, projectPath?: string, extra: ProjectOverride[] = []): Map<string, ClaudePluginState> {
+  const out = new Map<string, ClaudePluginState>()
+  if (!isClaudeApp(app)) return out
+  const locs = new Map(inv.locations.map((l) => [l.id, l]))
+  const ov = projectOverrides(inv, app, projectPath, extra)
+  const homes = new Map<string | undefined, { id: string; name: string }[]>()
+  for (const i of inv.instances) {
+    if (i.kind !== 'plugin') continue
+    const loc = locs.get(i.locationId)
+    if (!loc?.consumers.includes(app)) continue
+    const o = ov.get(`plugin|${i.name.toLowerCase()}`)
+    const installed = installedHere(i.installedIn, projectPath)
+    const active = installed && (!!i.requiredPlugin || (o ? o === 'on' : i.enabled))
+    out.set(pluginKey(i.name, loc.account), { active, installed })
+    if (active) homes.set(loc.account, [...(homes.get(loc.account) ?? []), { id: i.name, name: i.pluginName ?? pluginNameOf(i.name) }])
+  }
+  for (const [account, active] of homes)
+    for (const [id, by] of shadowedPlugins(active)) out.get(pluginKey(id, account))!.shadowedBy = by
+  return out
+}
+
+/** Lo stato del plugin, o di quello che fornisce l'elemento. */
+export function claudePluginState(states: Map<string, ClaudePluginState>, i: Pick<Instance, 'kind' | 'name' | 'source'>, loc: Pick<Location, 'account'> | undefined): ClaudePluginState | undefined {
+  const id = i.kind === 'plugin' ? i.name : i.source?.startsWith('plugin:') ? i.source.slice(7) : undefined
+  return id ? states.get(pluginKey(id, loc?.account)) : undefined
+}
+
 /** Token rilevanti per l'app: Claude per Claude/Orca·Claude, o200k per Codex/Orca·Codex. */
 export function tokensFor(w: TokenWeight | undefined, app: AppId): { n: number; exact: boolean } | undefined {
   if (!w) return undefined
@@ -125,7 +203,7 @@ export function entityWeight(e: Entity, inv: Inventory, profiles: ProfileMap): T
   let best: TokenWeight | undefined
   for (const id of e.instanceIds) {
     const i = im.get(id)
-    if (!i?.enabled) continue
+    if (!i || !isLoaded(i)) continue
     const loc = locs.get(i.locationId)
     for (const app of loc?.consumers ?? []) {
       const w = instanceWeight(i, profiles, app, toolSearchMode(inv, app, loc?.project, loc?.account) === 'off')
@@ -191,9 +269,8 @@ function loadBudget(inv: Inventory, profiles: ProfileMap, app: AppId, projectPat
   let mcpOnDemand = plus()
   let overridesApplied = 0
   const proj = projectPath?.toLowerCase()
-  const project = proj ? inv.projects.find((p) => p.path.toLowerCase() === proj) : undefined
-  const ov = new Map<string, ProjectOverride['value']>()
-  for (const o of [...(project?.overrides ?? []), ...extra]) if (o.apps.includes(app)) ov.set(`${o.kind}|${o.name.toLowerCase()}`, o.value)
+  const ov = projectOverrides(inv, app, projectPath, extra)
+  const plugins = claudePluginStates(inv, app, projectPath, extra)
   const tool = isToolApp(app) ? app : undefined
   const byName = new Set<string>()
   const ordered = tool ? [...inv.instances].sort((a, b) => toolRank(tool, locs.get(a.locationId)) - toolRank(tool, locs.get(b.locationId))) : inv.instances
@@ -205,6 +282,9 @@ function loadBudget(inv: Inventory, profiles: ProfileMap, app: AppId, projectPat
     if (!loc || !loc.consumers.includes(app)) continue
     if (account && loc.account && loc.account !== account) continue
     if (loc.level === 'project' && (!proj || loc.project?.toLowerCase() !== proj)) continue
+    // Skill e MCP di un plugin oscurato da uno omonimo, o installato solo in altri progetti: qui nessuna eccezione li accende.
+    const owner = claudePluginState(plugins, inst, loc)
+    if (owner && (owner.shadowedBy || !owner.installed)) continue
     // Eccezioni del repo: plugin (e quindi le sue skill e i suoi MCP), skill, MCP.
     // skillOverrides vale anche per le skill del progetto (verificato il 10/12/2026); per gli MCP solo quelli utente.
     let enabled = inst.enabled || (!!tool && APP_ONLY_OFF.has(inst.disabledReason ?? ''))

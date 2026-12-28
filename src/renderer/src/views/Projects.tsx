@@ -26,7 +26,7 @@ import { locale, tr } from '@shared/i18n'
 import type { Ctx } from '../App'
 import { AskButton } from '../copilot/AskButton'
 import { askEvaluate, askWiderWindow } from '../copilot/prompts'
-import { appBudget, type AppBudget, fmtFor, fmtTokens, instanceWeight, KIND_LABEL, locMap, measuredStart, type MeasuredStart, activeText, reasonText, relTime, sessionCounts, skillUseCounts, tokensFor, toolSearchMode, usageName, type ProfileMap } from '../lib/model'
+import { appBudget, type AppBudget, fmtFor, fmtTokens, instanceWeight, KIND_LABEL, locMap, measuredStart, type MeasuredStart, activeText, reasonText, relTime, sessionCounts, shadowText, skillUseCounts, tokensFor, toolSearchMode, usageName, type ProfileMap } from '../lib/model'
 import { shortPath } from './InventoryView'
 import { PlanModal, ResultNote } from './SyncView'
 
@@ -659,6 +659,7 @@ type PluginRow = {
   id: string
   on: { claude?: boolean; codex?: boolean }
   required?: boolean
+  shadowedBy?: string
   orca: { claude: boolean[]; codex: boolean[] }
   skills: Set<string>
   mcp: Set<string>
@@ -677,6 +678,7 @@ function pluginRows(inv: Inventory, profiles: ProfileMap): PluginRow[] {
     if (i.kind === 'plugin') {
       const r = get(i.name)
       if (app === 'claude' && i.requiredPlugin) r.required = true
+      if (app === 'claude' && i.enabled) r.shadowedBy = i.shadowedBy
       if (app === 'claude' || app === 'codex') r.on[app] = i.enabled
       else r.orca[app === 'orca-claude' ? 'claude' : 'codex'].push(i.enabled)
       continue
@@ -687,7 +689,7 @@ function pluginRows(inv: Inventory, profiles: ProfileMap): PluginRow[] {
     if (i.kind === 'mcp') r.mcp.add(i.name)
     r.w[app] += tokensFor(instanceWeight(i, profiles, app, toolSearchMode(inv, app) === 'off'), app)?.n ?? 0
   }
-  const on = (r: PluginRow) => Number(!!(r.on.claude || r.on.codex))
+  const on = (r: PluginRow) => Number(!!((r.on.claude && !r.shadowedBy) || r.on.codex))
   return [...rows.values()].filter((r) => r.on.claude !== undefined || r.on.codex !== undefined).sort((a, b) => on(b) - on(a) || b.w.claude + b.w.codex - (a.w.claude + a.w.codex) || a.id.localeCompare(b.id))
 }
 
@@ -698,6 +700,7 @@ function PluginDefaults({ ctx, inv, busy, preview }: { ctx: Ctx; inv: Inventory;
   const cell = (r: PluginRow, app: 'claude' | 'codex') => {
     const v = r.on[app]
     if (v === undefined) return <span className="muted">{tr('non installato', 'not installed')}</span>
+    if (app === 'claude' && r.shadowedBy) return <span className="muted">{shadowText(r.shadowedBy)}</span>
     if (app === 'claude' && r.id.endsWith('@synced')) return <span className="muted">{tr('Gestito da claude.ai', 'Managed by claude.ai')}</span>
     if (app === 'claude' && r.required) return <span className="muted">{tr('obbligatorio per l’organizzazione', 'required by your organization')}</span>
     const orca = r.orca[app].filter((x) => x !== v)
@@ -1081,7 +1084,7 @@ function RepoSwitches({ repo }: { repo: string }) {
                 </select>
               </td>
               <td className="small">
-                {i.active ? <span className="status ok">{tr('attivo', 'active')}</span> : <span className="muted">{tr('spento', 'off')}</span>}
+                {i.active ? <span className="status ok">{tr('attivo', 'active')}</span> : i.shadowedBy ? <span className="muted">{tr('non caricato', 'not loaded')}</span> : <span className="muted">{tr('spento', 'off')}</span>}
                 {i.kind === 'plugin' && i.apps.some((a) => a.state === 'align') && (
                   <label className="row small" title={tr('Porta tutte le app e i worktree alla scelta di questa riga', 'Bring all apps and worktrees to the choice in this row')}>
                     <input type="checkbox" disabled={busy} checked={force.has(i.key)} onChange={(e) => setForce((s) => toggle(s, i.key, e.target.checked))} />

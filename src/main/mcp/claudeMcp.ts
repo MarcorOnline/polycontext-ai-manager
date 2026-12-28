@@ -4,6 +4,7 @@ import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { query, type McpServerConfig, type Query } from '@anthropic-ai/claude-agent-sdk'
 import { claudeMcpTarget, type ClaudeMcpReport, type ClaudeMcpState, type ClaudeMcpTarget } from '@shared/claudeMcp'
+import { claudePluginState, claudePluginStates } from '@shared/budget'
 import { tr } from '@shared/i18n'
 import type { EditOp, Instance, Inventory, McpServerDef } from '@shared/types'
 import { atLeast, claudeEnv, command, findClaude } from '../copilot/claudeCode'
@@ -190,7 +191,10 @@ export class ClaudeMcp {
     if (!rows.length && r.timedOut) throw new Error(tr('Claude Code non ha risposto in tempo.', 'Claude Code did not answer in time.'))
     const checkedAt = new Date().toISOString()
     // Con lo stesso nome Claude ne tiene uno: quello del progetto vince su quello dell'utente.
-    const byName = new Map(here.sort((a, b) => Number(!!a.target.project) - Number(!!b.target.project)).map((x) => [x.target.name, x.inst.id]))
+    // Fra due plugin omonimi risponde quello che nel progetto prevale.
+    const plugins = inv ? claudePluginStates(inv, 'claude', project) : new Map()
+    const rank = (x: (typeof here)[number]) => (claudePluginState(plugins, x.inst, undefined)?.shadowedBy ? -1 : Number(!!x.target.project))
+    const byName = new Map(here.sort((a, b) => rank(a) - rank(b)).map((x) => [x.target.name, x.inst.id]))
     for (const row of rows) {
       const id = byName.get(row.name)
       if (id) this.states.set(id, { state: row.state, checkedAt })

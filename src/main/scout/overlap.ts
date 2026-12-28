@@ -1,4 +1,5 @@
 import type { Instance, Inventory, SkillUsage } from '@shared/types'
+import { isLoaded } from '@shared/budget'
 
 /**
  * Skill già presenti che somigliano a una candidata: stesso nome, o parole in comune fra nome e descrizione.
@@ -68,7 +69,7 @@ export function similarSkills(inv: Inventory, usage: SkillUsage | undefined, nam
       score: Math.round(score * 100) / 100,
       sameName,
       apps: e.apps,
-      active: insts.some((i) => i.enabled),
+      active: insts.some(isLoaded),
       ...(c ? { sessions: c.n, lastUse: c.last } : {})
     })
   }

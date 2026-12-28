@@ -1,5 +1,5 @@
 import { CODEX_BUNDLED_OFF, CODEX_SKILL_OFF, type AppId, type Instance, type McpProfileResult, type TokenWeight } from '@shared/types'
-import { tokensFor } from '@shared/budget'
+import { shadowText, tokensFor } from '@shared/budget'
 import { locale, tr } from '@shared/i18n'
 
 // Il conto del contesto e l'uso delle skill stanno in @shared/budget (li usa anche il motore delle regole nel main).
@@ -14,6 +14,7 @@ export function reasonText(r: string | undefined): string | undefined {
 
 /** «Attivo» di un'istanza: per un override di progetto, il valore che imposta. */
 export function activeText(i: Instance): string {
+  if (i.enabled && i.shadowedBy) return shadowText(i.shadowedBy)
   const reason = reasonText(i.disabledReason)
   const value = i.override === 'partial' ? tr('non indicato', 'not set') : i.override === 'on' || (!i.override && i.enabled) ? tr('sì', 'yes') : 'no'
   return !i.enabled && reason ? `${value} — ${reason}` : value

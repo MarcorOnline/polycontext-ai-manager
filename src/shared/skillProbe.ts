@@ -26,7 +26,7 @@ export interface SkillMatrix {
 
 function qualifiedName(inst: Instance): string {
   const plugin = inst.source === 'claude.ai' ? 'anthropic-skills'
-    : inst.source?.startsWith('plugin:') ? inst.source.slice(7).split('@')[0] : undefined
+    : inst.source?.startsWith('plugin:') ? inst.pluginName ?? inst.source.slice(7).split('@')[0] : undefined
   return plugin && !inst.name.toLowerCase().startsWith(plugin.toLowerCase() + ':') ? plugin + ':' + inst.name : inst.name
 }
 

@@ -4,7 +4,7 @@ import { APP_LABELS, type AppId, type Instance, type Inventory, type McpProfileR
 import type { Ctx } from '../App'
 import { AskButton } from '../copilot/AskButton'
 import { askMcpError } from '../copilot/prompts'
-import { fmtTokens, isFault, locMap, relTime, serverStart } from '../lib/model'
+import { fmtTokens, isFault, isLoaded, locMap, relTime, serverStart, shadowText } from '../lib/model'
 import { ClaudeServerRows, ClaudeState, Connectors, useClaudeMcp } from './ClaudeMcpStatus'
 import { shortPath } from './InventoryView'
 
@@ -46,11 +46,11 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
       if (i.kind !== 'mcp' || !i.mcpConfigHash || i.override) continue
       const s = m.get(i.mcpConfigHash) ?? { hash: i.mcpConfigHash, name: i.name, insts: [], apps: [], enabled: false, local: i.mcp?.transport === 'stdio', where: [] }
       s.insts.push(i)
-      s.enabled ||= i.enabled
+      s.enabled ||= isLoaded(i)
       const l = locs.get(i.locationId)
       const w = l?.level === 'project' ? (l.project?.split(/[\\/]/).pop() ?? tr('progetto', 'project')) : l?.level === 'machine' ? tr('macchina', 'machine') : tr('utente', 'user')
       if (!s.where.includes(w)) s.where.push(w)
-      if (i.enabled) for (const a of locs.get(i.locationId)?.consumers ?? []) if (!s.apps.includes(a)) s.apps.push(a)
+      if (isLoaded(i)) for (const a of locs.get(i.locationId)?.consumers ?? []) if (!s.apps.includes(a)) s.apps.push(a)
       m.set(i.mcpConfigHash, s)
     }
     return [...m.values()]
@@ -155,6 +155,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
               const running = ctx.running.has(s.hash)
               const isOpen = open === s.hash
               const def = s.insts[0].mcp!
+              const shadow = s.insts.find((i) => i.enabled)?.shadowedBy
               const targets = claude.targets(s.insts)
               const live = targets.map((t) => claude.states.get(t.inst.id)).find((x) => x)
               return (
@@ -162,7 +163,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                   <tr className={isOpen ? 'trow open' : 'trow'} onClick={() => setOpen(isOpen ? undefined : s.hash)}>
                     <td className="name">
                       <span className="caret">{isOpen ? '▾' : '▸'}</span> {s.name}
-                      {!s.enabled && <span className="tag ro">{tr('disattivato', 'disabled')}</span>}
+                      {!s.enabled && <span className="tag ro">{shadow ? shadowText(shadow) : tr('disattivato', 'disabled')}</span>}
                       <div className="muted small">{s.where.slice(0, 3).join(', ') + (s.where.length > 3 ? ` +${s.where.length - 3}` : '')}</div>
                     </td>
                     <td>

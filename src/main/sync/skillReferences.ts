@@ -4,7 +4,7 @@ import { parse as parseToml } from 'smol-toml'
 import { parse as parseYaml } from 'yaml'
 import { promises as fs } from 'node:fs'
 import { tr } from '@shared/i18n'
-import { appBudget } from '@shared/budget'
+import { appBudget, claudePluginState, claudePluginStates, shadowText } from '@shared/budget'
 import { isBlueprints } from '@shared/inventorySets'
 import { skillMatrix } from '@shared/skillProbe'
 import type { BridgeTarget, Instance, McpProfileResult, SkillProbeResult } from '@shared/types'
@@ -132,8 +132,12 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
   const locals = new Set<string>()
   const effective = sources.flatMap(a => appBudget(inv, new Map(), a, repo).items)
   const enabled = new Set(effective.map(({ inst }) => inst.source))
+  const claudePlugins = claudePluginStates(inv, 'claude', repo)
   const inactive = new Set(inv.instances.filter(i => i.synced && i.source?.startsWith('plugin:') &&
-    locs.get(i.locationId)?.consumers.includes('claude') && !enabled.has(i.source)).map(i => i.source!.slice(7)))
+    locs.get(i.locationId)?.consumers.includes('claude') && !enabled.has(i.source)).map(i => {
+      const by = claudePluginState(claudePlugins, i, locs.get(i.locationId))?.shadowedBy
+      return i.source!.slice(7) + (by ? ' (' + shadowText(by) + ')' : '')
+    }))
   if (app !== 'claude' && !remove && !only && inactive.size) warnings.push(tr(
     'Plugin sincronizzati inattivi in Claude per questa repo. Controlla Progetti · ',
     'Inactive synced plugins in Claude for this repository. Check Projects · ') + [...inactive].join(', '))
