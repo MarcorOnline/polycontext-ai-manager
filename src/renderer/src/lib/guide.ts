@@ -5,8 +5,8 @@ import { activeServers } from './probe'
 /** Solo dati locali. Ogni configurazione MCP attiva conta una volta, anche se condivisa fra app. */
 export function guideFindings(inv: Inventory, profiles: ProfileMap, running: Set<string>, signal?: CopilotSignal | null) {
   const skills = inv.entities.filter((e) => e.kind === 'skill')
-  const variants = skills.filter((e) => e.status === 'divergent').map((e) => e.name)
-  const copies = skills.filter((e) => e.status === 'duplicate').map((e) => e.name)
+  const variants = skills.filter((e) => !e.ignored && e.status === 'divergent').map((e) => e.name)
+  const copies = skills.filter((e) => !e.ignored && e.status === 'duplicate').map((e) => e.name)
   const servers = activeServers(inv)
   const failed: string[] = []
   const pending: string[] = []

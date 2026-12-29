@@ -1,27 +1,28 @@
-// La Console generale: un comando alla volta, scritto dall'utente o preparato da Poly, sempre con una conferma.
+// I comandi che Poly scrive in un blocco di codice e l'utente esegue dalla chat, uno alla volta e sempre con una conferma.
 import { tr } from './i18n'
 import { OUTPUT_NOTE, SHELL_NAME, type ScriptShell } from './script'
 
-export const CONSOLE_MINUTES = [1, 5, 15, 30] as const
+/** Tempo massimo di un comando. */
+export const RUN_MINUTES = 5
 
-/** Da dove arriva il testo: 'poly' da un blocco di codice della chat, 'poly-outside' se quella chat ha letto contenuti da fuori. */
+/** 'poly-outside' se la chat che ha scritto il comando ha letto contenuti da fuori. */
 export type ConsoleOrigin = 'poly' | 'poly-outside'
 
 export interface ConsoleRequest {
   shell: ScriptShell
   command: string
   cwd: string
-  minutes: number
-  from?: ConsoleOrigin
+  from: ConsoleOrigin
 }
 
 export interface ConsoleRun {
   id: string
+  /** La risposta della chat che contiene il blocco. */
+  chatItem: string
   shell: ScriptShell
   /** Con i segreti mascherati, come l'uscita. */
   command: string
   cwd: string
-  minutes: number
   startedAt: string
   endedAt?: string
   status: 'running' | 'done' | 'stopped' | 'timeout' | 'error'
@@ -30,14 +31,6 @@ export interface ConsoleRun {
   out: string
   /** Le prime righe sono state tolte: si tiene la fine. */
   cut: boolean
-}
-
-export interface ConsoleState {
-  /** Le shell trovate su questo computer. */
-  shells: ScriptShell[]
-  home: string
-  /** Dal più recente. Solo in memoria: chiusa l'app non restano. */
-  runs: ConsoleRun[]
 }
 
 /** I caratteri invisibili o che cambiano il verso del testo, resi visibili: un comando non deve sembrare un altro. */
@@ -49,17 +42,17 @@ export function visibleText(s: string): string {
 
 const TAIL = 8000
 
-/** «Chiedi a Poly» su un comando finito: la richiesta con la fine dell'uscita, già mascherata. */
+/** Il messaggio per Poly dopo un comando finito, con la fine dell'uscita già mascherata. */
 export function consolePrompt(run: ConsoleRun): string {
   const text = run.out.trimEnd()
   const out = (text.length > TAIL ? `…\n${text.slice(text.indexOf('\n', text.length - TAIL) + 1 || text.length - TAIL)}` : text).replace(/```/g, "'''")
   const how =
     run.status === 'stopped' ? tr('l’ho fermato io', 'I stopped it')
-      : run.status === 'timeout' ? tr(`fermato dopo ${run.minutes} minuti`, `stopped after ${run.minutes} minutes`)
+      : run.status === 'timeout' ? tr(`fermato dopo ${RUN_MINUTES} minuti`, `stopped after ${RUN_MINUTES} minutes`)
         : run.status === 'error' ? tr('non è partito', 'it didn’t start')
           : tr(`codice di uscita ${run.code ?? '?'}`, `exit code ${run.code ?? '?'}`)
   return [
-    tr(`Ho eseguito questo comando nella Console (${SHELL_NAME[run.shell]}, ${how}). Cosa dice l’uscita, e cosa faccio adesso?`, `I ran this command in the Console (${SHELL_NAME[run.shell]}, ${how}). What does the output say, and what should I do next?`),
+    tr(`Ho eseguito questo comando (${SHELL_NAME[run.shell]}, ${how}). Cosa dice l’uscita, e cosa faccio adesso?`, `I ran this command (${SHELL_NAME[run.shell]}, ${how}). What does the output say, and what should I do next?`),
     `\`\`\`${run.shell} cwd=${run.cwd}\n${run.command.replace(/```/g, "'''")}\n\`\`\``,
     `${OUTPUT_NOTE()}\n\`\`\`\n${out || tr('(nessuna uscita)', '(no output)')}\n\`\`\``
   ].join('\n\n')

@@ -1,5 +1,6 @@
+import { OUTPUT_NOTE } from '@shared/script'
 import type { Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import type { CopilotPlanRequest, CopilotSetupTool, SyncPlan } from '@shared/types'
+import type { CopilotChoiceOption, CopilotPlanRequest, CopilotSetupTool, SyncPlan } from '@shared/types'
 import type { CopilotDeps } from './chat'
 
 /**
@@ -158,11 +159,24 @@ const AUTO_ANSWER = [
   'Era un piano a basso rischio e l’applicazione automatica è accesa, quindi non ti ho chiesto conferma. Se non ti va bene, **Annulla** nella chat rimette il valore di prima.'
 ].join('\n')
 
+const CHOICE_QUESTION = 'Quale versione di pdf tengo?'
+const CHOICE_OPTIONS: CopilotChoiceOption[] = [
+  {
+    id: 'o1', title: 'Tieni quella di Claude', effect: 'Va nell’archivio e Codex usa la stessa copia.', risk: 'Si perdono le due righe aggiunte nella copia di Codex (restano nel backup).',
+    recommended: true, action: { type: 'plan', plans: [{ title: PLAN_TITLE, request: PLAN_REQUEST }] }
+  },
+  { id: 'o2', title: 'Ignora la differenza', effect: 'Le due versioni restano e non vengono più segnalate.', action: { type: 'ignore', items: [{ key: 'skill:pdf', print: 'finta' }], reason: 'le due app usano strumenti diversi' } },
+  { id: 'o3', title: 'Lascia com’è', effect: 'Non cambia nulla, la segnalazione resta.', action: { type: 'none' } },
+  { id: 'o4', title: 'Mostrami le differenze', effect: 'Poly confronta le due copie riga per riga.', action: { type: 'reply', text: 'Mostrami le differenze fra le due copie di pdf' } }
+]
+const CHOICE_ANSWER = 'Le due copie di `pdf` hanno le stesse istruzioni, ma quella di Codex ha due righe in più. Scegli tu nella scheda.'
+
+type AddChoice = (question: string, options: CopilotChoiceOption[]) => void
 type AddPlan = (title: string, req: CopilotPlanRequest, plan: SyncPlan) => unknown
 
 type AskSetup = (tool: CopilotSetupTool) => void
 
-const fakeQuery = (addPlan?: AddPlan, askSetup?: AskSetup) => ({ prompt }: { prompt: AsyncIterable<SDKUserMessage> | string }): Query => {
+const fakeQuery = (addPlan?: AddPlan, askSetup?: AskSetup, addChoice?: AddChoice) => ({ prompt }: { prompt: AsyncIterable<SDKUserMessage> | string }): Query => {
   let closed = false
   const session = 'fake-session-0001'
   async function* run(): AsyncGenerator<SDKMessage> {
@@ -173,10 +187,21 @@ const fakeQuery = (addPlan?: AddPlan, askSetup?: AskSetup) => ({ prompt }: { pro
       const said = typeof content === 'string' ? content : JSON.stringify(content)
       const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
       // Uno screenshot incollato: il finto risponde e basta, senza piano.
-      if (Array.isArray(content) && content.some((c) => c.type === 'image')) {
+      const output = said.includes(OUTPUT_NOTE())
+      if (output || (Array.isArray(content) && content.some((c) => c.type === 'image'))) {
         yield { type: 'system', subtype: 'init', session_id: session, model: 'claude-opus-5-5' } as unknown as SDKMessage
         await wait(150)
-        yield { type: 'assistant', uuid: 'i1', parent_tool_use_id: null, message: { id: 'mi', content: [{ type: 'text', text: IMAGE_ANSWER }] } } as unknown as SDKMessage
+        yield { type: 'assistant', uuid: 'i1', parent_tool_use_id: null, message: { id: 'mi', content: [{ type: 'text', text: output ? 'La cartella occupa circa **1,8 MiB**.' : IMAGE_ANSWER }] } } as unknown as SDKMessage
+        yield { type: 'result', subtype: 'success' } as unknown as SDKMessage
+        continue
+      }
+      if (/due versioni di pdf|two versions of pdf/i.test(said)) {
+        yield { type: 'system', subtype: 'init', session_id: session, model: 'claude-opus-5-5' } as unknown as SDKMessage
+        await wait(150)
+        yield { type: 'assistant', uuid: 'c1', parent_tool_use_id: null, message: { id: 'mc1', content: [{ type: 'tool_use', id: 'tool-c', name: 'mcp__polycontext__proponi_scelta', input: { domanda: CHOICE_QUESTION } }] } } as unknown as SDKMessage
+        addChoice?.(CHOICE_QUESTION, CHOICE_OPTIONS)
+        yield { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'tool-c', content: '{"scheda": "nella chat, da decidere"}' }] } } as unknown as SDKMessage
+        yield { type: 'assistant', uuid: 'c2', parent_tool_use_id: null, message: { id: 'mc2', content: [{ type: 'text', text: CHOICE_ANSWER }] } } as unknown as SDKMessage
         yield { type: 'result', subtype: 'success' } as unknown as SDKMessage
         continue
       }
@@ -241,14 +266,14 @@ const fakeQuery = (addPlan?: AddPlan, askSetup?: AskSetup) => ({ prompt }: { pro
   }) as unknown as Query
 }
 
-/** addPlan: la scheda del piano finto nella chat (service.copilot.addPlan). */
-export function fakeCopilot(addPlan?: AddPlan, askSetup?: AskSetup): Partial<CopilotDeps> {
+/** addPlan e addChoice: le schede finte nella chat (service.copilot). */
+export function fakeCopilot(addPlan?: AddPlan, askSetup?: AskSetup, addChoice?: AddChoice): Partial<CopilotDeps> {
   return {
     makePlan: async () => fakePlan(),
     probe: async () => ({ path: 'claude (finto)', version: '2.1.341', loggedIn: true }),
     // Niente processi nemmeno per Codex: in sviluppo con il motore finto risulta non installato.
     codex: { probe: async () => null },
-    runQuery: fakeQuery(addPlan, askSetup) as CopilotDeps['runQuery'],
+    runQuery: fakeQuery(addPlan, askSetup, addChoice) as CopilotDeps['runQuery'],
     // Niente installazioni vere: la richiesta di SkillSpector risulta non riuscita.
     installTool: async () => {
       throw new Error('motore finto: niente installazioni')
@@ -261,8 +286,11 @@ export function fakeCopilot(addPlan?: AddPlan, askSetup?: AskSetup): Partial<Cop
       return { applied: ids.length, skipped: [], failed: [], backupId: '20261216-104512-k3f9', committed: false }
     },
     undoPlan: async () => ({ applied: 1, skipped: [], failed: [], backupId: '20261216-104530-p2x7', committed: false }),
+    ignoreStatus: async () => undefined,
+    restoreStatus: async () => undefined,
     // Il tasto Esegui: niente finestra di conferma e niente processi, un'uscita scritta qui.
-    confirmScript: async () => true,
-    execScript: async () => ({ code: 0, out: '1843,27\n', err: '', timedOut: false })
+    runCommand: async (req, chatItem) => ({
+      ...req, chatItem, id: 'fake', startedAt: new Date().toISOString(), status: 'done', code: 0, out: '1843,27\n', cut: false
+    })
   }
 }

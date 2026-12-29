@@ -143,6 +143,11 @@ export interface Entity {
   kind: ItemKind
   name: string
   status: EntityStatus
+  /**
+   * Divergente o duplicato che l'utente ha scelto di ignorare: resta nell'elenco, fuori da contatori, filtri e domande.
+   * C'è solo finché stato, posizioni e contenuti sono quelli di quando l'ha deciso.
+   */
+  ignored?: { reason: string; at: string }
   apps: AppId[]
   instanceIds: string[]
   /** Peso massimo fra le istanze attive (MCP: dal profiler, se disponibile). */
@@ -990,7 +995,7 @@ export interface CopilotModel {
 /** Una riga della conversazione. Un evento con lo stesso id sostituisce la riga. */
 export type CopilotItem =
   /** images: nomi dei file in userData/copilot/images (screenshot incollati), letti con copilotImage. */
-  | { id: string; kind: 'user'; text: string; at: string; images?: string[] }
+  | { id: string; kind: 'user'; text: string; at: string; images?: string[]; consoleOutput?: boolean }
   /** Testo di Claude in markdown; cresce mentre arriva (done: false). */
   | { id: string; kind: 'assistant'; text: string; done: boolean; at: string }
   /** Uno strumento usato da Claude: summary è una riga leggibile. */
@@ -1007,6 +1012,42 @@ export type CopilotItem =
   | { id: string; kind: 'setup'; tool: CopilotSetupTool; status: 'ask' | 'running' | 'done' | 'error' | 'skipped'; text?: string; at: string; reported?: boolean }
   /** Accesso nel browser a un server MCP di Claude: parte solo con il clic dell'utente. where: host del server. */
   | { id: string; kind: 'mcp-login'; instance: string; server: string; project?: string; where: string; status: 'ask' | 'running' | 'done' | 'error' | 'skipped'; text?: string; at: string; reported?: boolean }
+  /** Più interventi possibili: l'utente ne sceglie uno con un clic (proponi_scelta, proponi_esclusione). */
+  | ({ id: string; kind: 'choice'; at: string } & CopilotChoice)
+
+/**
+ * Cosa fa un'opzione al clic. plan apre le anteprime nella chat, senza applicarle; ignore ignora le segnalazioni di stato
+ * (print: impronta della situazione vista da Poly); none lascia tutto com'è; reply manda a Poly il testo.
+ */
+export type CopilotChoiceAction =
+  | { type: 'plan'; plans: { title: string; request: CopilotPlanRequest }[] }
+  | { type: 'ignore'; items: { key: string; print: string }[]; reason: string }
+  | { type: 'none' }
+  | { type: 'reply'; text: string }
+
+export interface CopilotChoiceOption {
+  id: string
+  title: string
+  /** Una frase: cosa cambia scegliendola. */
+  effect: string
+  risk?: string
+  /** Al massimo una per scheda, sempre la prima. */
+  recommended?: boolean
+  action: CopilotChoiceAction
+}
+
+export interface CopilotChoice {
+  question: string
+  options: CopilotChoiceOption[]
+  /** ask: da decidere; done: scelta (chosen); skipped: l'utente risponde scrivendo, ma può ancora scegliere. */
+  status: 'ask' | 'done' | 'skipped'
+  chosen?: string
+  /** Perché l'ultimo clic non è riuscito: la scheda resta aperta. */
+  error?: string
+  /** L'esclusione scelta è stata annullata dopo che Poly l'aveva saputo. */
+  undone?: boolean
+  reported?: boolean
+}
 
 /** I programmi che il copilota chiede di installare: SkillSpector e la trascrizione dei video (whisper-ctranslate2). */
 export type CopilotSetupTool = 'skillspector' | 'whisper'

@@ -9,6 +9,7 @@ import type {
   SpectorResult,
   SkillTargetId,
   AppId,
+  CopilotChoiceOption,
   CopilotPlanRequest,
   Entity,
   Instance,
@@ -28,6 +29,7 @@ import type {
   TokenWeight
 } from '@shared/types'
 import { normalize, readJson, readText } from '../core/fsutil'
+import { canIgnoreStatus, statusPrint } from '../core/ignored'
 import { maskSecrets } from '../core/secrets'
 import { ConfigPathError, configRoots, readConfig, type ConfigScope } from '../sync/configFiles'
 import { DocEditError } from '../sync/docEdit'
@@ -75,6 +77,11 @@ export interface CopilotSource {
    * è a basso rischio (applied); altrimenti notAuto dice perché no, con l'impostazione accesa.
    */
   propose(title: string, req: CopilotPlanRequest, requested: boolean): Promise<ProposeResult>
+  /**
+   * Scheda di scelta: preview crea l'anteprima di un piano senza mostrarla, per sapere se l'opzione si può fare;
+   * ask mette la scheda nella chat, e decide l'utente con un clic.
+   */
+  choice?: { preview(req: CopilotPlanRequest): Promise<SyncPlan>; ask(question: string, options: CopilotChoiceOption[]): void }
   /**
    * Server MCP in Claude Code. list chiede sempre il consenso all'utente, check solo per i server locali (possono partire);
    * askLogin mette nella chat la scheda con il pulsante Accedi, senza aprire nulla.
@@ -298,6 +305,7 @@ function row(inv: Inventory, e: Entity, byId: Map<string, Instance>) {
     nome: e.name,
     nativo: !!e.native,
     stato: e.status,
+    ...(e.ignored ? { segnalazioneIgnorata: { motivo: e.ignored.reason, data: e.ignored.at } } : {}),
     app: e.apps,
     attivo: insts.some(isLoaded),
     ...nonCaricato(insts),
@@ -367,7 +375,13 @@ async function scoutRow(src: CopilotSource, s: ScoutSkill) {
   }
 }
 
+/** Tutti gli strumenti: quelli di lettura e di proposta, più le schede di scelta che riusano le proposte. */
 export function copilotTools(src: CopilotSource): CopilotTool[] {
+  const tools = baseTools(src)
+  return [...tools, ...choiceTools(src, tools.filter((t) => t.name.startsWith('proponi_')).map((t) => t.name))]
+}
+
+function baseTools(src: CopilotSource): CopilotTool[] {
   const planFields = {
     titolo: planTitle(),
     richiestaEsplicita: z.boolean().optional().describe('Usa true solo se l’utente ha chiesto di eseguire questa modifica specifica. Per suggerimenti, analisi e anteprime ometti o usa false.')
@@ -382,7 +396,8 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
       input: {},
       async run() {
         const inv = needInventory(src)
-        const count = (f: (e: Entity) => string) => inv.entities.reduce<Record<string, number>>((m, e) => ((m[f(e)] = (m[f(e)] ?? 0) + 1), m), {})
+        const count = (f: (e: Entity) => string, list = inv.entities) => list.reduce<Record<string, number>>((m, e) => ((m[f(e)] = (m[f(e)] ?? 0) + 1), m), {})
+        const ignored = inv.entities.filter((e) => e.ignored)
         const byId = new Map(inv.instances.map((i) => [i.id, i]))
         const profiles = new Map(src.profiles().map((p) => [p.configHash, p]))
         const usage = await src.skillUsage().catch(() => undefined)
@@ -397,7 +412,10 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
           nativi: nativeItems(src),
           scansione: inv.scannedAt,
           elementiPerTipo: count((e) => e.kind),
-          elementiPerStato: count((e) => e.status),
+          elementiPerStato: count((e) => e.status, inv.entities.filter((e) => !e.ignored)),
+          ...(ignored.length && {
+            segnalazioniIgnorate: { ...count((e) => e.status, ignored), nota: 'Divergenti e duplicati che l’utente ha scelto di ignorare: fuori da elementiPerStato. Non riproporli; si leggono con elenca_elementi e ignorati true.' }
+          }),
           progetti: inv.projects.map((p) => (p.isGit ? p.path : `${p.path} (senza git)`)),
           piùPesanti: heavy,
           contestoMisurato: presentApps(inv).flatMap((app) => {
@@ -418,7 +436,8 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         tipo: z.enum(KINDS).optional(),
         app: z.enum(APPS).optional().describe('claude, codex, orca-claude, orca-codex; opencode, cursor, copilot, antigravity se installati (in sola lettura: PolyContext non ci scrive)'),
         progetto: z.string().optional().describe('percorso di un progetto, come in panoramica'),
-        stato: z.enum(['ok', 'linked', 'duplicate', 'divergent']).optional(),
+        stato: z.enum(['ok', 'linked', 'duplicate', 'divergent']).optional().describe('duplicate e divergent senza le segnalazioni che l’utente ha scelto di ignorare'),
+        ignorati: z.boolean().optional().describe('solo le segnalazioni ignorate dall’utente, con motivo e data'),
         cerca: z.string().optional().describe('testo nel nome o nella descrizione'),
         limite: z.number().int().min(1).max(500).optional().describe('massimo di righe, default 100')
       },
@@ -430,7 +449,8 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         const list = inv.entities.filter((e) => {
           if (a.tipo && e.kind !== (a.tipo as ItemKind)) return false
           if (a.app && !e.apps.includes(a.app as AppId)) return false
-          if (a.stato && e.status !== a.stato) return false
+          if (a.ignorati === true && !e.ignored) return false
+          if (a.stato && (e.status !== a.stato || (e.ignored && a.ignorati !== true))) return false
           const insts = e.instanceIds.map((id) => byId.get(id)).filter((x): x is Instance => !!x)
           if (project && !insts.some((i) => inside(i.path, project))) return false
           if (q && !e.name.toLowerCase().includes(q) && !insts.some((i) => i.description?.toLowerCase().includes(q))) return false
@@ -438,12 +458,14 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
         })
         const limit = typeof a.limite === 'number' ? a.limite : 100
         // I connettori non hanno una definizione locale: fuori dall'elenco si crederebbe che non ci siano.
-        const connectors = (!a.tipo || a.tipo === 'mcp') && !project && !a.stato
+        const connectors = (!a.tipo || a.tipo === 'mcp') && !project && !a.stato && a.ignorati !== true
           ? (inv.connectors ?? []).filter((c) => (!a.app || c.apps.includes(a.app as AppId)) && (!q || c.name.toLowerCase().includes(q)))
           : []
+        const hidden = a.stato && a.ignorati !== true ? inv.entities.filter((e) => e.ignored && e.status === a.stato).length : 0
         return {
           totale: list.length,
           ...(list.length > limit ? { mostrati: limit } : {}),
+          ...(hidden ? { ignorati: `${hidden} con questo stato, esclusi perché l’utente ha scelto di ignorarli` } : {}),
           elementi: list.slice(0, limit).map((e) => row(inv, e, byId)),
           ...(connectors.length && {
             connettori: connectors.map((c) => ({ nome: c.name, app: c.apps, stato: c.state === 'seen' ? 'già collegato in passato' : c.state === 'off' ? 'spento nelle impostazioni di Claude' : 'chiede l’accesso' })),
@@ -1174,6 +1196,153 @@ export function copilotTools(src: CopilotSource): CopilotTool[] {
       input: { ...planFields },
       async run(a) {
         return planReply(await propose(a, { kind: 'realign' }))
+      }
+    }
+  ]
+}
+
+// ---------------- Schede di scelta ----------------
+
+interface OptionInput {
+  titolo: string
+  effetto: string
+  rischio?: string
+  consigliata?: boolean
+  azione: 'plan' | 'ignore' | 'none' | 'reply'
+  piani?: { strumento: string; argomenti: Record<string, unknown> }[]
+  chiavi?: string[]
+  motivo?: string
+  risposta?: string
+}
+
+/** Il campo che serve a ogni azione: gli altri sono un errore, così l'opzione fa solo quello che dice. */
+const ACTION_FIELDS: Record<OptionInput['azione'], (keyof OptionInput)[]> = { plan: ['piani'], ignore: ['chiavi', 'motivo'], none: [], reply: ['risposta'] }
+
+/** La richiesta di piano che farebbe uno strumento proponi_*, con gli stessi controlli, senza mettere nulla nella chat. */
+async function planRequest(src: CopilotSource, name: string, args: Record<string, unknown>, what: string): Promise<{ title: string; request: CopilotPlanRequest }> {
+  let got: { title: string; request: CopilotPlanRequest } | undefined
+  const tool = baseTools({
+    ...src,
+    propose: async (title, request) => {
+      got = { title, request }
+      return { plan: { id: '', kind: 'edit', createdAt: '', actions: [], warnings: [] } }
+    }
+  }).find((t) => t.name === name)
+  if (!tool) throw new ToolError(tr(`${what}: ${name} non è uno strumento proponi_*.`, `${what}: ${name} is not a proponi_* tool.`))
+  const parsed = z.strictObject(tool.input).safeParse(args)
+  if (!parsed.success)
+    throw new ToolError(`${what}: ${name}: ${parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || 'argomenti'}: ${i.message}`).join('; ')}`)
+  await tool.run(parsed.data)
+  if (!got) throw new ToolError(tr(`${what}: ${name} con questi argomenti non prepara nessun piano.`, `${what}: ${name} prepares no plan with these arguments.`))
+  return got
+}
+
+/** Le segnalazioni da ignorare, con l'impronta della situazione che Poly ha letto. */
+function ignoreItems(inv: Inventory, keys: string[], what: string) {
+  return [...new Set(keys)].map((key) => {
+    const e = inv.entities.find((x) => x.key.toLowerCase() === key.toLowerCase())
+    if (!e) throw new ToolError(tr(`${what}: elemento "${key}" non trovato: usa elenca_elementi per le chiavi.`, `${what}: item "${key}" not found: use elenca_elementi for the keys.`))
+    if (!canIgnoreStatus(e)) throw new ToolError(tr(`${what}: "${e.key}" è ${e.status}: si ignorano solo divergent e duplicate.`, `${what}: "${e.key}" is ${e.status}: only divergent and duplicate can be ignored.`))
+    if (e.ignored) throw new ToolError(tr(`${what}: "${e.key}" è già ignorato dall'utente.`, `${what}: "${e.key}" is already ignored by the user.`))
+    return { key: e.key, print: statusPrint(inv, e) }
+  })
+}
+
+function needChoice(src: CopilotSource) {
+  if (!src.choice) throw new ToolError(tr('Le schede di scelta non sono disponibili.', 'Choice cards are not available.'))
+  return src.choice
+}
+
+const CHOICE_NOTE = 'La scheda è nella chat e decide l’utente con un clic: chiudi il turno senza ripetere le opzioni e senza preparare gli stessi piani con altri proponi_*. L’esito arriva con il suo prossimo messaggio.'
+
+function choiceTools(src: CopilotSource, planTools: string[]): CopilotTool[] {
+  const lang = () => tr('in italiano', 'in inglese (English)')
+  return [
+    {
+      name: 'proponi_scelta',
+      description: [
+        "Mette nella chat una scheda con 2-5 opzioni: l'utente decide con un clic, senza scrivere. Usala quando gli interventi possibili sono due o più, in alternativa fra loro. Con una sola soluzione chiara prepara direttamente il piano.",
+        "Azioni: plan apre le anteprime di uno o più piani, che l'utente poi applica (piani: strumento è uno degli altri proponi_*, argomenti quelli che gli passeresti, titolo compreso); ignore ignora la segnalazione di elementi divergent o duplicate, per i falsi positivi e le eccezioni volute (chiavi e motivo); none lascia tutto com'è; reply ti manda la risposta scelta (risposta; assente: il titolo), quando prima di un piano ti serve sapere una cosa.",
+        "Ogni opzione dice l'effetto in una frase e, se c'è, il rischio. Al massimo una consigliata, che compare per prima. Le anteprime si provano subito: un'opzione che non si può fare è un errore e la scheda non compare."
+      ].join(' '),
+      input: {
+        domanda: z.string().min(5).max(300).describe(`la decisione da prendere, ${lang()}`),
+        opzioni: z
+          .array(
+            z.object({
+              titolo: z.string().min(2).max(80).describe(`${lang()}, comincia con il verbo (es. "Tieni la versione di Claude")`),
+              effetto: z.string().min(3).max(240).describe(`una frase, ${lang()}: cosa cambia scegliendola`),
+              rischio: z.string().min(3).max(240).optional().describe('solo se c’è: cosa si può perdere o rompere'),
+              consigliata: z.boolean().optional(),
+              azione: z.enum(['plan', 'ignore', 'none', 'reply']),
+              piani: z.array(z.object({ strumento: z.enum(planTools as [string, ...string[]]), argomenti: z.record(z.string(), z.unknown()) })).min(1).max(5).optional().describe('solo plan'),
+              chiavi: z.array(z.string().min(1)).min(1).max(20).optional().describe('solo ignore: chiavi tipo:nome'),
+              motivo: z.string().min(3).max(300).optional().describe(`solo ignore, ${lang()}: perché la segnalazione non è un problema`),
+              risposta: z.string().min(1).max(1000).optional().describe('solo reply: il messaggio che ricevi se la sceglie, scritto come se parlasse l’utente')
+            })
+          )
+          .min(2)
+          .max(5)
+      },
+      async run(a) {
+        const choice = needChoice(src)
+        const list = a.opzioni as OptionInput[]
+        if (list.length < 2 || list.length > 5) throw new ToolError(tr('Servono da 2 a 5 opzioni.', 'Between 2 and 5 options are required.'))
+        if (list.filter((o) => o.consigliata).length > 1) throw new ToolError(tr('Al massimo un’opzione consigliata.', 'At most one recommended option.'))
+        if (new Set(list.map((o) => o.titolo.trim().toLowerCase())).size < list.length) throw new ToolError(tr('Due opzioni hanno lo stesso titolo.', 'Two options have the same title.'))
+        const options: CopilotChoiceOption[] = []
+        const previews: Record<string, unknown>[] = []
+        for (const [k, o] of list.entries()) {
+          const what = `opzioni[${k}] (${o.azione})`
+          const extra = (['piani', 'chiavi', 'motivo', 'risposta'] as const).filter((f) => o[f] !== undefined && !ACTION_FIELDS[o.azione].includes(f))
+          if (extra.length) throw new ToolError(tr(`${what}: ${extra.join(', ')} non vale per questa azione.`, `${what}: ${extra.join(', ')} does not apply to this action.`))
+          let action: CopilotChoiceOption['action']
+          if (o.azione === 'plan') {
+            if (!o.piani?.length) throw new ToolError(tr(`${what}: manca piani.`, `${what}: piani is missing.`))
+            const plans: { title: string; request: CopilotPlanRequest }[] = []
+            for (const p of o.piani) {
+              const r = await planRequest(src, p.strumento, p.argomenti, what)
+              const plan = await choice.preview(r.request)
+              if (!plan.actions.length) throw new ToolError([tr(`${what}: «${r.title}» non ha nessuna operazione da fare.`, `${what}: “${r.title}” has no operations to run.`), ...plan.warnings].join(' '))
+              plans.push(r)
+              previews.push({ opzione: o.titolo, piano: r.title, operazioni: plan.actions.slice(0, 15).map((x) => x.detail), ...(plan.warnings.length ? { avvisi: plan.warnings } : {}) })
+            }
+            action = { type: 'plan', plans }
+          } else if (o.azione === 'ignore') {
+            if (!o.chiavi?.length || !o.motivo?.trim()) throw new ToolError(tr(`${what}: servono chiavi e motivo.`, `${what}: chiavi and motivo are required.`))
+            action = { type: 'ignore', items: ignoreItems(needInventory(src), o.chiavi, what), reason: maskSecrets(o.motivo.trim(), []) }
+          } else if (o.azione === 'reply') action = { type: 'reply', text: (o.risposta ?? o.titolo).trim() }
+          else action = { type: 'none' }
+          options.push({ id: `o${k + 1}`, title: o.titolo.trim(), effect: o.effetto.trim(), ...(o.rischio ? { risk: o.rischio.trim() } : {}), ...(o.consigliata ? { recommended: true } : {}), action })
+        }
+        options.sort((x, y) => Number(!!y.recommended) - Number(!!x.recommended))
+        choice.ask(String(a.domanda).trim(), options)
+        return { scheda: 'nella chat, da decidere', ...(previews.length ? { anteprime: previews } : {}), nota: CHOICE_NOTE }
+      }
+    },
+    {
+      name: 'proponi_esclusione',
+      description:
+        "Propone di ignorare la segnalazione di uno o più elementi divergent o duplicate, quando hai verificato che è un falso positivo o un'eccezione voluta. Mette nella chat una scheda con il motivo e l'utente conferma o la lascia: senza il suo clic non si ignora nulla. Ignorata, esce da contatori, filtri e domande e torna da sola se cambiano stato, posizioni o contenuti. Se ci sono anche altri interventi possibili usa proponi_scelta con un'opzione ignore.",
+      input: {
+        chiavi: z.array(z.string().min(1)).min(1).max(20).describe('chiavi tipo:nome, con lo stesso motivo'),
+        motivo: z.string().min(3).max(300).describe(`${lang()}: perché non è un problema`)
+      },
+      async run(a) {
+        const choice = needChoice(src)
+        const items = ignoreItems(needInventory(src), a.chiavi as string[], 'chiavi')
+        const names = items.map((x) => x.key.replace(/^[^:]*:/, '')).join(', ')
+        choice.ask(items.length === 1 ? tr(`Ignorare la segnalazione su «${names}»?`, `Ignore the report about “${names}”?`) : tr(`Ignorare le segnalazioni su ${names}?`, `Ignore the reports about ${names}?`), [
+          {
+            id: 'o1',
+            title: tr('Ignora', 'Ignore'),
+            effect: tr('Esce da contatori, filtri e domande. Torna se cambiano stato, cartelle o contenuti delle copie.', 'Leaves counts, filters and questions. It comes back if the status, folders or contents of the copies change.'),
+            recommended: true,
+            action: { type: 'ignore', items, reason: maskSecrets(String(a.motivo).trim(), []) }
+          },
+          { id: 'o2', title: tr('Continua a segnalarlo', 'Keep reporting it'), effect: tr('Non cambia nulla.', 'Nothing changes.'), action: { type: 'none' } }
+        ])
+        return { scheda: 'nella chat, da decidere: per ora non è ignorato nulla', nota: CHOICE_NOTE }
       }
     }
   ]

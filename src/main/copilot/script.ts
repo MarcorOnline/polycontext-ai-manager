@@ -3,14 +3,7 @@ import { existsSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { ScriptShell } from '@shared/script'
-import { findTool, runTool, type RunResult } from '../scout/proc'
-
-/**
- * Gli script dei blocchi di codice del copilota: partono solo dal tasto Esegui, dopo la conferma dell'utente,
- * da un file temporaneo, con un tempo massimo e la chiusura dell'intero albero.
- */
-
-export const SCRIPT_TIMEOUT_MS = 5 * 60_000
+import { findTool } from '../scout/proc'
 
 export interface ShellCmd {
   cmd: string
@@ -61,13 +54,4 @@ export async function writeScript(sh: ShellCmd, code: string, dir: string): Prom
   }
   await fs.writeFile(file, body, 'utf8')
   return file
-}
-
-export async function runScript(sh: ShellCmd, code: string, opts: { dir: string; env: Record<string, string>; cwd: string; timeoutMs?: number }): Promise<RunResult> {
-  const file = await writeScript(sh, code, opts.dir)
-  try {
-    return await runTool(sh.cmd, sh.args(file), { timeoutMs: opts.timeoutMs ?? SCRIPT_TIMEOUT_MS, env: opts.env, cwd: opts.cwd })
-  } finally {
-    await fs.rm(file, { force: true }).catch(() => undefined)
-  }
 }

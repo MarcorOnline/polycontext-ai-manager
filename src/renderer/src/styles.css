@@ -274,8 +274,8 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); overflow: hidden; over
 .cp-md code { background: var(--panel-2); padding: 0 4px; border-radius: 4px; }
 .cp-h { margin: 10px 0 6px; font-size: 13px; }
 .cp-code-wrap { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 8px; background: var(--panel-2); overflow: hidden; }
-.cp-code-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 2px 8px; border-bottom: 1px solid var(--line); }
-.cp-code-lang { font-size: 11px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-code-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 2px 8px; border-bottom: 1px solid var(--line); }
+.cp-code-lang { flex: 1 1 80px; font-size: 11px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cp-code-wrap .cp-code { border: 0; border-radius: 0; margin: 0; }
 .cp-code { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow: auto; margin: 0 0 8px; }
 .cp-code code { background: none; padding: 0; }
@@ -289,7 +289,7 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); overflow: hidden; over
 .cp-tool-result { font-size: 11px; max-height: 220px; overflow: auto; background: var(--panel-2); border-radius: 6px; padding: 6px 8px; margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; }
 .cp-info { text-align: center; font-style: italic; }
 .cp-plan { border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; background: var(--panel); display: flex; flex-direction: column; gap: 6px; }
-.cp-plan.applied, .cp-plan.discarded { border-color: var(--line); }
+.cp-plan.applied, .cp-plan.discarded, .cp-choice.done { border-color: var(--line); }
 .cp-plan.expired { border-style: dashed; }
 .cp-plan p { margin: 0; }
 .cp-plan .plan-list { margin: 0; max-height: 260px; font-size: 12px; }
@@ -300,6 +300,10 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); overflow: hidden; over
 .cp-errtext { white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 12px; color: var(--err); background: color-mix(in srgb, var(--err) 8%, transparent); border-radius: 6px; padding: 7px 9px; margin: 0; }
 .cp-setup { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .cp-setup p { margin: 0; }
+.cp-choice ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cp-option { display: flex; flex-direction: column; gap: 3px; width: 100%; font-size: 12.5px; overflow-wrap: anywhere; }
+.cp-option-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 13px; }
+.cp-option[aria-pressed=true] { border-color: var(--accent); opacity: 1; }
 .claude-mcp { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
 .connectors ul { margin: 6px 0; padding-left: 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 16px; }
 .cp-archived { display: flex; flex-direction: column; gap: 2px; text-align: left; font: inherit; color: var(--text); border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 8px 10px; cursor: pointer; }
@@ -314,6 +318,9 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); overflow: hidden; over
 .cp-options select.cp-engine { flex-basis: 100%; }
 .cp-actions { flex-wrap: wrap; }
 .cp-error { flex-basis: 100%; }
+.cp-command { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 12px; background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+.cp-command > span, .cp-command > .btn { flex: none; }
+.cp-command code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cp-signal { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 12px; }
 .cp-signal .row { justify-content: space-between; align-items: center; gap: 8px; }
 .cp-signal ul { margin: 0; padding-left: 18px; color: var(--muted); }
@@ -381,7 +388,7 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); overflow: hidden; over
 .cp-user-shots { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .cp-user-shots img { height: 90px; max-width: 100%; object-fit: cover; border-radius: 6px; cursor: zoom-in; }
 .cp-user-shots img.big { height: auto; width: 100%; object-fit: contain; cursor: zoom-out; }
-.cp-code-actions { display: flex; flex: none; gap: 2px; }
+.cp-code-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; }
 .cp-code-out { border-top: 1px solid var(--line); padding: 6px 8px; font-size: 12px; }
 .cp-code-out.err .cp-code-status, .cp-code-out.err:not(:has(.cp-code-status)) { color: var(--err); }
 .cp-code-status { color: var(--muted); margin-bottom: 2px; }
@@ -473,21 +480,3 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); overflow: hidden; over
 .mcp-view summary { cursor: pointer; margin-top: 6px; }
 .mcp-view .table-wrap { overflow-x: auto; }
 .mcp-view .trow .ask-btn { display: block; margin: 6px 0 0 auto; }
-
-/* Console */
-.console-form { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; background: var(--panel-2); display: grid; gap: 10px; }
-.console-form p { margin: 0; }
-.console-form label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
-.console-where { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
-.console-folder { flex: 1 1 220px; }
-.console-folder select { width: 100%; text-overflow: ellipsis; }
-.console-command textarea { field-sizing: content; min-height: 4lh; max-height: 40vh; width: 100%; box-sizing: border-box; resize: vertical; font: 13px/1.5 ui-monospace, Consolas, Menlo, monospace; tab-size: 2; }
-.console-form .row > .btn { flex: none; margin-left: auto; }
-.console-run { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--panel); display: grid; gap: 6px; min-width: 0; }
-.console-run header .btn { margin-left: auto; }
-.console-run pre { margin: 0; font: 12px/1.5 ui-monospace, Consolas, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-.console-cmd { font-weight: 600; max-height: 9lh; overflow: auto; }
-.console-cmd code { background: none; padding: 0; }
-.console-cwd { overflow-wrap: anywhere; }
-.console-out { background: var(--panel-2); border-radius: 6px; padding: 8px; max-height: 45vh; overflow: auto; }
-.pill.ok { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }

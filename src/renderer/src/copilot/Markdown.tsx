@@ -1,28 +1,16 @@
 // Un renderer markdown piccolo e sicuro, che costruisce elementi React (niente HTML grezzo).
 import { useState, type ReactNode } from 'react'
 import { tr } from '@shared/i18n'
-import type { ConsoleOrigin } from '@shared/console'
-import { fenceCwd, fenceLang, scriptShell, SHELL_NAME, type ScriptRunResult, type ScriptShell } from '@shared/script'
-
-/** Esegue uno script di un blocco: il main controlla, chiede conferma ed esegue. Assente: niente tasto Esegui. */
-export type RunScript = (lang: string, code: string) => Promise<ScriptRunResult | { error: string }>
-
-/** Porta un comando nella Console, senza eseguirlo. */
-export interface OpenCommand {
-  shell: ScriptShell
-  command: string
-  cwd?: string
-  from?: ConsoleOrigin
-}
-type Open = (d: OpenCommand) => void
+import type { ConsoleRun } from '@shared/console'
+import { fenceCwd, fenceLang, scriptShell, SHELL_NAME } from '@shared/script'
 
 const platform = navigator.userAgent.includes('Windows') ? 'win32' : navigator.userAgent.includes('Mac') ? 'darwin' : 'linux'
 
-function CodeBlock({ code, lang, cwd, run, open }: { code: string; lang: string; cwd?: string; run?: RunScript; open?: Open }) {
+function CodeBlock({ code, lang, cwd, run }: { code: string; lang: string; cwd?: string; run?: string }) {
   const [copied, setCopied] = useState(false)
   const [running, setRunning] = useState(false)
-  const [result, setResult] = useState<ScriptRunResult | { error: string } | null>(null)
-  const shell = run || open ? scriptShell(lang, platform) : null
+  const [result, setResult] = useState<(ConsoleRun & { sent?: boolean }) | { error: string } | null>(null)
+  const shell = run ? scriptShell(lang, platform) : null
   const copy = () => {
     navigator.clipboard.writeText(code).then(() => {
       setCopied(true)
@@ -32,29 +20,27 @@ function CodeBlock({ code, lang, cwd, run, open }: { code: string; lang: string;
   const exec = async () => {
     if (!run) return
     setRunning(true)
+    const off = window.api.onConsole((r) => {
+      if (r.chatItem === run) setResult(r)
+    })
     try {
-      const r = await run(lang, code)
-      if (!('cancelled' in r && r.cancelled)) setResult(r)
+      const r = await window.api.copilotRunScript(run, lang, code, cwd)
+      if (r) setResult(r)
     } catch (e) {
       setResult({ error: (e as Error).message })
     } finally {
+      off()
       setRunning(false)
     }
   }
-  const output = result && !('error' in result) ? [result.out.trimEnd(), result.err.trimEnd()].filter(Boolean).join('\n') : ''
+  const live = result && !('error' in result) && result.status === 'running' ? result : null
   return (
     <div className="cp-code-wrap">
       <div className="cp-code-bar">
         <span className="cp-code-lang" title={cwd}>{lang}{cwd && ` · ${cwd}`}</span>
         <span className="cp-code-actions">
-          {shell && open && (
-            <button type="button" className="btn small ghost" onClick={() => open({ shell, command: code, cwd })} disabled={!code.trim()} title={tr('Lo porta nella Console, senza eseguirlo', 'Takes it to the Console, without running it')}>
-              {tr('Apri nella Console', 'Open in Console')}
-            </button>
-          )}
-          {/* Esegui parte dalla home: un comando con una sua cartella si apre nella Console, che la mostra. */}
-          {shell && run && !cwd && (
-            <button type="button" className="btn small ghost" onClick={() => void exec()} disabled={running || !code.trim()} title={tr(`Esegui con ${SHELL_NAME[shell]}, dopo una conferma`, `Run with ${SHELL_NAME[shell]}, after a confirmation`)}>
+          {shell && (
+            <button type="button" className="btn small ghost" onClick={() => void exec()} disabled={running || !code.trim()} title={tr(`Esegui con ${SHELL_NAME[shell]}, e invia l’uscita a Poly dopo la conferma`, `Run with ${SHELL_NAME[shell]}, and send output to Poly after confirmation`)}>
               {running ? tr('In esecuzione…', 'Running…') : tr('Esegui', 'Run')}
             </button>
           )}
@@ -66,15 +52,17 @@ function CodeBlock({ code, lang, cwd, run, open }: { code: string; lang: string;
       <pre className="cp-code"><code>{code}</code></pre>
       {result && 'error' in result && <div className="cp-code-out err">{result.error}</div>}
       {result && !('error' in result) && (
-        <div className={`cp-code-out${result.code === 0 && !result.timedOut ? '' : ' err'}`}>
-          <div className="cp-code-status">
-            {result.timedOut
-              ? tr('Fermato dopo 5 minuti', 'Stopped after 5 minutes')
-              : result.code === 0
-                ? tr('Eseguito', 'Done')
-                : tr(`Uscito con codice ${result.code ?? '?'}`, `Exited with code ${result.code ?? '?'}`)}
+        <div className={`cp-code-out${live || result.code === 0 ? '' : ' err'}`}>
+          <div className="cp-code-status" role="status">
+            {live ? tr('In esecuzione…', 'Running…')
+              : result.status === 'timeout' ? tr('Tempo scaduto', 'Timed out')
+              : result.status === 'stopped' ? tr('Fermato', 'Stopped')
+              : result.status === 'error' ? tr('Avvio fallito', 'Failed to start')
+              : result.code === 0 ? tr('Eseguito', 'Done')
+              : tr(`Uscito con codice ${result.code ?? '?'}`, `Exited with code ${result.code ?? '?'}`)}
+            {result.sent === false && tr(' · Uscita non inviata a Poly', ' · Output not sent to Poly')}
           </div>
-          {output && <pre>{output}</pre>}
+          {result.out && <pre>{result.cut && '…\n'}{result.out.trimEnd()}</pre>}
         </div>
       )}
     </div>
@@ -104,7 +92,8 @@ const isTableSep = (l: string) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?
 const cells = (l: string) => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim())
 const BLOCK_START = /^(\s*```|#{1,6}\s|\s*[-*+]\s|\s*\d+[.)]\s|\s*\|)/
 
-export function Markdown({ text, run, open }: { text: string; run?: RunScript; open?: Open }) {
+/** run: l'id della risposta, se i suoi blocchi hanno il tasto Esegui. */
+export function Markdown({ text, run }: { text: string; run?: string }) {
   const lines = text.split('\n')
   const out: ReactNode[] = []
   let i = 0
@@ -120,7 +109,7 @@ export function Markdown({ text, run, open }: { text: string; run?: RunScript; o
       i++
       while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++])
       i++ // la chiusura (può mancare mentre il testo arriva)
-      out.push(<CodeBlock key={key} code={code.join('\n')} lang={lang} cwd={cwd} run={run} open={open} />)
+      out.push(<CodeBlock key={key} code={code.join('\n')} lang={lang} cwd={cwd} run={run} />)
       continue
     }
 

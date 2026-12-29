@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { COPILOT_MAX_IMAGES, type CopilotArchived, type CopilotEffort, type CopilotEngine, type CopilotEvent, type CopilotImageInput, type CopilotItem, type CopilotModel, type CopilotSignal, type CopilotState, type SyncPlan } from '@shared/types'
+import { COPILOT_MAX_IMAGES, type CopilotArchived, type CopilotChoiceAction, type CopilotEffort, type CopilotEngine, type CopilotEvent, type CopilotImageInput, type CopilotItem, type CopilotModel, type CopilotSignal, type CopilotState, type SyncPlan } from '@shared/types'
 import { locale, tr } from '@shared/i18n'
 import { PLACEHOLDER } from './prompts'
 import { checkGroup, defaultChecks, DiffView, PlanChecklist, RiskConfirm, riskyChecked, toggleCheck, type PlanChecks } from '../views/SyncView'
 import { applyLabel, canUndo, checkedItems, checkHint, planLabel } from '@shared/plans'
 import { SetIcon } from '../views/InventorySets'
-import { Markdown, type OpenCommand } from './Markdown'
-import { hasExternalContent } from '@shared/script'
+import { Markdown } from './Markdown'
+import type { ConsoleRun } from '@shared/console'
 
 const EFFORT_LABEL: Record<CopilotEffort, string> = {
   low: tr('Basso', 'Low'),
@@ -114,8 +114,6 @@ interface PanelProps {
   onClose: () => void
   signal?: CopilotSignal
   onAnalyzed: () => void
-  /** Un blocco di codice aperto nella Console: lo controlla e lo esegue l'utente. */
-  onConsole: (d: OpenCommand) => void
   /** Domande iniziali, calcolate da quello che PolyContext vede installato (prompts.ts). */
   starters: string[]
   /** Testo da mettere nella casella (pulsanti «Chiedi a Poly»): n cambia a ogni richiesta. */
@@ -124,10 +122,8 @@ interface PanelProps {
   examples?: string[]
 }
 
-export function CopilotPanel({ context, onClose, signal, onAnalyzed, onConsole, starters, draft, examples }: PanelProps) {
+export function CopilotPanel({ context, onClose, signal, onAnalyzed, starters, draft, examples }: PanelProps) {
   const { state, setState, error, models, modelsError, call } = useCopilot()
-  // Ha letto contenuti da fuori (web, skill scaricate, video, screenshot): niente tasto Esegui.
-  const readOutside = !!state && hasExternalContent(state.items)
   const [text, setText] = useState('')
   const [history, setHistory] = useState<CopilotArchived[] | null>(null)
   const [reading, setReading] = useState<(CopilotArchived & { items: CopilotItem[] }) | null>(null)
@@ -410,7 +406,7 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, onConsole, 
               </div>
             )}
             {state.items.map((i) => (
-              <Item key={i.id} item={i} call={call} checks={checksFor} locked={bulk} runnable={!readOutside} open={(d) => onConsole({ ...d, from: readOutside ? 'poly-outside' : 'poly' })} />
+              <Item key={i.id} item={i} call={call} checks={checksFor} locked={bulk} runnable={state.status === 'idle'} write={() => input.current?.focus()} />
             ))}
             {running && <div className="cp-working muted small">{tr(`${eng.who} sta lavorando…`, `${eng.who} is working…`)}</div>}
           </>
@@ -431,6 +427,8 @@ export function CopilotPanel({ context, onClose, signal, onAnalyzed, onConsole, 
           }}
         />
       )}
+
+      <RunningCommand />
 
       {!history && ready(state) && <SignalBar signal={signal} disabled={!canAnalyze} onAnalyze={() => void analyze()} />}
 
@@ -590,6 +588,30 @@ const SIGNAL_TITLE: Record<CopilotSignal['level'], string> = {
 }
 
 /** Segnale locale (senza agente) e pulsante Analizza: un messaggio preparato, che parte solo con il clic. */
+/** Il comando in corso, con Ferma: resta qui anche se il blocco che l'ha lanciato non è più a schermo (chat nuova, storico, pannello riaperto). */
+function RunningCommand() {
+  const [run, setRun] = useState<ConsoleRun | null>(null)
+  useEffect(() => {
+    let heard = false
+    const off = window.api.onConsole((r) => {
+      heard = true
+      setRun(r.status === 'running' ? r : null)
+    })
+    void window.api.consoleRunning().then((r) => {
+      if (!heard) setRun(r)
+    })
+    return off
+  }, [])
+  if (!run) return null
+  return (
+    <div className="cp-command">
+      <span role="status">{tr('Comando in corso', 'Command running')}</span>
+      <code title={`${run.command}\n${run.cwd}`}>{run.command}</code>
+      <button type="button" className="btn small danger" onClick={() => void window.api.consoleStop(run.id)}>{tr('Ferma', 'Stop')}</button>
+    </div>
+  )
+}
+
 function SignalBar({ signal, disabled, onAnalyze }: { signal?: CopilotSignal; disabled: boolean; onAnalyze: () => void }) {
   const title = !signal
     ? tr('Calcolo i suggerimenti…', 'Computing suggestions…')
@@ -749,9 +771,9 @@ function PlanQueue({ plans, checksFor, picked, setPicked, busy, onApply, onShow 
 }
 
 /** call assente: conversazione archiviata, in sola lettura. */
-/** open: blocchi con «Apri nella Console» (conversazione aperta, risposta finita). */
-/** runnable: blocchi con il tasto Esegui (conversazione aperta senza contenuti da fuori, risposta finita). */
-function Item({ item, call, checks, locked, runnable, open: openCommand }: { item: CopilotItem; call?: Call; checks?: (plan: SyncPlan) => PlanChecks; locked?: boolean; runnable?: boolean; open?: (d: OpenCommand) => void }) {
+/** runnable: blocchi con il tasto Esegui (conversazione aperta in attesa, risposta finita). */
+/** write: porta alla casella della chat («Altro…» di una scheda di scelta). */
+function Item({ item, call, checks, locked, runnable, write }: { item: CopilotItem; call?: Call; checks?: (plan: SyncPlan) => PlanChecks; locked?: boolean; runnable?: boolean; write?: () => void }) {
   const [open, setOpen] = useState(false)
   switch (item.kind) {
     case 'plan':
@@ -760,13 +782,18 @@ function Item({ item, call, checks, locked, runnable, open: openCommand }: { ite
       return (
         <div className="cp-user">
           {item.images?.length ? <UserImages names={item.images} /> : null}
-          {item.text}
+          {item.consoleOutput ? (
+            <details>
+              <summary>{tr('Uscita inviata a Poly', 'Output sent to Poly')}</summary>
+              {item.text}
+            </details>
+          ) : item.text}
         </div>
       )
     case 'assistant':
       return (
         <div className="cp-assistant">
-          <Markdown text={item.text} run={runnable && item.done ? (lang, code) => window.api.copilotRunScript(item.id, lang, code) : undefined} open={item.done ? openCommand : undefined} />
+          <Markdown text={item.text} run={runnable && item.done ? item.id : undefined} />
         </div>
       )
     case 'tool':
@@ -782,6 +809,8 @@ function Item({ item, call, checks, locked, runnable, open: openCommand }: { ite
       return <SetupCard item={item} call={call} />
     case 'mcp-login':
       return <McpLoginCard item={item} call={call} />
+    case 'choice':
+      return <ChoiceCard item={item} call={call} idle={!!runnable} write={write} />
     case 'info':
       return <div className="cp-info muted small">{item.text}</div>
     case 'error':
@@ -880,6 +909,76 @@ function McpLoginCard({ item, call }: { item: Extract<CopilotItem, { kind: 'mcp-
       )}
     </div>
   )
+}
+
+/** Una scelta fra più interventi: ogni opzione è un pulsante. Un piano si apre in anteprima, non si applica. */
+function ChoiceCard({ item, call, idle, write }: { item: Extract<CopilotItem, { kind: 'choice' }>; call?: Call; idle: boolean; write?: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const act = async (p: () => Promise<Result<CopilotState>>) => {
+    if (!call) return
+    setBusy(true)
+    await call(p())
+    setBusy(false)
+  }
+  const done = item.status === 'done'
+  const chosen = item.options.find((o) => o.id === item.chosen)
+  const head = `cp-choice-${item.id}`
+  return (
+    <div className={`cp-plan cp-choice ${item.status}`} role="group" aria-labelledby={head}>
+      <div className="cp-plan-head">
+        <b id={head}>{item.question}</b>
+        <span className="muted small">{done ? tr('scelto', 'chosen') : tr('da decidere', 'to decide')}</span>
+      </div>
+      <ul>
+        {item.options.map((o) => (
+          <li key={o.id}>
+            <button className="cp-starter cp-option" aria-pressed={done ? o.id === item.chosen : undefined}
+              disabled={!call || done || busy || (o.action.type === 'reply' && !idle)} onClick={() => void act(() => window.api.copilotChoose(item.id, o.id))}>
+              <span className="cp-option-title">
+                {o.id === item.chosen && <span aria-hidden>✓ </span>}
+                <b>{o.title}</b>
+                {o.recommended && <span className="tag auto">{tr('Consigliata', 'Recommended')}</span>}
+              </span>
+              <span>{o.effect}</span>
+              {o.risk && <span className="warn-text">{tr('Rischio', 'Risk')}: {o.risk}</span>}
+              <span className="muted">{choiceNote(o.action)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {item.error && <pre className="cp-errtext" role="alert">{item.error}</pre>}
+      {item.status === 'skipped' && <p className="muted small">{tr('Rispondi nella casella qui sotto. Puoi ancora scegliere un’opzione.', 'Reply in the box below. You can still pick an option.')}</p>}
+      {call && !done && (
+        <div className="row end">
+          <button className="btn small ghost" disabled={busy} onClick={() => {
+            void act(() => window.api.copilotChoose(item.id, null))
+            write?.()
+          }}>{tr('Altro…', 'Other…')}</button>
+        </div>
+      )}
+      {call && chosen?.action.type === 'ignore' && (
+        <div className="row end">
+          <button className="btn small" disabled={busy} onClick={() => void act(() => window.api.copilotUndoChoice(item.id))}>{tr('Annulla', 'Undo')}</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Cosa succede al clic, in piccolo sotto l'opzione. */
+function choiceNote(a: CopilotChoiceAction): string {
+  switch (a.type) {
+    case 'plan':
+      return a.plans.length === 1
+        ? tr('Apre l’anteprima: la applichi tu dopo averla vista.', 'Opens the preview: you apply it after reviewing it.')
+        : tr(`Apre ${a.plans.length} anteprime: le applichi tu dopo averle viste.`, `Opens ${a.plans.length} previews: you apply them after reviewing them.`)
+    case 'ignore':
+      return tr(`Motivo: ${a.reason}`, `Reason: ${a.reason}`)
+    case 'none':
+      return tr('Lascia tutto com’è.', 'Leaves everything as it is.')
+    case 'reply':
+      return tr(`Manda a Poly: «${a.text}»`, `Sends to Poly: “${a.text}”`)
+  }
 }
 
 /** I testi della scheda, per programma: funzioni, perché la lingua si sceglie dopo il caricamento. */

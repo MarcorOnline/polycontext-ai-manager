@@ -219,7 +219,8 @@ export class Collector {
    * Doppione vero: due copie accese, da posti diversi, che la stessa sessione carica insieme.
    * Stessa app (gli strumenti in sola lettura tengono la prima per nome), stesso account di Orca
    * o una copia senza account, e non due progetti diversi. Un plugin @synced e uno marketplace con lo stesso nome non
-   * si caricano mai insieme (`shadowedPlugins`), qualunque siano le eccezioni dei progetti.
+   * si caricano mai insieme (`shadowedPlugins`), qualunque siano le eccezioni dei progetti. Nemmeno due server MCP con lo
+   * stesso nome fuori dai plugin: il client si collega una volta sola, con la definizione che prevale (`mcpRank`).
    */
   private loadedTwice(insts: Instance[]): boolean {
     const on = insts
@@ -229,6 +230,7 @@ export class Collector {
         return {
           plugin: i.pluginName,
           synced: isSyncedPlugin(i.source ?? ''),
+          namedMcp: i.kind === 'mcp' && !i.source?.startsWith('plugin:'),
           where: i.kind === 'mcp' ? i.id : normalize(i.realPath).toLowerCase(),
           apps: new Set((loc?.consumers ?? []).filter((a) => !isToolApp(a))),
           account: loc?.account,
@@ -240,6 +242,7 @@ export class Collector {
         (b) =>
           a.where !== b.where &&
           !(a.plugin && a.plugin === b.plugin && a.synced !== b.synced) &&
+          !(a.namedMcp && b.namedMcp) &&
           [...a.apps].some((x) => b.apps.has(x)) &&
           (!a.account || !b.account || a.account === b.account) &&
           (!a.project || !b.project || a.project === b.project)
@@ -299,7 +302,8 @@ export class Collector {
         if (hashes.size > 1) status = twice || copies.some((i) => !managed(i)) ? 'divergent' : 'ok'
         else if (twice) status = 'duplicate'
         // Copie identiche in app diverse (o in progetti diversi): ognuna ne carica una, nessun doppione in contesto.
-        else if (reals.size === 1) status = 'linked'
+        // Un server MCP è una voce di un file, non un collegamento: due voci dello stesso file hanno lo stesso percorso.
+        else if (reals.size === 1 && insts[0].kind !== 'mcp') status = 'linked'
       }
       const apps = new Set<AppId>()
       for (const i of insts) if (isLoaded(i)) for (const a of this.locations.get(i.locationId)?.consumers ?? []) apps.add(a)

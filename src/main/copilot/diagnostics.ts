@@ -61,6 +61,10 @@ export class ChatDiagnostics {
     } else if (item.kind === 'setup') {
       if (before?.kind !== 'setup' || before.status !== item.status)
         this.log.record('chat.setup', item.status, { ...context, tool: item.tool, error: item.status === 'error' ? item.text : undefined })
+    } else if (item.kind === 'choice') {
+      const prev = before?.kind === 'choice' ? before : undefined
+      if (prev?.status !== item.status || (item.error && item.error !== prev.error))
+        this.log.record('chat.choice', item.error ? 'error' : item.status, { ...context, error: item.error })
     } else if (item.kind === 'plan') {
       const prev = before?.kind === 'plan' ? before : undefined
       const fields = { ...context, plan: item.plan.id, kind: item.plan.kind }

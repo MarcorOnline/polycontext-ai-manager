@@ -18,8 +18,7 @@ import { AppService } from './service'
 import { UpdateChecker } from './updates'
 import { Mascot } from './mascot/mascot'
 import { lang, locale, tr } from '@shared/i18n'
-import { SHELL_NAME, type ScriptShell } from '@shared/script'
-import { visibleText, type ConsoleRequest } from '@shared/console'
+import { type ConsoleRequest } from '@shared/console'
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -52,31 +51,13 @@ if (!app.requestSingleInstanceLock()) {
   })
 }
 
-/** La conferma del tasto Esegui: una finestra di sistema, che il renderer non può saltare. Predefinito Annulla. */
-async function confirmScript(sh: ScriptShell, code: string): Promise<boolean> {
-  const lines = visibleText(code).split('\n')
-  const shown = lines.length > 40 ? [...lines.slice(0, 40), tr(`… altre ${lines.length - 40} righe, le vedi nella chat`, `… ${lines.length - 40} more lines, shown in the chat`)] : lines
-  const opts = {
-    type: 'warning' as const,
-    buttons: [tr('Annulla', 'Cancel'), tr('Esegui', 'Run')],
-    defaultId: 0,
-    cancelId: 0,
-    noLink: true,
-    title: 'PolyContext',
-    message: tr(`Eseguire questo script ${SHELL_NAME[sh]} sul tuo PC?`, `Run this ${SHELL_NAME[sh]} script on your computer?`),
-    detail: `${shown.join('\n')}\n\n${tr('L’ha scritto l’assistente AI: parte con i tuoi permessi, dalla tua home, per al massimo 5 minuti. Eseguilo solo se sai cosa fa.', 'The AI assistant wrote it: it runs with your permissions, from your home folder, for at most 5 minutes. Run it only if you know what it does.')}`
-  }
-  const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
-  return r.response === 1
-}
-
-/** La conferma della Console, per ogni comando. Predefinito sempre Annulla: un Invio battuto altrove, o Ctrl+Invio tenuto premuto, non deve confermare. */
+/** La conferma di ogni comando della chat. Predefinito sempre Annulla: un Invio battuto altrove non deve confermare. */
 async function confirmCommand(req: ConsoleRequest): Promise<boolean> {
   const opts = {
     type: 'warning' as const,
     title: 'PolyContext',
     ...confirmText(req),
-    buttons: [tr('Annulla', 'Cancel'), tr('Esegui', 'Run')],
+    buttons: [tr('Annulla', 'Cancel'), tr('Esegui e invia a Poly', 'Run and send to Poly')],
     defaultId: 0,
     cancelId: 0,
     noLink: true
@@ -171,8 +152,8 @@ async function installUpdate(): Promise<void> {
 async function start(): Promise<void> {
   app.setAppUserModelId('dev.polycontext.manager')
   // Solo sviluppo: POLYCONTEXT_FAKE_COPILOT=1 sostituisce Claude Code con un motore finto (snapshot della UI).
-  const fake = !app.isPackaged && process.env.POLYCONTEXT_FAKE_COPILOT === '1' ? (await import('./copilot/fake')).fakeCopilot((t, r, p) => service.copilot.addPlan(t, r, p, true), (t) => service.copilot.askSetup(t)) : undefined
-  service = new AppService(app.getPath('userData'), { diagnostics, version: app.getVersion(), copilot: { confirmScript, confirmRepo, ...fake }, systemLanguages: app.getPreferredSystemLanguages(), confirmMcp, confirmCommand, openUrl: (url) => shell.openExternal(url) })
+  const fake = !app.isPackaged && process.env.POLYCONTEXT_FAKE_COPILOT === '1' ? (await import('./copilot/fake')).fakeCopilot((t, r, p) => service.copilot.addPlan(t, r, p, true), (t) => service.copilot.askSetup(t), (q, o) => service.copilot.addChoice(q, o)) : undefined
+  service = new AppService(app.getPath('userData'), { diagnostics, version: app.getVersion(), copilot: { confirmRepo, ...fake }, systemLanguages: app.getPreferredSystemLanguages(), confirmMcp, confirmCommand, openUrl: (url) => shell.openExternal(url) })
   await service.init()
   updates = new UpdateChecker(app.getVersion(), (status) => {
     send('ev:updates', status)
@@ -378,10 +359,8 @@ function registerIpc(): void {
     if (prev.language !== next.language) refreshTray()
     return next
   })
-  ipcMain.handle('dialog:pickFolder', async (_e, single: unknown) => {
-    const r = await dialog.showOpenDialog(win ?? undefined!, single === true
-      ? { properties: ['openDirectory'], title: tr('Cartella del comando', 'Command folder') }
-      : { properties: ['openDirectory', 'multiSelections'], title: tr('Cartelle dei progetti', 'Project folders') })
+  ipcMain.handle('dialog:pickFolder', async () => {
+    const r = await dialog.showOpenDialog(win ?? undefined!, { properties: ['openDirectory', 'multiSelections'], title: tr('Cartelle dei progetti', 'Project folders') })
     return r.canceled ? [] : r.filePaths
   })
   ipcMain.handle('inv:get', () => service.getInventory())
@@ -404,6 +383,8 @@ function registerIpc(): void {
   ipcMain.handle('usage:skills', () => service.getSkillUsage())
   ipcMain.handle('rules:suggestions', () => service.getSuggestions())
   ipcMain.handle('rules:ignore', (_e, id: unknown, ignored: unknown) => service.ignoreSuggestion(String(id), ignored === true))
+  ipcMain.handle('status:ignore', (_e, key: unknown, reason: unknown) =>
+    typeof reason === 'string' ? service.ignoreStatus([{ key: String(key) }], reason) : service.restoreStatus([String(key)]))
   ipcMain.handle('extras:get', () => service.getExtras())
   ipcMain.handle('extras:install', (_e, ids: unknown) => service.installExtras(strings(ids)))
   ipcMain.handle('profiles:run', (_e, hashes: string[], force: boolean) => service.profile(hashes, force))
@@ -417,17 +398,9 @@ function registerIpc(): void {
   ipcMain.handle('claudeMcp:login', async (_e, id: unknown) => void (await service.mcpSignIn(String(id))))
   ipcMain.handle('claudeMcp:cancelLogin', () => service.claudeMcp.cancel())
   ipcMain.handle('claudeMcp:planApproval', (_e, id: unknown) => service.planMcpApproval(String(id)))
-  // La Console: controlli e conferma nel main, prima che parta qualcosa.
-  ipcMain.handle('console:state', () => service.console.state())
-  ipcMain.handle('console:run', async (_e, req: unknown) => {
-    try {
-      return { started: await service.console.run(req) }
-    } catch (e) {
-      return { error: (e as Error).message }
-    }
-  })
-  ipcMain.handle('console:stop', () => service.console.stop())
-  ipcMain.handle('console:clear', () => service.console.clear())
+  // I comandi della chat partono da copilot:runScript.
+  ipcMain.handle('console:running', () => service.console.running())
+  ipcMain.handle('console:stop', (_e, id?: string) => service.console.stop(id))
   ipcMain.handle('sync:status', () => service.sync.getStatus())
   ipcMain.handle('sync:verify', () => service.sync.verifyAndHeal('utente'))
   ipcMain.handle('sync:candidates', () => service.adoptCandidates())
@@ -499,10 +472,12 @@ function registerIpc(): void {
   // I piani proposti da Claude si applicano solo da qui: un clic dell'utente sulla scheda della chat.
   ipcMain.handle('copilot:applyPlan', (_e, id: unknown, ids: unknown) => guard(() => service.copilot.applyPlan(String(id), strings(ids))))
   // Il tasto Esegui di un blocco di codice: controlli e conferma nel main, prima che parta qualcosa.
-  ipcMain.handle('copilot:runScript', (_e, id: unknown, lang: unknown, code: unknown) => guard(() => service.copilot.runScript(String(id), String(lang ?? ''), String(code ?? ''))))
+  ipcMain.handle('copilot:runScript', (_e, id: unknown, lang: unknown, code: unknown, cwd?: string) => guard(() => service.copilot.runScript(String(id), String(lang ?? ''), String(code ?? ''), cwd)))
   ipcMain.handle('copilot:discardPlan', (_e, id: unknown) => guard(() => service.copilot.discardPlan(String(id))))
   ipcMain.handle('copilot:refreshPlan', (_e, id: unknown) => guard(() => service.copilot.refreshPlan(String(id))))
   ipcMain.handle('copilot:undoPlan', (_e, id: unknown) => guard(() => service.copilot.undoPlan(String(id))))
+  ipcMain.handle('copilot:choose', (_e, id: unknown, option: unknown) => guard(() => service.copilot.choose(String(id), typeof option === 'string' ? option : null)))
+  ipcMain.handle('copilot:undoChoice', (_e, id: unknown) => guard(() => service.copilot.undoChoice(String(id))))
   ipcMain.handle('scout:agentSkillState', () => service.agentSkillState())
   ipcMain.handle('scout:planAgentSkill', () => service.planAgentSkill())
   ipcMain.handle('scout:tools', () => service.scoutTools())

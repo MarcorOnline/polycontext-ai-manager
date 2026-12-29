@@ -3,22 +3,20 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { CONSOLE_MINUTES, visibleText, type ConsoleRequest, type ConsoleRun, type ConsoleState } from '@shared/console'
+import { RUN_MINUTES, visibleText, type ConsoleRequest, type ConsoleRun } from '@shared/console'
 import { tr } from '@shared/i18n'
-import { SHELL_NAME, type ScriptShell } from '@shared/script'
+import { SHELL_NAME } from '@shared/script'
 import { findShell, writeScript } from '../copilot/script'
 import type { Diagnostics } from '../core/diagnostics'
 import { killTree } from '../profiler/killTree'
 import { LineMasker, maskOutput } from './mask'
 
 /**
- * La Console: un comando alla volta, scritto o controllato dall'utente, sempre dopo la finestra di conferma del main.
- * Il modello non ha uno strumento per arrivarci: può solo scrivere un blocco di codice che l'utente apre qui.
- * L'uscita resta in memoria, mascherata: non va su disco, nei log o al modello, se non la manda l'utente.
+ * I comandi dei blocchi di codice della chat: uno alla volta, su clic dell'utente, sempre dopo la finestra di conferma del main.
+ * Il modello non ha uno strumento per arrivarci: può solo scrivere un blocco di codice con il tasto Esegui.
+ * L'uscita esce da qui mascherata; la manda a Poly chat.ts, perché la conferma lo dice.
  */
 
-const SHELLS: ScriptShell[] = ['powershell', 'cmd', 'bash', 'zsh']
-const MAX_RUNS = 20
 const OUT_MAX = 200_000
 const OUT_KEEP = 150_000
 const MAX_COMMAND = 20_000
@@ -37,50 +35,53 @@ export interface ConsoleDeps {
   minuteMs?: number
 }
 
-/** Il testo della conferma: comando, cartella e tempo massimo, con i caratteri invisibili resi visibili. */
+/** Il testo della conferma: cosa riceve Poly, comando, cartella e tempo massimo, con i caratteri invisibili resi visibili. */
 export function confirmText(req: ConsoleRequest): { message: string; detail: string } {
   let shown = visibleText(req.command)
+  const hidden = shown !== req.command.replace(/\r\n/g, '\n')
   const lines = shown.split('\n')
   const more: string[] = []
   if (lines.length > 40) {
     shown = lines.slice(0, 40).join('\n')
-    more.push(tr(`… altre ${lines.length - 40} righe: leggile nella Console prima di eseguire`, `… ${lines.length - 40} more lines: read them in the Console before running`))
+    more.push(tr(`… altre ${lines.length - 40} righe: leggile nella chat prima di eseguire`, `… ${lines.length - 40} more lines: read them in the chat before running`))
   }
   if (shown.length > 3000) {
-    more.unshift(tr(`… altri ${shown.length - 3000} caratteri: leggili nella Console prima di eseguire`, `… ${shown.length - 3000} more characters: read them in the Console before running`))
+    more.unshift(tr(`… altri ${shown.length - 3000} caratteri: leggili nella chat prima di eseguire`, `… ${shown.length - 3000} more characters: read them in the chat before running`))
     shown = shown.slice(0, 3000)
   }
   return {
     message: tr(`Eseguire questo comando ${SHELL_NAME[req.shell]} sul tuo PC?`, `Run this ${SHELL_NAME[req.shell]} command on your computer?`),
     detail: [
+      tr(
+        'Poly riceverà nella chat il comando, la cartella e gli ultimi 8.000 caratteri dell’uscita. I segreti non riconosciuti possono restare visibili.',
+        'Poly will receive the command, folder and last 8,000 characters of output in this chat. Unrecognized secrets may remain visible.'
+      ),
       tr(`Cartella: ${visibleText(req.cwd)}`, `Folder: ${visibleText(req.cwd)}`),
       [shown, ...more].join('\n'),
-      ...(req.from === 'poly-outside'
-        ? [tr('Attenzione: viene da una chat in cui Poly ha letto testi di terzi, che potrebbero averlo suggerito. Eseguilo solo se sai cosa fa.', 'Careful: it comes from a chat where Poly read third-party text, which may have suggested it. Run it only if you know what it does.')]
-        : req.from === 'poly'
-          ? [tr('L’ha scritto l’assistente AI: eseguilo solo se sai cosa fa.', 'The AI assistant wrote it: run it only if you know what it does.')]
-          : []),
-      tr(`Parte con i tuoi permessi, per al massimo ${req.minutes} ${req.minutes === 1 ? 'minuto' : 'minuti'}.`, `It runs with your permissions, for at most ${req.minutes} ${req.minutes === 1 ? 'minute' : 'minutes'}.`)
+      ...(hidden ? [tr('Attenzione: il comando contiene caratteri invisibili, segnati qui con ⟨U+…⟩.', 'Careful: the command contains invisible characters, marked here with ⟨U+…⟩.')] : []),
+      req.from === 'poly-outside'
+        ? tr('Attenzione: viene da una chat in cui Poly ha letto testi di terzi, che potrebbero averlo suggerito. Eseguilo solo se sai cosa fa.', 'Careful: it comes from a chat where Poly read third-party text, which may have suggested it. Run it only if you know what it does.')
+        : tr('L’ha scritto l’assistente AI: eseguilo solo se sai cosa fa.', 'The AI assistant wrote it: run it only if you know what it does.'),
+      tr(`Parte con i tuoi permessi, per al massimo ${RUN_MINUTES} minuti.`, `It runs with your permissions, for at most ${RUN_MINUTES} minutes.`)
     ].join('\n\n')
   }
 }
 
 export class CommandConsole {
-  private runs: ConsoleRun[] = []
-  private shells?: ScriptShell[]
+  private live: ConsoleRun | undefined
   private busy = false
   private child: ChildProcess | undefined
   private halt: ((why: 'stopped' | 'timeout') => void) | undefined
 
   constructor(private deps: ConsoleDeps) {}
 
-  state(): ConsoleState {
-    this.shells ??= SHELLS.filter((s) => findShell(s, this.deps.env()))
-    return { shells: this.shells, home: os.homedir(), runs: this.runs }
+  /** Il comando in corso: il pannello della chat lo ritrova quando si riapre. */
+  running(): ConsoleRun | null {
+    return this.live ?? null
   }
 
-  /** Controlla la richiesta, chiede conferma e avvia. Torna false se l'utente ha detto no; l'esito arriva con onChange. */
-  async run(input: unknown): Promise<boolean> {
+  /** Controlla la richiesta, chiede conferma, esegue e aspetta la fine. false: l'utente ha detto no. L'uscita arriva via via con onChange. */
+  async run(input: ConsoleRequest, chatItem: string): Promise<ConsoleRun | false> {
     if (this.busy) throw new Error(tr('C’è già un comando in corso: aspetta che finisca o fermalo.', 'A command is already running: wait for it to finish or stop it.'))
     this.busy = true
     let started = false
@@ -92,59 +93,45 @@ export class CommandConsole {
       if (!this.deps.confirm || !(await this.deps.confirm(req))) return false
       const file = await writeScript(sh, req.command, this.deps.dir)
       started = true
-      void this.exec(req, sh.cmd, sh.args(file), secrets).finally(() => {
+      return await this.exec(req, sh.cmd, sh.args(file), secrets, chatItem).finally(() => {
         this.busy = false
         void fs.rm(file, { force: true }).catch(() => undefined)
       })
-      return true
     } finally {
       if (!started) this.busy = false
     }
   }
 
-  stop(): void {
+  stop(id?: string): void {
+    if (id && this.live?.id !== id) return
     this.halt?.('stopped')
-  }
-
-  /** Toglie i comandi finiti dall'elenco. */
-  clear(): ConsoleState {
-    this.runs = this.runs.filter((r) => r.status === 'running')
-    return this.state()
   }
 
   dispose(): void {
     this.stop()
   }
 
-  private async check(input: unknown): Promise<ConsoleRequest> {
-    const r = (input ?? {}) as Partial<ConsoleRequest>
-    if (!SHELLS.includes(r.shell as ScriptShell)) throw new Error(tr('Shell non valida.', 'Invalid shell.'))
-    const command = typeof r.command === 'string' ? r.command.trim() : ''
-    if (!command) throw new Error(tr('Scrivi un comando.', 'Write a command.'))
+  private async check(r: ConsoleRequest): Promise<ConsoleRequest> {
+    const command = r.command.trim()
+    if (!command) throw new Error(tr('Il comando è vuoto.', 'The command is empty.'))
     if (command.length > MAX_COMMAND) throw new Error(tr('Il comando è troppo lungo.', 'The command is too long.'))
-    const raw = typeof r.cwd === 'string' ? r.cwd.trim() : ''
+    const raw = r.cwd.trim()
     const cwd = /^~(?=$|[\\/])/.test(raw) ? path.join(os.homedir(), raw.slice(1)) : raw
     // Una cartella di rete proposta da un testo di terzi farebbe partire l'accesso a quel server già al controllo.
     if (/^[\\/]{2}/.test(cwd)) throw new Error(tr('Le cartelle di rete non sono supportate: usa un’unità collegata.', 'Network folders are not supported: use a mapped drive.'))
-    if (!path.isAbsolute(cwd)) throw new Error(tr('Scegli una cartella con il percorso completo.', 'Choose a folder with its full path.'))
+    if (!path.isAbsolute(cwd)) throw new Error(tr('La cartella del comando deve avere il percorso completo.', 'The command folder must be a full path.'))
     const dir = path.normalize(cwd)
     if (!(await fs.stat(dir).then((s) => s.isDirectory(), () => false))) throw new Error(tr(`La cartella non esiste: ${dir}`, `The folder doesn’t exist: ${dir}`))
-    return {
-      shell: r.shell!,
-      command,
-      cwd: dir,
-      minutes: (CONSOLE_MINUTES as readonly number[]).includes(r.minutes!) ? r.minutes! : 5,
-      ...(r.from === 'poly' || r.from === 'poly-outside' ? { from: r.from } : {})
-    }
+    return { shell: r.shell, command, cwd: dir, from: r.from }
   }
 
-  private exec(req: ConsoleRequest, cmd: string, args: string[], secrets: string[]): Promise<void> {
+  private exec(req: ConsoleRequest, cmd: string, args: string[], secrets: string[], chatItem: string): Promise<ConsoleRun> {
     const started = Date.now()
     const run: ConsoleRun = {
-      id: randomUUID(), shell: req.shell, command: maskOutput(req.command, secrets), cwd: req.cwd, minutes: req.minutes,
+      id: randomUUID(), chatItem, shell: req.shell, command: maskOutput(req.command, secrets), cwd: req.cwd,
       startedAt: new Date(started).toISOString(), status: 'running', code: null, out: '', cut: false
     }
-    this.runs = [run, ...this.runs].slice(0, MAX_RUNS)
+    this.live = run
     let timer: NodeJS.Timeout | undefined
     const changed = (now = false) => {
       if (now) clearTimeout(timer)
@@ -175,7 +162,7 @@ export class CommandConsole {
         clearTimeout(grace)
         this.child?.stdout?.destroy()
         this.child?.stderr?.destroy()
-        this.child = this.halt = undefined
+        this.child = this.halt = this.live = undefined
         for (const o of outs) o.end()
         if (error) line(maskOutput(error, secrets))
         run.status = why ?? (error ? 'error' : 'done')
@@ -185,7 +172,7 @@ export class CommandConsole {
           exitCode: code, durationMs: Date.now() - started, error: why === 'timeout' ? 'timeout' : undefined
         })
         changed(true)
-        resolve()
+        resolve(run)
       }
       let child: ChildProcess
       try {
@@ -210,7 +197,7 @@ export class CommandConsole {
         // Se qualcosa tiene aperta l'uscita, si finisce lo stesso.
         void (child.exitCode === null ? killTree(child.pid) : Promise.resolve()).finally(() => (grace ??= setTimeout(() => finish(child.exitCode), 2000)))
       }
-      limit = setTimeout(() => this.halt?.('timeout'), req.minutes * (this.deps.minuteMs ?? 60_000))
+      limit = setTimeout(() => this.halt?.('timeout'), RUN_MINUTES * (this.deps.minuteMs ?? 60_000))
       child.stdout?.on('data', (d: Buffer) => outs[0].push(d))
       child.stderr?.on('data', (d: Buffer) => outs[1].push(d))
       child.on('error', (e) => finish(null, e.message))

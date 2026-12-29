@@ -76,7 +76,12 @@ function topProject(inv: Inventory, usage: SkillUsage | undefined): string | nul
 export function starters({ inv, profiles, usage }: PromptData): string[] {
   const out: string[] = []
   const apps = presentApps(inv)
-  const budgets = apps.map((a) => appBudget(inv, profiles, a))
+  // Le segnalazioni che l'utente ha scelto di ignorare non diventano domande.
+  const ignored = new Set(inv.entities.filter((e) => e.ignored).map((e) => e.key))
+  const budgets = apps.map((a) => {
+    const b = appBudget(inv, profiles, a)
+    return { ...b, doubleLoaded: b.doubleLoaded.filter((n) => !ignored.has(`skill:${n}`)) }
+  })
 
   const doubled = budgets.filter((b) => b.doubleLoaded.length).sort((a, b) => b.doubleLoaded.length - a.doubleLoaded.length)[0]
   if (doubled) {
@@ -94,7 +99,7 @@ export function starters({ inv, profiles, usage }: PromptData): string[] {
     )
   }
 
-  const divergent = inv.entities.filter((e) => e.status === 'divergent')
+  const divergent = inv.entities.filter((e) => !e.ignored && e.status === 'divergent')
   if (divergent.length === 1) {
     const where = appsPhrase(divergent[0].apps)
     out.push(
@@ -154,7 +159,7 @@ export function starters({ inv, profiles, usage }: PromptData): string[] {
   const project = topProject(inv, usage)
   if (project) out.push(tr(`Cosa mi suggerisci per ${project}, il progetto che uso di più?`, `What do you suggest for ${project}, the project I use the most?`))
 
-  const dup = inv.entities.filter((e) => e.status === 'duplicate')
+  const dup = inv.entities.filter((e) => !e.ignored && e.status === 'duplicate')
   if (dup.length === 1) out.push(tr(`Come verifico se la stessa app carica più copie di «${dup[0].name}»?`, `How can I check whether the same app loads multiple copies of “${dup[0].name}”?`))
   else if (dup.length) out.push(tr(`Come verifico quali dei ${dup.length} duplicati vengono caricati insieme?`, `How can I check which of the ${dup.length} duplicates load together?`))
 
@@ -218,11 +223,11 @@ const STATUS_TEXT: Partial<Record<EntityStatus, { one: string; what: string; ask
   }
 }
 
-/** Tutti gli elementi con lo stato dato, i più pesanti per primi. */
+/** Tutti gli elementi con lo stato dato, i più pesanti per primi, senza le segnalazioni ignorate. */
 export function askStatus({ inv, profiles }: PromptData, status: 'divergent' | 'duplicate'): string {
   const t = STATUS_TEXT[status]!
   const list = inv.entities
-    .filter((e) => e.status === status)
+    .filter((e) => !e.ignored && e.status === status)
     .map((e) => ({ e, w: entityWeight(e, inv, profiles)?.openai ?? 0 }))
     .sort((a, b) => b.w - a.w)
   const insts = instMap(inv)

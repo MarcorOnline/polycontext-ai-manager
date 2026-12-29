@@ -1,3 +1,4 @@
+import { hasExternalContent } from '../src/shared/script'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { Diagnostics } from '../src/main/core/diagnostics'
 import os from 'node:os'
@@ -775,10 +776,11 @@ describe('copilota: tasto Esegui dei blocchi di codice', () => {
 
   async function withReply(reply: Reply, extra: Partial<CopilotDeps> = {}) {
     const asked: string[] = []
-    const ran: string[] = []
     const { copilot } = make(reply, {
-      confirmScript: async (sh, code) => (asked.push(`${sh}:${code}`), confirm),
-      execScript: async (sh, code) => (ran.push(`${sh}:${code}`), { code: 0, out: 'a\nb\n', err: '', timedOut: false }),
+      runCommand: async (req, chatItem) => {
+        asked.push(`${req.from}:${req.shell}:${req.command}`)
+        return { ...req, chatItem, id: 'test', startedAt: '', status: 'done', code: 0, out: 'a\nb\n', cut: false }
+      },
       ...extra
     })
     await ready(copilot)
@@ -786,39 +788,48 @@ describe('copilota: tasto Esegui dei blocchi di codice', () => {
     await copilot.say('come vedo la home?')
     await until(() => copilot.state().status === 'idle')
     const reply1 = copilot.state().items.find((i) => i.kind === 'assistant' && i.text.includes('```'))!
-    return { copilot, asked, ran, id: reply1.id }
+    return { copilot, asked, id: reply1.id }
   }
-  let confirm = true
-  beforeEach(() => void (confirm = true))
 
-  it('esegue solo dopo la conferma, con la shell del linguaggio del blocco', async () => {
-    const { copilot, asked, ran, id } = await withReply(() => [init(), text('m1', REPLY), done()])
-    const r = await copilot.runScript(id, 'powershell', SCRIPT)
-    expect(r).toMatchObject({ shell: 'powershell', code: 0, out: 'a\nb\n' })
-    expect(asked).toEqual([`powershell:${SCRIPT}`])
-    expect(ran).toEqual([`powershell:${SCRIPT}`])
-    expect((await copilot.runScript(id, 'bash', 'ls ~ | head -3')).shell).toBe('bash')
+  it('invia il risultato nella chat e tratta l’uscita come contenuto esterno', async () => {
+    const { copilot, asked, id } = await withReply(() => [init(), text('m1', REPLY), done()])
+    expect(await copilot.runScript(id, 'powershell', SCRIPT)).toMatchObject({ sent: true, code: 0 })
+    await until(() => copilot.state().status === 'idle')
+    expect(copilot.state().items.filter(i => i.kind === 'user').at(-1)).toMatchObject({ text: expect.stringContaining('a\nb') })
+    expect(hasExternalContent(copilot.state().items)).toBe(true)
+    await copilot.runScript(id, 'bash', 'ls ~ | head -3')
+    expect(asked).toEqual(['poly:powershell:' + SCRIPT, 'poly-outside:bash:ls ~ | head -3'])
   })
 
-  it('un comando con una sua cartella si apre nella Console, non parte dalla home', async () => {
-    const { copilot, asked, id } = await withReply(() => [init(), text('m1', '```powershell cwd=C:\\sito\ngit status\n```'), done()])
-    await expect(copilot.runScript(id, 'powershell', 'git status')).rejects.toThrow(/aprilo nella Console/)
+  it('distingue blocchi identici per cartella e rifiuta percorsi diversi', async () => {
+    const reply = ['C:\\a', 'C:\\sito'].map(dir => '\x60\x60\x60powershell cwd=' + dir + '\ngit status\n\x60\x60\x60').join('\n')
+    const { copilot, asked, id } = await withReply(() => [init(), text('m1', reply), done()])
+    for (const dir of [undefined, 'C:\\altro'])
+      await expect(copilot.runScript(id, 'powershell', 'git status', dir)).rejects.toThrow(/non è in una risposta/)
     expect(asked).toEqual([])
+    expect(await copilot.runScript(id, 'powershell', 'git status', 'C:\\sito')).toMatchObject({ cwd: 'C:\\sito' })
   })
 
-  it('l’uscita arriva con i segreti mascherati', async () => {
+  it('con Annulla non invia nulla', async () => {
+    const { copilot, id } = await withReply(() => [init(), text('m1', REPLY), done()], { runCommand: async () => false })
+    expect(await copilot.runScript(id, 'powershell', SCRIPT)).toBe(false)
+    expect(hasExternalContent(copilot.state().items)).toBe(false)
+  })
+
+  it('Ferma lascia il risultato parziale fuori dalla chat', async () => {
     const { copilot, id } = await withReply(() => [init(), text('m1', REPLY), done()], {
-      outputSecrets: async () => ['valore-noto-1'],
-      execScript: async () => ({ code: 0, out: 'x valore-noto-1\n', err: 'API_TOKEN=abcd1234efgh', timedOut: false })
+      runCommand: async (req, chatItem) => ({ ...req, chatItem, id: 'test', startedAt: '', status: 'stopped', code: null, out: 'parziale', cut: false })
     })
-    expect(await copilot.runScript(id, 'powershell', SCRIPT)).toMatchObject({ out: 'x ***\n', err: 'API_TOKEN=***' })
+    expect(await copilot.runScript(id, 'powershell', SCRIPT)).toMatchObject({ sent: false, out: 'parziale' })
+    expect(hasExternalContent(copilot.state().items)).toBe(false)
   })
 
-  it('con Annulla non parte niente', async () => {
-    const { copilot, ran, id } = await withReply(() => [init(), text('m1', REPLY), done()])
-    confirm = false
-    expect(await copilot.runScript(id, 'powershell', SCRIPT)).toMatchObject({ cancelled: true })
-    expect(ran).toEqual([])
+  it('non invia il risultato a una nuova chat', async () => {
+    const { copilot, id } = await withReply(() => [init(), text('m1', REPLY), done()])
+    const pending = copilot.runScript(id, 'powershell', SCRIPT)
+    copilot.reset()
+    expect(await pending).toMatchObject({ sent: false })
+    expect(copilot.state().items).toEqual([])
   })
 
   it('rifiuta uno script che non è nella risposta, o con un linguaggio non eseguibile', async () => {
@@ -829,27 +840,9 @@ describe('copilota: tasto Esegui dei blocchi di codice', () => {
     expect(asked).toEqual([])
   })
 
-  it('niente esecuzione se la conversazione ha letto contenuti da fuori', async () => {
-    for (const tool of ['WebFetch', 'mcp__polycontext__leggi_candidato']) {
-      const { copilot, asked, id } = await withReply(() => [init(), toolUse(tool), text('m1', REPLY), done()])
-      await expect(copilot.runScript(id, 'powershell', SCRIPT)).rejects.toThrow(/contenuti da fuori/)
-      expect(asked).toEqual([])
-      copilot.reset()
-    }
-  })
-
-  it('niente esecuzione dopo uno screenshot incollato', async () => {
-    const { copilot, asked, id } = await withReply(() => [init(), text('m1', REPLY), done()])
+  it('segnala contenuti esterni nella conferma del comando', async () => {
+    const { copilot, asked, id } = await withReply(() => [init(), toolUse('WebFetch'), text('m1', REPLY), done()])
     await copilot.runScript(id, 'powershell', SCRIPT)
-    await copilot.say('e qui?', undefined, [{ mime: 'image/png', data: PNG }])
-    await until(() => copilot.state().status === 'idle')
-    await expect(copilot.runScript(id, 'powershell', SCRIPT)).rejects.toThrow(/contenuti da fuori/)
-    expect(asked).toHaveLength(1)
-  })
-
-  it('senza la conferma dell’app non parte niente', async () => {
-    const { copilot, ran, id } = await withReply(() => [init(), text('m1', REPLY), done()], { confirmScript: undefined })
-    expect(await copilot.runScript(id, 'powershell', SCRIPT)).toMatchObject({ cancelled: true })
-    expect(ran).toEqual([])
+    expect(asked).toEqual(['poly-outside:powershell:' + SCRIPT])
   })
 })

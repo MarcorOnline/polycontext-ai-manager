@@ -12,6 +12,7 @@ import { startCopilotMcp, type CopilotMcp } from './copilot/mcpServer'
 import { analysisPrompt, computeSignal, readLastAnalysis, writeLastAnalysis } from './copilot/signal'
 import { copilotTools, type CopilotSource } from './copilot/tools'
 import { isDir, normalize, readText } from './core/fsutil'
+import { IgnoredStore, markIgnored } from './core/ignored'
 import { SettingsStore } from './core/settings'
 import type { Diagnostics } from './core/diagnostics'
 import { setClaudeEstimateFactor } from './core/tokens'
@@ -65,7 +66,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
   readonly claudeMcp: ClaudeMcp
   /** Piani di approvazione in anteprima: applicati, lo stato di quel server si rilegge. */
   private approvals = new Map<string, string>()
-  /** La Console: comandi dell'utente, uno alla volta, sempre con conferma. */
+  /** I comandi della chat, uno alla volta, sempre con conferma. */
   readonly console: CommandConsole
   private mcp?: Promise<CopilotMcp>
   private inventory: Inventory | null = null
@@ -84,6 +85,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
   private inboxRun?: Promise<void>
   /** Fatti dei repo per le regole (file, estensioni, parole chiave): valgono fino alla scansione successiva. */
   private facts?: RepoFacts
+  /** Suggerimenti, candidati, strumenti e segnalazioni di stato ignorati dall'utente. */
+  private readonly ignored: IgnoredStore
 
   /** copilot: in sviluppo, motore finto al posto di Claude Code (snapshot della UI). */
   constructor(
@@ -91,6 +94,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     private opts: { version: string; diagnostics?: Diagnostics; copilot?: Partial<CopilotDeps>; systemLanguages?: string[]; confirmMcp?: (where: string, commands: string[]) => Promise<boolean>; openUrl?: (url: string) => Promise<void>; confirmCommand?: (req: ConsoleRequest) => Promise<boolean> } = { version: '0.0.0' }
   ) {
     super()
+    this.ignored = new IgnoredStore(path.join(userData, 'suggestions-ignored.json'))
     this.settings = new SettingsStore(path.join(userData, 'settings.json'))
     this.profiles = new ProfileCache(path.join(userData, 'mcp-profile-cache.json'))
     this.skillProbes = new SkillProbes(() => this.inventory?.projects.map((p) => p.path) ?? [], (cwd, family, signal) => {
@@ -153,13 +157,15 @@ export class AppService extends EventEmitter<ServiceEvents> {
       applyPlan: (id, ids) => this.applyCopilotPlan(id, ids),
       autoApplyBlock: (id) => this.sync.autoApplyBlock(id),
       undoPlan: (backupId) => this.undoCopilotPlan(backupId),
+      ignoreStatus: (items, reason) => this.ignoreStatus(items, reason),
+      restoreStatus: (keys) => this.restoreStatus(keys),
       mcpLogin: async (id) => {
         // Dopo l'avvio l'inventario viene dalla cache, senza le definizioni con i valori veri.
         if (!this.mcpDefs.size) await this.scanNow()
         return this.claudeMcp.signIn(id)
       },
       cancelMcpLogin: () => this.claudeMcp.cancel(),
-      outputSecrets: () => this.commandSecrets(),
+      runCommand: (req, itemId) => this.console.run(req, itemId),
       installTool: async (tool) => void (tool === 'whisper' ? await installWhisper(claudeEnv()) : await installSpector(claudeEnv())),
       ...opts.copilot
     })
@@ -180,6 +186,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     try {
       this.inventory = JSON.parse(await fs.readFile(this.inventoryFile, 'utf8'))
       if (this.inventory?.instances.some(i => i.native === undefined)) this.inventory = null
+      if (this.inventory) markIgnored(this.inventory, await this.ignored.statuses())
       this.status.lastScanAt = this.inventory?.scannedAt
     } catch {
       this.inventory = null
@@ -233,6 +240,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
         }
       })
       step = undefined
+      markIgnored(inventory, await this.ignored.statuses())
       this.inventory = inventory
       this.mcpDefs = mcpDefs
       this.defsRead = true
@@ -344,7 +352,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
   /** Strumenti che agli agenti sono mancati più volte. Legge le cronologie già analizzate e guarda i file, non avvia nulla. */
   async getExtras(): Promise<ExtraTool[]> {
     const usage = await this.getSkillUsage().catch(() => undefined)
-    return extraTools(usage, new Set([...(await this.loadIgnored()), ...[...this.extrasDone].map((id) => `extra|${id}`)]), { env: claudeEnv() })
+    return extraTools(usage, new Set([...(await this.ignored.ids()), ...[...this.extrasDone].map((id) => `extra|${id}`)]), { env: claudeEnv() })
   }
 
   /** Installa su clic dell'utente, un'installazione alla volta e solo ciò che la campanella sta proponendo. */
@@ -362,20 +370,6 @@ export class AppService extends EventEmitter<ServiceEvents> {
 
   // ---------------- Regole e suggerimenti per progetto (M3) ----------------
 
-  /** Suggerimenti ignorati (repo|chiave|azione, user|chiave|azione), candidati all'adozione (adopt|chiave) e strumenti (extra|id) ignorati. */
-  private get ignoredFile() {
-    return path.join(this.userData, 'suggestions-ignored.json')
-  }
-
-  private async loadIgnored(): Promise<Set<string>> {
-    try {
-      const v = JSON.parse(await fs.readFile(this.ignoredFile, 'utf8'))
-      return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
-    } catch {
-      return new Set()
-    }
-  }
-
   /** Suggerimenti di tutti i progetti: regole dell'archivio (o la predefinita), ultimo inventario, uso delle skill. Non scrive nulla. */
   async getSuggestions(rules?: Rule[]): Promise<SuggestionsResult> {
     const s = this.settings.get()
@@ -385,7 +379,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     const usage = await this.getSkillUsage().catch(() => undefined)
     const manifest = await loadManifest(s.ssotPath).catch(() => null)
     const facts = (this.facts ??= new RepoFacts(s.excludeDirs))
-    return suggest({ inv, usage, manifest, rules: info, evidence: (repo, w) => facts.evidence(repo, w), ignored: await this.loadIgnored(), keep: keepMatcher(s.keep) })
+    return suggest({ inv, usage, manifest, rules: info, evidence: (repo, w) => facts.evidence(repo, w), ignored: await this.ignored.ids(), keep: keepMatcher(s.keep) })
   }
 
   /** Anteprima di un piano delle regole: quanti suggerimenti darebbero le regole proposte, rispetto a quelle di adesso. */
@@ -461,17 +455,34 @@ export class AppService extends EventEmitter<ServiceEvents> {
 
   /** Candidati all'adozione, con quelli ignorati segnati. Non scrive nulla. */
   async adoptCandidates(): Promise<AdoptCandidate[]> {
-    const [cands, ignored] = await Promise.all([this.sync.candidates(), this.loadIgnored()])
+    const [cands, ignored] = await Promise.all([this.sync.candidates(), this.ignored.ids()])
     return cands.map((c) => (ignored.has(`adopt|${c.key}`) ? { ...c, ignored: true } : c))
   }
 
-  async ignoreSuggestion(id: string, ignored: boolean): Promise<void> {
-    const set = await this.loadIgnored()
-    if (ignored) set.add(id)
-    else set.delete(id)
-    const tmp = `${this.ignoredFile}.tmp`
-    await fs.writeFile(tmp, JSON.stringify([...set].sort(), null, 1))
-    await fs.rename(tmp, this.ignoredFile)
+  ignoreSuggestion(id: string, ignored: boolean): Promise<void> {
+    return this.ignored.set(id, ignored)
+  }
+
+  /**
+   * Ignora la segnalazione di stato (divergente, duplicato) di questi elementi, con il motivo. Con print solo se la
+   * situazione è ancora quella vista dall'utente.
+   */
+  async ignoreStatus(items: { key: string; print?: string }[], reason: string): Promise<void> {
+    if (!this.inventory) throw new Error(tr('Nessuna scansione disponibile: premi «Scansiona ora».', 'No scan available: press “Scan now”.'))
+    await this.ignored.ignoreStatus(this.inventory, items, reason)
+    await this.refreshIgnored()
+  }
+
+  async restoreStatus(keys: string[]): Promise<void> {
+    await this.ignored.restoreStatus(keys)
+    await this.refreshIgnored()
+  }
+
+  private async refreshIgnored(): Promise<void> {
+    const list = await this.ignored.statuses()
+    if (!this.inventory) return
+    markIgnored(this.inventory, list)
+    this.emit('inventory', this.inventory)
   }
 
   // ---------------- Copilota (M4) ----------------
@@ -537,6 +548,10 @@ export class AppService extends EventEmitter<ServiceEvents> {
         const plan = await this.copilotPlan(req)
         if (!plan.actions.length) return { plan }
         return { plan, ...(await this.copilot.addPlan(title, req, plan, requested)) }
+      },
+      choice: {
+        preview: (req) => this.copilotPlan(req),
+        ask: (question, options) => this.copilot.addChoice(question, options)
       },
       claudeMcp: {
         list: (project) => this.claudeMcp.list(project),

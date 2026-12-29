@@ -12,6 +12,11 @@ import { projectExceptions, syncedWarnings } from '@shared/inventorySets'
 import { ProjectPicker, SetIcon, useSyncStatus } from './InventorySets'
 import './inventory.css'
 
+/** Filtro di stato per le segnalazioni che l'utente ha scelto di ignorare. */
+const IGNORED = 'ignored'
+const errorText = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+const isReport = (e: Entity) => e.status === 'divergent' || e.status === 'duplicate'
+
 const LEVEL_LABEL: Record<Level, string> = { machine: tr('macchina', 'machine'), user: tr('utente', 'user'), project: tr('progetto', 'project') }
 
 export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
@@ -55,7 +60,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
     const item = managed.get(e.key)
     if (managedOnly && !item) return false
     if (kind && e.kind !== kind) return false
-    if (status && e.status !== status) return false
+    if (status && (status === IGNORED ? !e.ignored : e.status !== status || e.ignored)) return false
     if (app && !e.apps.includes(app) && !item?.destinations?.some(t => (t === 'claude' || t === 'mcp-claude' ? 'claude' : 'codex') === app)) return false
     if (spreadOnly) {
       if (!isSpread(e, insts, locs)) return false
@@ -105,6 +110,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
               {v}
             </option>
           ))}
+          <option value={IGNORED}>{tr('Segnalazioni ignorate', 'Ignored reports')}</option>
         </select>
         <select value={app} onChange={(e) => setApp(e.target.value as AppId | '')}>
           <option value="">{tr('Tutte le app', 'All apps')}</option>
@@ -261,7 +267,11 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                     }
                     return <td key={a} className="center">{cell}</td>
                   })}
-                  <td><span className={`status ${e.status}`}>{item?.ssotMissing || item?.targets.some(t => t.state !== 'ok') ? tr('Da verificare', 'Review') : STATUS_LABEL[e.status]}</span></td>
+                  <td>
+                    <span className={`status ${e.ignored ? 'muted' : e.status}`} title={e.ignored && ignoredText(e.ignored)}>
+                      {item?.ssotMissing || item?.targets.some(t => t.state !== 'ok') ? tr('Da verificare', 'Review') : STATUS_LABEL[e.status]}{e.ignored && ` · ${tr('ignorato', 'ignored')}`}
+                    </span>
+                  </td>
                   <td className="num">{w ? fmtTokens(w.openai) :e.kind === 'mcp' ? <span className="muted">{tr('da misurare', 'to measure')}</span> : '—'}</td>
                   <td className="num">
                     {e.kind !== 'skill' && e.kind !== 'mcp' ? '' : !ctx.usage ? <span className="muted">…</span> : e.kind === 'skill' ? <UseCell u={uses.get(usageName(e.name))} /> : ctx.usage.mcp ? <UseCell u={mcpUseOf(mcpUses, e.name, e.instanceIds.map((id) => insts.get(id)?.source).find((x) => x?.startsWith('plugin:')))} /> : ''}
@@ -340,10 +350,11 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                           <span className="muted small">{tr("Anteprima con un'operazione per installazione. Applicandola PolyContext esegue claude plugin uninstall, dopo il backup dei file che cambia.", 'Preview with one operation per install. When applied, PolyContext runs claude plugin uninstall after backing up the files it changes.')}</span>
                         </div>
                       )}
-                      {(e.status === 'divergent' || e.status === 'duplicate') && (
+                      {e.ignored ? <IgnoredReport e={e} /> : isReport(e) && (
                         <div className="row">
                           <AskButton onAsk={() => ctx.ask(askEntity(inv, e))} label={tr('Chiedi a Poly di risolvere', 'Ask Poly to fix')} />
                           <span className="muted small">{e.status === 'divergent' ? tr('Confronta le copie e propone quale tenere.', 'Compares the copies and suggests which one to keep.') : tr('Valuta se portarlo nell’archivio e collegare le cartelle.', 'Checks whether to move it into the library and link the folders.')}</span>
+                          <IgnoreReport e={e} />
                         </div>
                       )}
                       {e.kind === 'skill' && insts.get(e.instanceIds[0])?.description && (
@@ -368,7 +379,8 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
 /** Scorciatoie sempre in vista: gli stati filtrano la lista sotto, dei più pesanti se ne vedono tre. */
 function InventoryOverview({ ctx, inv, status, filterByStatus }: { ctx: Ctx; inv: Inventory; status: string; filterByStatus: (value: string) => void }) {
   const [all, setAll] = useState(false)
-  const count = (s: string) => inv.entities.filter((e) => e.status === s).length
+  const count = (s: string) => inv.entities.filter((e) => !e.ignored && e.status === s).length
+  const ignored = inv.entities.filter((e) => e.ignored).length
   const divergent = count('divergent')
   const duplicate = count('duplicate')
   const heaviest = inv.entities
@@ -399,10 +411,16 @@ function InventoryOverview({ ctx, inv, status, filterByStatus }: { ctx: Ctx; inv
             <span>{tr('progetti', 'projects')}</span>
           </button>
         </div>
-        {(divergent > 0 || duplicate > 0) && (
+        {(divergent > 0 || duplicate > 0 || ignored > 0) && (
           <div className="row ask-row">
             {divergent > 0 && <AskButton onAsk={() => ctx.ask(askStatus({ inv, profiles: ctx.profiles }, 'divergent'))} label={tr(`Chiedi a Poly di risolvere ${divergent === 1 ? 'il divergente' : `i ${divergent} divergenti`}`, `Ask Poly to fix the ${divergent} diverged ${divergent === 1 ? 'item' : 'items'}`)} />}
             {duplicate > 0 && <AskButton onAsk={() => ctx.ask(askStatus({ inv, profiles: ctx.profiles }, 'duplicate'))} label={tr(`Chiedi a Poly cosa fare ${duplicate === 1 ? 'del duplicato' : `dei ${duplicate} duplicati`}`, `Ask Poly what to do with the ${duplicate} ${duplicate === 1 ? 'duplicate' : 'duplicates'}`)} />}
+            {ignored > 0 && (
+              <button className="btn small ghost" aria-pressed={status === IGNORED} onClick={() => filterByStatus(status === IGNORED ? '' : IGNORED)}
+                title={tr('Divergenti e duplicati che hai scelto di ignorare. Non entrano nei conteggi qui sopra.', 'Diverged and duplicate items you chose to ignore. They are not in the counts above.')}>
+                {status === IGNORED ? tr('Nascondi ignorati', 'Hide ignored') : tr(`Mostra ignorati (${ignored})`, `Show ignored (${ignored})`)}
+              </button>
+            )}
           </div>
         )}
       </section>
@@ -419,8 +437,8 @@ function InventoryOverview({ ctx, inv, status, filterByStatus }: { ctx: Ctx; inv
                     </td>
                     <td className="num">{fmtTokens(w!.openai)}</td>
                     <td>
-                      <span className={`status ${e.status}`}>{STATUS_LABEL[e.status]}</span>
-                      {(e.status === 'divergent' || e.status === 'duplicate') && <AskButton compact onAsk={() => ctx.ask(askEntity(inv, e))} label={tr(`Chiedi a Poly di esaminare «${e.name}»`, `Ask Poly to review “${e.name}”`)} />}
+                      <span className={`status ${e.ignored ? 'muted' : e.status}`} title={e.ignored && ignoredText(e.ignored)}>{STATUS_LABEL[e.status]}{e.ignored && ` · ${tr('ignorato', 'ignored')}`}</span>
+                      {!e.ignored && isReport(e) && <AskButton compact onAsk={() => ctx.ask(askEntity(inv, e))} label={tr(`Chiedi a Poly di esaminare «${e.name}»`, `Ask Poly to review “${e.name}”`)} />}
                     </td>
                   </tr>
                 ))}
@@ -436,6 +454,44 @@ function InventoryOverview({ ctx, inv, status, filterByStatus }: { ctx: Ctx; inv
         </section>
       )}
     </div>
+  )
+}
+
+const ignoredText = (x: NonNullable<Entity['ignored']>) =>
+  tr(`Ignorato il ${new Date(x.at).toLocaleDateString('it-IT')}: ${x.reason}`, `Ignored on ${new Date(x.at).toLocaleDateString('en-US')}: ${x.reason}`)
+
+/** Una segnalazione ignorata: motivo, data e il pulsante per riaverla. */
+function IgnoredReport({ e }: { e: Entity }) {
+  const [error, setError] = useState<string>()
+  return (
+    <div className="row">
+      <button className="btn small ghost" onClick={() => void window.api.ignoreStatus(e.key, null).catch((x) => setError(errorText(x)))}>{tr('ripristina', 'restore')}</button>
+      <span className="muted small">
+        {ignoredText(e.ignored!)}. {tr('La segnalazione torna da sola se cambiano stato, cartelle o contenuti delle copie.', 'The report comes back by itself if the status, folders or contents of the copies change.')}
+      </span>
+      {error && <span role="alert" className="warn-text small">{error}</span>}
+    </div>
+  )
+}
+
+/** «Ignora…»: chiede il motivo, poi toglie la segnalazione da conteggi, filtri e domande. */
+function IgnoreReport({ e }: { e: Entity }) {
+  const [open, setOpen] = useState(false)
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState<string>()
+  if (!open) return <button className="btn small ghost" onClick={() => setOpen(true)}>{tr('ignora…', 'ignore…')}</button>
+  return (
+    <form className="row ignore-report" onSubmit={(ev) => {
+      ev.preventDefault()
+      void window.api.ignoreStatus(e.key, reason).catch((x) => setError(errorText(x)))
+    }}>
+      <input autoFocus maxLength={300} value={reason} onChange={(ev) => setReason(ev.target.value)} aria-label={tr('Perché la ignori', 'Why you ignore it')}
+        placeholder={tr('Perché la ignori? Es. copie diverse volute', 'Why ignore it? E.g. different copies on purpose')}
+        onKeyDown={(ev) => { if (ev.key === 'Escape') setOpen(false) }} />
+      <button className="btn small" disabled={!reason.trim()}>{tr('Ignora', 'Ignore')}</button>
+      <button type="button" className="btn small ghost" onClick={() => setOpen(false)}>{tr('Annulla', 'Cancel')}</button>
+      {error && <span role="alert" className="warn-text small">{error}</span>}
+    </form>
   )
 }
 

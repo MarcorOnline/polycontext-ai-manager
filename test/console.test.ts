@@ -44,72 +44,84 @@ function make(extra: Partial<ConsoleDeps> = {}) {
   const until = async (ok: (r: ConsoleRun) => boolean, ms = 20_000) => {
     const end = Date.now() + ms
     while (Date.now() < end) {
-      const r = c.state().runs[0]
+      const r = events.at(-1)
       if (r && ok(r)) return r
       await new Promise((f) => setTimeout(f, 25))
     }
-    throw new Error('mai arrivato: ' + JSON.stringify(c.state().runs[0]))
+    throw new Error('mai arrivato: ' + JSON.stringify(events.at(-1)))
   }
-  const run = async (command: string, shell = main, more: Partial<ConsoleRequest> = {}) => {
-    expect(await c.run({ shell, command, cwd, minutes: 5, ...more })).toBe(true)
-    return until((r) => r.status !== 'running')
+  const run = async (command: string, shell = main) => {
+    const r = await c.run({ shell, command, cwd, from: 'poly' }, 'chat')
+    if (!r) throw new Error('non confermato')
+    return r
   }
   return { c, asked, events, run, until }
 }
 
-describe('Console: conferma e controlli', () => {
+describe('comandi della chat: conferma e controlli', () => {
+  it('la chat attende la fine e riceve solo l’uscita mascherata', async () => {
+    const { c, events, run } = make({ secrets: () => ['valore-noto-1'] })
+    const done = await run('echo valore-noto-1')
+    expect(c.running()).toBeNull()
+    expect(done).toMatchObject({ status: 'done', code: 0, chatItem: 'chat', out: '***\n' })
+    expect(JSON.stringify(events)).not.toContain('valore-noto-1')
+  })
+
   it('senza conferma, o senza la finestra, non parte niente', async () => {
     for (const confirm of [async () => false, undefined]) {
-      const { c } = make({ confirm })
-      expect(await c.run({ shell: main, command: 'echo ciao > creato.txt', cwd, minutes: 5 })).toBe(false)
-      expect(c.state().runs).toEqual([])
+      const { c, events } = make({ confirm })
+      expect(await c.run({ shell: main, command: 'echo ciao > creato.txt', cwd, from: 'poly' }, 'chat')).toBe(false)
+      expect(events).toEqual([])
       expect(existsSync(path.join(cwd, 'creato.txt'))).toBe(false)
       expect(existsSync(path.join(dir, 'scripts'))).toBe(false)
     }
   })
 
-  it('rifiuta shell, comando e cartella non validi prima di chiedere', async () => {
+  it('rifiuta comando e cartella non validi prima di chiedere', async () => {
     const { c, asked } = make()
-    const base = { shell: main, command: 'echo 1', cwd, minutes: 5 }
-    await expect(c.run({ ...base, shell: 'node' })).rejects.toThrow(/Shell non valida/)
-    await expect(c.run({ ...base, command: '  ' })).rejects.toThrow(/Scrivi un comando/)
-    await expect(c.run({ ...base, cwd: 'relativa' })).rejects.toThrow(/percorso completo/)
-    await expect(c.run({ ...base, cwd: path.join(dir, 'manca') })).rejects.toThrow(/non esiste/)
-    for (const net of ['\\\\server\\share', '//server/share', '\\\\?\\C:\\']) await expect(c.run({ ...base, cwd: net })).rejects.toThrow(/cartelle di rete/)
-    await expect(c.run(undefined)).rejects.toThrow(/Shell non valida/)
+    const base: ConsoleRequest = { shell: main, command: 'echo 1', cwd, from: 'poly' }
+    const run = (more: Partial<ConsoleRequest>) => c.run({ ...base, ...more }, 'chat')
+    await expect(run({ command: '  ' })).rejects.toThrow(/è vuoto/)
+    await expect(run({ command: 'x'.repeat(20_001) })).rejects.toThrow(/troppo lungo/)
+    await expect(run({ cwd: 'relativa' })).rejects.toThrow(/percorso completo/)
+    await expect(run({ cwd: path.join(dir, 'manca') })).rejects.toThrow(/non esiste/)
+    for (const net of ['\\\\server\\share', '//server/share', '\\\\?\\C:\\']) await expect(run({ cwd: net })).rejects.toThrow(/cartelle di rete/)
     expect(asked).toEqual([])
-    // Un errore non lascia la Console occupata.
-    expect(await c.run(base)).toBe(true)
+    // Un errore non blocca il comando dopo.
+    expect(await run({})).toMatchObject({ status: 'done' })
   })
 
   it('un comando alla volta, anche mentre la conferma è aperta', async () => {
     let answer!: (ok: boolean) => void
     const { c } = make({ confirm: () => new Promise((r) => (answer = r)) })
-    const first = c.run({ shell: main, command: 'echo 1', cwd, minutes: 5 })
-    await expect(c.run({ shell: main, command: 'echo 2', cwd, minutes: 5 })).rejects.toThrow(/già un comando/)
+    const first = c.run({ shell: main, command: 'echo 1', cwd, from: 'poly' }, 'chat')
+    await expect(c.run({ shell: main, command: 'echo 2', cwd, from: 'poly' }, 'chat')).rejects.toThrow(/già un comando/)
     while (!answer) await new Promise((r) => setTimeout(r, 5))
     answer(false)
     expect(await first).toBe(false)
   })
 
   it('la conferma mostra comando, cartella, tempo, provenienza e caratteri nascosti', () => {
-    const req: ConsoleRequest = { shell: 'powershell', command: 'git status', cwd: 'C:\\sito', minutes: 1 }
+    const req: ConsoleRequest = { shell: 'powershell', command: 'git status', cwd: 'C:\\sito', from: 'poly' }
     const t = confirmText(req)
     expect(t.message).toMatch(/PowerShell/)
     expect(t.detail).toContain('Cartella: C:\\sito')
     expect(t.detail).toContain('git status')
-    expect(t.detail).toContain('al massimo 1 minuto.')
-    expect(t.detail).not.toMatch(/assistente/)
-    expect(confirmText({ ...req, from: 'poly' }).detail).toMatch(/assistente AI/)
+    expect(t.detail).toContain('al massimo 5 minuti.')
+    expect(t.detail).toMatch(/Poly riceverà nella chat/)
+    expect(t.detail).toMatch(/assistente AI/)
+    expect(t.detail).not.toMatch(/testi di terzi|invisibili/)
     expect(confirmText({ ...req, from: 'poly-outside' }).detail).toMatch(/testi di terzi/)
     expect(confirmText({ ...req, command: 'echo a\u202eb\u200b' }).detail).toContain('echo a⟨U+202E⟩b⟨U+200B⟩')
+    // Nascosti oltre la parte mostrata: la conferma lo dice lo stesso.
+    expect(confirmText({ ...req, command: Array(60).fill('x').join('\n') + '\u202e' }).detail).toMatch(/caratteri invisibili/)
     expect(confirmText({ ...req, command: Array(60).fill('x').join('\n') }).detail).toContain('altre 20 righe')
     expect(confirmText({ ...req, command: 'x'.repeat(5000) }).detail).toContain('altri 2000 caratteri')
     expect(visibleText('perché\r\n\tsì')).toBe('perché\n\tsì')
   })
 })
 
-describe('Console: esecuzione vera', () => {
+describe('comandi della chat: esecuzione vera', () => {
   it.each((['powershell', 'cmd', 'bash', 'zsh'] as ScriptShell[]).filter(has))('%s: cartella, accenti, codice di uscita, file temporaneo cancellato', async (shell) => {
     const { run, events } = make()
     const where = { powershell: '(Get-Location).Path', cmd: 'cd', bash: 'basename "$PWD"', zsh: 'basename "$PWD"' }[shell]
@@ -143,29 +155,31 @@ describe('Console: esecuzione vera', () => {
       expect(pids(r).map(isAlive)).toEqual([false, false])
     }
     const a = make()
-    await a.c.run({ shell: main, command: 'node padre.cjs', cwd, minutes: 5 })
+    const first = a.run('node padre.cjs')
     expect(pids(await a.until((r) => /pid \d+ \d+/.test(r.out))).every(isAlive)).toBe(true)
-    a.c.stop()
-    const stopped = await a.until((r) => r.status !== 'running')
+    a.c.stop('altro-comando')
+    expect(a.c.running()).toMatchObject({ status: 'running', chatItem: 'chat' })
+    a.c.stop(a.c.running()!.id)
+    const stopped = await first
+    expect(a.c.running()).toBeNull()
     expect(stopped.status).toBe('stopped')
     await dead(stopped)
     // Fermato quello, se ne può lanciare un altro.
     expect((await a.run('echo ancora')).out).toContain('ancora')
 
-    const b = make({ minuteMs: 4000 })
-    const timed = await b.run('node padre.cjs', main, { minutes: 1 })
+    const b = make({ minuteMs: 800 })
+    const timed = await b.run('node padre.cjs')
     expect(timed.status).toBe('timeout')
     await dead(timed)
   })
 
-  it('l’uscita lunga tiene la fine; i comandi finiti si svuotano', async () => {
-    const { c, run } = make()
+  it('l’uscita lunga tiene la fine', async () => {
+    const { run } = make()
     const r = await run(`node -e "for(let i=0;i<40000;i++)console.log('riga '+i)"`)
     expect(r.cut).toBe(true)
     expect(r.out.length).toBeLessThanOrEqual(200_000)
     expect(r.out).toMatch(/^riga \d+\n/)
     expect(r.out.trimEnd()).toMatch(/riga 39999$/)
-    expect(c.clear().runs).toEqual([])
   })
 
   it('segreti mascherati nell’uscita, negli eventi e nel comando mostrato', async () => {
@@ -177,7 +191,7 @@ describe('Console: esecuzione vera', () => {
   })
 })
 
-describe('Console: segreti', () => {
+describe('comandi della chat: segreti', () => {
   const SECRET = 'Zx9kQ2mL7pR4tV8w'
   it.each([
     `API_KEY=${SECRET}`,
@@ -245,7 +259,7 @@ describe('Console: segreti', () => {
   })
 })
 
-describe('Console: dalla chat e verso la chat', () => {
+describe('comandi della chat: dal blocco e verso Poly', () => {
   it('la cartella sta nella riga di apertura del blocco', () => {
     expect(codeBlocks('```powershell cwd=C:\\miei progetti\\sito\ngit status\n```')).toEqual([{ lang: 'powershell', code: 'git status', cwd: 'C:\\miei progetti\\sito' }])
     expect(codeBlocks('```zsh cwd="/a b"\nls\n```')[0].cwd).toBe('/a b')
@@ -254,7 +268,7 @@ describe('Console: dalla chat e verso la chat', () => {
   })
 
   it('l’uscita mandata a Poly segna la conversazione come contenuto da fuori', () => {
-    const run: ConsoleRun = { id: '1', shell: 'bash', command: 'cat x', cwd: '/x', minutes: 5, startedAt: '', status: 'done', code: 1, out: 'inizio\n' + 'riga\n'.repeat(4000) + '```\nfine\n', cut: false }
+    const run: ConsoleRun = { id: '1', chatItem: 'chat', shell: 'bash', command: 'cat x', cwd: '/x', startedAt: '', status: 'done', code: 1, out: 'inizio\n' + 'riga\n'.repeat(4000) + '```\nfine\n', cut: false }
     const text = consolePrompt(run)
     expect(text).toContain('codice di uscita 1')
     expect(text).toContain("'''\nfine")

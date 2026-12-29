@@ -120,6 +120,32 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
         await shot('02a-native')
         await click('.inventory tbody button[aria-expanded]', '')
       }
+      // Una segnalazione ignorata, con il motivo: esce dal conteggio e si ritrova con «Mostra ignorati».
+      if (await click('.inventory-overview .stat', '')) {
+        await wait(250)
+        await win.webContents.executeJavaScript(`document.querySelector('tr.trow')?.click()`)
+        await wait(200)
+        if (await click('.detail .btn', tr('ignora…', 'ignore…'))) {
+          await wait(150)
+          await win.webContents.executeJavaScript(
+            `(() => { const t = document.querySelector('.ignore-report input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(t, 'versioni diverse volute'); t.dispatchEvent(new Event('input', { bubbles: true })); t.scrollIntoView({ block: 'center' }) })()`
+          )
+          await wait(150)
+          await shot('02a-ignora')
+          await click('.ignore-report .btn', tr('Ignora', 'Ignore'))
+          await wait(400)
+          await click('.ask-row .btn', tr('Mostra ignorati', 'Show ignored'))
+          await wait(250)
+          await win.webContents.executeJavaScript(`document.querySelector('tr.trow')?.click()`)
+          await wait(200)
+          await win.webContents.executeJavaScript(`document.querySelector('.detail > td > .row:last-of-type')?.scrollIntoView({ block: 'center' })`)
+          await wait(250)
+          await shot('02a-ignorati')
+          await click('.detail .btn', tr('ripristina', 'restore'))
+          await wait(300)
+        }
+        await selectOption('.filters select:nth-of-type(2)', '')
+      }
       win.setSize(960, height)
       await wait(300)
       await shot('02a-small')
@@ -234,25 +260,6 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   await click('.nav', tr('Valutatore di skill', 'Skill evaluator'))
   await wait(600)
   await shot('01b-valutatore')
-  // La Console: comandi finti mandati alla UI, nessun processo.
-  await click('.nav', 'Console')
-  await wait(400)
-  await shot('01c-console')
-  const at = Date.now()
-  const cmd = (id: string, x: Partial<ConsoleRun>): ConsoleRun => ({
-    id, shell: 'powershell', command: 'claude mcp list', cwd: 'C:\\progetti\\sito', minutes: 5, startedAt: new Date(at - 4200).toISOString(), status: 'done', code: 0, out: '', cut: false, ...x
-  })
-  for (const r of [
-    cmd('a', { endedAt: new Date(at).toISOString(), out: 'Checking MCP server health...\n\nfigma: https://mcp.figma.com/mcp (HTTP) - ! Needs authentication\nFIGMA_TOKEN=***\n' }),
-    cmd('b', { shell: 'bash', command: 'npm test', endedAt: new Date(at).toISOString(), code: 1, out: Array.from({ length: 60 }, (_, i) => `riga ${i + 1}`).join('\n') + '\n', cut: true }),
-    cmd('c', { command: 'npm run build', status: 'running', code: null, out: 'vite v7 building for production...\n' })
-  ]) win.webContents.send('ev:console', r)
-  await wait(400)
-  await shot('01d-console-comandi')
-  win.setSize(960, height)
-  await wait(300)
-  await shot('01e-console-small')
-  win.setSize(width, height)
   await click('.nav', tr('Impostazioni', 'Settings'))
   await wait(300)
   await win.webContents.executeJavaScript(
@@ -446,17 +453,16 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await shot('20-assistente-risposta')
     // Il tasto Esegui di un blocco di codice: con il finto niente conferma e niente processi, l'uscita compare sotto.
     await click('.cp-code-bar .btn', tr('Esegui', 'Run'))
-    await wait(400)
+    await wait(800)
     await win.webContents.executeJavaScript(`document.querySelector('.cp-code-out')?.scrollIntoView({ block: 'center' })`)
     await wait(200)
     await shot('20a-assistente-script-eseguito')
-    // Lo stesso blocco nella Console: il comando va nel modulo, non parte.
-    if (await click('.cp-code-bar .btn', tr('Apri nella Console', 'Open in Console'))) {
-      await wait(400)
-      await shot('20a2-assistente-console')
-      await click('.nav', tr('Agenti', 'Agents'))
-      await wait(300)
-    }
+    // Un comando in corso, mandato alla UI senza avviare processi: la riga con Ferma sopra la casella.
+    const live: ConsoleRun = { id: 'finto', chatItem: 'finto', shell: 'powershell', command: 'npm run build', cwd: 'C:\\progetti\\sito', startedAt: new Date().toISOString(), status: 'running', code: null, out: '', cut: false }
+    win.webContents.send('ev:console', live)
+    await wait(300)
+    await shot('20a2-assistente-comando-in-corso')
+    win.webContents.send('ev:console', { ...live, status: 'done', code: 0 })
     await win.webContents.executeJavaScript(`document.querySelector('.cp-plan')?.scrollIntoView({ block: 'center' })`)
     await wait(300)
     await shot('20b-assistente-piano')
@@ -566,6 +572,16 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await win.webContents.executeJavaScript(`[...document.querySelectorAll('.cp-plan')].at(-1)?.scrollIntoView({ block: 'start' })`)
     await wait(300)
     await shot('20q-annullato')
+    // Più interventi possibili: la scheda di scelta, poi l'anteprima aperta dal clic (che non si applica).
+    await click('.cp-head .btn', tr('Nuova', 'New'))
+    await wait(400)
+    await say(tr('Ho due versioni di pdf: cosa faccio?', 'I have two versions of pdf: what should I do?'))
+    await win.webContents.executeJavaScript(`document.querySelector('.cp-choice')?.scrollIntoView({ block: 'start' })`)
+    await wait(300)
+    await shot('20q2-scelta')
+    await click('.cp-choice .cp-option', '')
+    await wait(500)
+    await shot('20q3-scelta-anteprima')
     await autoApply(false)
     await click('.nav', tr('Agenti', 'Agents'))
     await wait(400)

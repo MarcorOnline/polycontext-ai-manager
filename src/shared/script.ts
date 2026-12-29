@@ -51,24 +51,14 @@ export const OUTPUT_NOTE = () => tr(NOTE_IT, NOTE_EN)
 const EXTERNAL_TOOLS = ['WebSearch', 'WebFetch', 'scarica_skill', 'valuta_candidato', 'leggi_candidato', 'controllo_sicurezza', 'analizza_video']
 
 /**
- * La conversazione ha letto contenuti da fuori (web, skill scaricate, video, screenshot incollati, uscite della Console, piani arrivati da altri agenti):
- * un testo scritto apposta potrebbe aver suggerito lo script, quindi niente tasto Esegui.
+ * La conversazione ha letto contenuti da fuori (web, skill scaricate, video, screenshot incollati, uscite dei comandi, piani arrivati da altri agenti):
+ * un testo scritto apposta potrebbe aver suggerito lo script, quindi la conferma lo dice e niente applicazione automatica.
  */
 export function hasExternalContent(items: CopilotItem[]): boolean {
   return items.some(
     (i) =>
       (i.kind === 'tool' && EXTERNAL_TOOLS.some((t) => i.name === t || i.name.endsWith(`__${t}`))) ||
-      (i.kind === 'user' && (!!i.images?.length || i.text.includes(NOTE_IT) || i.text.includes(NOTE_EN))) ||
+      (i.kind === 'user' && (i.consoleOutput || !!i.images?.length || i.text.includes(NOTE_IT) || i.text.includes(NOTE_EN))) ||
       (i.kind === 'plan' && !!i.from)
   )
-}
-
-export interface ScriptRunResult {
-  /** L'utente ha detto no alla conferma: non è partito niente. */
-  cancelled?: boolean
-  shell: ScriptShell
-  code: number | null
-  out: string
-  err: string
-  timedOut: boolean
 }

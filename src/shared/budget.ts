@@ -122,6 +122,17 @@ function toolRank(app: ToolAppId, loc: Location | undefined): number {
   return fam * 2 + (loc.level === 'project' ? 0 : 1)
 }
 
+/**
+ * Server MCP con lo stesso nome in più file: Claude si collega una volta sola, con la definizione che prevale: locale,
+ * progetto, utente (https://code.claude.com/docs/en/mcp). managed-mcp.json esclude tutte le altre (/docs/en/managed-mcp).
+ * Le configurazioni di Claude Desktop vengono dopo quelle di Claude Code. Anche Codex tiene una voce per nome, prima il progetto.
+ */
+function mcpRank(app: AppId, loc: Location | undefined): number {
+  if (loc?.level === 'machine') return isClaudeApp(app) ? 0 : 5
+  if (loc?.level === 'project') return loc.id.startsWith('project:claude-local:') ? 1 : 2
+  return loc?.id.startsWith('user:claude-desktop:') || loc?.id.startsWith('user:claude-ext:') ? 4 : 3
+}
+
 /** Spenti per un'app sola (skillOverrides di Claude, [[skills.config]] di Codex, approvazioni di .mcp.json): gli altri strumenti li caricano. */
 const APP_ONLY_OFF = new Set([USER_SKILL_OFF, CODEX_SKILL_OFF, CODEX_BUNDLED_OFF, 'deniedMcpServers in settings.json', 'disabledMcpjsonServers in ~/.claude.json'])
 
@@ -273,7 +284,8 @@ function loadBudget(inv: Inventory, profiles: ProfileMap, app: AppId, projectPat
   const plugins = claudePluginStates(inv, app, projectPath, extra)
   const tool = isToolApp(app) ? app : undefined
   const byName = new Set<string>()
-  const ordered = tool ? [...inv.instances].sort((a, b) => toolRank(tool, locs.get(a.locationId)) - toolRank(tool, locs.get(b.locationId))) : inv.instances
+  const rank = (i: Instance) => (tool ? toolRank(tool, locs.get(i.locationId)) : i.kind === 'mcp' ? mcpRank(app, locs.get(i.locationId)) : 0)
+  const ordered = [...inv.instances].sort((a, b) => rank(a) - rank(b))
   for (const inst of ordered) {
     if (inst.kind === 'plugin') continue
     // Le skill incluse con Codex (.system) le carica solo Codex.
@@ -315,7 +327,8 @@ function loadBudget(inv: Inventory, profiles: ProfileMap, app: AppId, projectPat
       if (byName.has(k)) continue
       byName.add(k)
     }
-    const dedupe = `${inst.kind}|${inst.name.toLowerCase()}|${(inst.kind === 'mcp' ? inst.mcpConfigHash : inst.realPath)?.toLowerCase()}`
+    // Fuori dai plugin un server MCP conta una volta per nome: la prima definizione accesa è quella che prevale.
+    const dedupe = `${inst.kind}|${inst.name.toLowerCase()}|${(inst.kind !== 'mcp' ? inst.realPath : inst.source?.startsWith('plugin:') ? inst.mcpConfigHash : '')?.toLowerCase()}`
     if (seen.has(dedupe)) continue
     seen.add(dedupe)
     if (inst.kind === 'skill') {

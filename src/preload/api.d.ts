@@ -36,8 +36,7 @@ import type {
   UninstallRequest
 } from '../shared/types'
 import type { ClaudeMcpReport } from '../shared/claudeMcp'
-import type { ScriptRunResult } from '../shared/script'
-import type { ConsoleRequest, ConsoleRun, ConsoleState } from '../shared/console'
+import type { ConsoleRun } from '../shared/console'
 
 /** API esposta al renderer come `window.api`. Unica dichiarazione: preload e renderer la condividono. */
 export interface PolyApi {
@@ -52,8 +51,7 @@ export interface PolyApi {
   onUpdateStatus(cb: (s: UpdateStatus) => void): () => void
   getSettings(): Promise<Settings>
   updateSettings(patch: Partial<Settings>): Promise<Settings>
-  /** single: una sola cartella (Console). */
-  pickFolders(single?: boolean): Promise<string[]>
+  pickFolders(): Promise<string[]>
   getInventory(): Promise<Inventory | null>
   getScanStatus(): Promise<ScanStatus>
   scanNow(): Promise<void>
@@ -81,16 +79,16 @@ export interface PolyApi {
   getSuggestions(): Promise<SuggestionsResult>
   /** "Ignora" un suggerimento (id repo|chiave|azione): stato interno dell'app, nella cartella dati. */
   ignoreSuggestion(id: string, ignored: boolean): Promise<void>
+  /** Ignora la segnalazione di stato (divergente, duplicato) di un elemento, con il motivo; null la ripristina. L'inventario aggiornato arriva con onInventory. */
+  ignoreStatus(key: string, reason: string | null): Promise<void>
   /** Strumenti che agli agenti sono mancati in più sessioni e che si possono installare (nessun processo avviato). */
   getExtras(): Promise<ExtraTool[]>
   /** Installa con pip, winget o brew gli strumenti proposti. Solo su clic dell'utente. */
   installExtras(ids: string[]): Promise<ExtraResult>
-  consoleState(): Promise<ConsoleState>
-  /** Esegue un comando nella Console, dopo la finestra di conferma del main. started false: l'utente ha detto no. */
-  consoleRun(req: ConsoleRequest): Promise<{ started: boolean } | { error: string }>
+  /** Il comando della chat in corso, se c'è. */
+  consoleRunning(): Promise<ConsoleRun | null>
   /** Ferma il comando in corso, con tutti i suoi processi. */
-  consoleStop(): Promise<void>
-  consoleClear(): Promise<ConsoleState>
+  consoleStop(id?: string): Promise<void>
   onConsole(cb: (run: ConsoleRun) => void): () => void
   reveal(path: string): Promise<void>
   // Copilota (M4): il Claude Code installato, isolato, che legge tramite il server MCP di PolyContext e non scrive.
@@ -126,11 +124,15 @@ export interface PolyApi {
   copilotApplyPlan(itemId: string, actionIds: string[]): Promise<CopilotState | { error: string }>
   copilotDiscardPlan(itemId: string): Promise<CopilotState | { error: string }>
   /** Il tasto Esegui di un blocco di codice: il main controlla lo script, chiede conferma con una finestra di sistema e lo esegue. */
-  copilotRunScript(itemId: string, lang: string, code: string): Promise<ScriptRunResult | { error: string }>
+  copilotRunScript(itemId: string, lang: string, code: string, cwd?: string): Promise<(ConsoleRun & { sent: boolean }) | false | { error: string }>
   /** Rifà l'anteprima scaduta con la stessa richiesta. */
   copilotRefreshPlan(itemId: string): Promise<CopilotState | { error: string }>
   /** Annulla un piano applicato nella chat: ripristina il suo backup (solo se ogni operazione ne aveva uno). */
   copilotUndoPlan(itemId: string): Promise<CopilotState | { error: string }>
+  /** Sceglie un'opzione di una scheda di scelta; null è «Altro…»: l'utente risponde scrivendo. */
+  copilotChoose(itemId: string, optionId: string | null): Promise<CopilotState | { error: string }>
+  /** Annulla l'esclusione scelta: la segnalazione torna e la scheda si riapre. */
+  copilotUndoChoice(itemId: string): Promise<CopilotState | { error: string }>
   /** Richiesta di installare un programma del valutatore (SkillSpector): installa o rifiuta, su clic. */
   copilotToolSetup(itemId: string, choice: 'install' | 'skip'): Promise<CopilotState | { error: string }>
   /** Scheda di accesso a un server MCP nella chat: apre il browser, annulla l'attesa o rifiuta, su clic. */
