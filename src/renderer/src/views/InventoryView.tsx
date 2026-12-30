@@ -8,7 +8,7 @@ import { activeText, claudePluginState, claudePluginStates, entityCopies, entity
 import { Connectors } from './ClaudeMcpStatus'
 import { AskButton } from '../copilot/AskButton'
 import { askEntity, askStatus } from '../copilot/prompts'
-import { projectExceptions, syncedWarnings } from '@shared/inventorySets'
+import { projectExceptions, shareRoute, syncedWarnings } from '@shared/inventorySets'
 import { ProjectPicker, SetIcon, useSyncStatus } from './InventorySets'
 import './inventory.css'
 
@@ -145,8 +145,8 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
         <span className="dot-key"><SetIcon icon="lock" />{tr('Sorgente', 'Source')}</span>
         <span className="dot-key"><i className="observed" data-on="true" />{tr('Rilevato', 'Detected')}</span>
         <span>{tr('Nei progetti: vale per tutti, tranne quelli che scelgono diversamente', 'In projects: applies to all, except those that choose otherwise')}</span>
-        <span className="bridge-picker">Poly Bridge</span>
-        <ProjectPicker placeholder={tr('Scegli progetto', 'Choose project')} projects={inv.projects} selected={project} choose={setRepo} />
+        <span className="bridge-picker">{tr('Collega in', 'Link in')}</span>
+        <ProjectPicker placeholder={tr('Tutti i progetti', 'All projects')} projects={inv.projects} selected={project} choose={setRepo} />
       </div>
       {query && (!kind || kind === 'mcp') && !status && <Connectors inv={inv} query={query} />}
       <div className="inv-scroll">
@@ -198,6 +198,10 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
             const exceptText = except.length ? (enabled ? tr('Spento in: ', 'Off in: ') : tr('Acceso in: ', 'On in: ')) + except.join(', ')
               + (apps.includes('opencode') && item?.destinations?.includes('mcp-opencode') ? tr('. OpenCode non applica le eccezioni per progetto.', '. OpenCode does not apply per-project exceptions.') : '') : ''
             const present = presentIn(e, insts, locs)
+            // Skill distribuite da claude.ai o da un plugin e non ancora in archivio: si portano lì in mirroring, per tutti gli agenti.
+            const mirrors = skills.map(i => managed.get('skill:' + i.name.toLowerCase())).filter(m => m?.mirror)
+            const shareable = (from: 'claude' | 'codex') => (e.kind === 'plugin' ? skills : copies)
+              .filter(i => i.kind === 'skill' && isLoaded(i) && (!i.native || i.synced) && shareRoute(i) === 'mirror' && locs.get(i.locationId)?.consumers.includes(from) && !managed.has('skill:' + i.name.toLowerCase()))
             const scope = (on: boolean, app?: 'claude' | 'codex') => action.preview(() =>
               window.api.planScope((item || app ? [app] : (['claude', 'codex'] as const).filter(a => user.some(i => locs.get(i.locationId)?.consumers.includes(a))))
                 .map(a => ({ key, value: on ? 'on' : 'off', app: a }))))
@@ -211,7 +215,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                   </td>
                   <td className="inv-origin">
                     <span className={`tag ${e.kind}`}>{KIND_LABEL[e.kind]}</span>
-                    {item ? <strong>Poly</strong> : locked ? <span>{source ? 'claude.ai' : (skills[0] ?? copies.find(i => i.source?.startsWith('plugin:') && isLoaded(i)))?.source?.slice(7).split('@')[0] || 'claude.ai'}</span>
+                    {item ? <><strong>Poly</strong>{item.mirror && tr(` · in mirroring da ${item.mirror.label}`, ` · mirrored from ${item.mirror.label}`)}</> : locked ? <span>{source ? 'claude.ai' : (skills[0] ?? copies.find(i => i.source?.startsWith('plugin:') && isLoaded(i)))?.source?.slice(7).split('@')[0] || 'claude.ai'}</span>
                       : <ScopeTags e={e} insts={insts} locs={locs} />}
                   </td>
                   <td onClick={ev => ev.stopPropagation()}>
@@ -237,7 +241,10 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                     let cell = <span className="observed" data-on={active} data-present={present.has(a)}
                       role="img" aria-label={label + (active ? tr('Attivo', 'Active') : off ?? (present.has(a) ? tr('Spento', 'Off') : tr('Assente', 'Absent')))}
                       title={active ? tr('Rilevato come attivo', 'Detected as active') : off ?? (present.has(a) ? tr('Presente ma spento', 'Present but off') : tr('Assente', 'Absent'))} />
-                    if (locked && a === 'claude' && !shadow) {
+                    if (item?.mirror?.from === a) {
+                      const msg = tr(`Originale di ${item.mirror.label}, aggiornato da lì`, `Original from ${item.mirror.label}, updated there`)
+                      cell = <span className={active ? 'check' : 'muted'} role="img" aria-label={label + msg} title={msg}><SetIcon icon="lock" /></span>
+                    } else if (locked && a === 'claude' && !shadow) {
                       const msg = tr('Sorgente gestita su claude.ai', 'Source managed on claude.ai') + ' · ' + (active ? tr('attiva', 'active') : tr('spenta', 'off'))
                       cell = <span className={active ? 'check' : 'muted'} role="img" aria-label={label + msg} title={msg}><SetIcon icon="lock" /></span>
                     } else if (item && (a === 'claude' || a === 'codex' || (a === 'opencode' && item.kind === 'mcp'))) {
@@ -246,12 +253,16 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                         () => action.preview(() => window.api.planTarget(item.key, a, !on)))
                     } else if (skills.length && (a === 'codex' || a === 'opencode') && bridgeAvailable(a, ctx.settings.hiddenTools)) {
                       const linked = skills.filter(i => refs.some(r => r.referenceTo === i.id && locs.get(r.locationId)?.consumers[0] === a))
-                      const on = linked.length === skills.length
+                      const on = project ? linked.length === skills.length : mirrors.length === skills.length
                       const chosen = skills.filter(i => on || !linked.includes(i))
                       const names = chosen.map(i => i.name)
-                      const msg = !project ? tr('Scegli un progetto per Poly Bridge', 'Choose a project for Poly Bridge')
+                      const share = shareable('claude')
+                      const msg = !project ? on ? tr('Togli dall’archivio', 'Remove from library')
+                          : share.length ? tr('Porta in archivio in mirroring: la ricevono tutti gli agenti', 'Mirror in the library: every agent gets it') : tr('Scegli un progetto per collegarla solo lì', 'Choose a project to link it there only')
                         : (on ? tr('Scollega', 'Unlink') : tr('Collega', 'Link')) + ' · ' + names.join(', ') + ' · ' + project.name
                       cell = control(on, msg, () => {
+                        if (!project && on) return action.preview(() => window.api.planUnmanage(mirrors.map(m => m!.key)))
+                        if (!project && share.length) return action.preview(() => window.api.planShare('claude', share.map(i => i.id)))
                         if (!project) {
                           document.querySelector<HTMLButtonElement>('.distribution .inv-picker button')?.click()
                           return
@@ -265,6 +276,8 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       if (toggle && installed) cell = control(installed.enabled, installed.enabled ? tr('Spegni', 'Turn off') : tr('Accendi', 'Turn on'), () => scope(!installed.enabled, a))
                       else if (!present.has(a) && origin && (e.kind === 'skill' || e.kind === 'mcp'))
                         cell = control(false, tr('Porta in Poly e condividi', 'Move to Poly and share'), () => action.preview(() => window.api.planShare(other, origin.id)))
+                      else if (!present.has(a) && e.kind === 'skill' && shareable(other).length)
+                        cell = control(false, tr('Porta in archivio in mirroring: la ricevono tutti gli agenti', 'Mirror in the library: every agent gets it'), () => action.preview(() => window.api.planShare(other, shareable(other)[0].id)))
                     }
                     return <td key={a} className="center">{cell}</td>
                   })}
@@ -285,7 +298,9 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       {item && <div className="row"><button className="pathlink" onClick={() => void window.api.reveal(item.ssotPath)}>{shortPath(item.ssotPath)}</button>
                         <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Archivio e backup', 'Library and backups')}</button></div>}
                       {exceptText && <p>{exceptText}</p>}
-                      {skills.length > 0 && <p>{tr('Poly Bridge collega al progetto solo le skill selezionate. Per gli hook usa Agenti.', 'Poly Bridge links only selected skills to the project. Use Agents for hooks.')}</p>}
+                      {item?.mirror?.problem && <p className="warn-text">{tr('Mirroring fermo', 'Mirroring paused')}: {item.mirror.problem}</p>}
+                      {skills.length > 0 && !item && <p>{project ? tr('Con un progetto scelto, il collegamento vale solo lì. Per gli hook usa Agenti.', 'With a project selected, the link applies there only. Use Agents for hooks.')
+                        : tr('Il pallino di Codex la porta in archivio in mirroring, per tutti gli agenti. Scegli un progetto per collegarla solo lì.', 'The Codex dot mirrors it in the library, for every agent. Choose a project to link it there only.')}</p>}
                       {!!copies.length && <NativeAction ctx={ctx} entity={e} />}
                       {!!copies.length && <table className="table inner">
                         <thead>

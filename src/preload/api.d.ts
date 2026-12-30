@@ -149,7 +149,8 @@ export interface PolyApi {
   verifySync(): Promise<SyncStatus>
   getAdoptCandidates(): Promise<AdoptCandidate[]>
   planAdopt(reqs: AdoptRequest[]): Promise<SyncPlan>
-  planShare(app: string, instanceId: string, repo?: string): Promise<SyncPlan>
+  /** Porta in archivio: il motore sceglie se spostare i file o tenerli in mirroring. Più elementi solo per il mirroring. */
+  planShare(app: string, instanceId: string | string[], repo?: string): Promise<SyncPlan>
   planTarget(key: string, app: TargetAppId, on: boolean): Promise<SyncPlan>
   planReferences(repo: string, remove?: boolean, target?: BridgeTarget, only?: string[], sourceIds?: string[]): Promise<SyncPlan>
   planRealign(): Promise<SyncPlan>

@@ -42,7 +42,8 @@ import { computeCandidates } from './candidates'
 import { autoApplyBlock, type PlanRecord } from './plan'
 import { referenceChanges, planReferences } from './planBridge'
 import { planShare, planAdopt, planInstall, type InstallItem } from './planAdopt'
-import { buildRealign } from './planRealign'
+import { buildRealign, suspendedMirrors } from './planRealign'
+import { mirrorItem, readMirrors, type Mirror } from './mirror'
 import { planTarget, planScope } from './planScope'
 import { planUnmanage, planRemove, planUninstall } from './planRemove'
 import { planRules, planEdit, planRestore } from './planFiles'
@@ -50,7 +51,7 @@ import { isStale, execute } from './execute'
 export { targetPath, type SyncEngineOptions } from './context'
 export type { InstallItem } from './planAdopt'
 
-const OP_ORDER: Record<SyncOp, number> = { scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: 5, rules: 0, remove: 0, edit: 5 }
+const OP_ORDER: Record<SyncOp, number> = { scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: 5, rules: 0, remove: 0, edit: 5, mirror: 1 }
 
 type Source = SyncLogEntry['source']
 
@@ -73,6 +74,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   private debounce?: NodeJS.Timeout
   private applying = false
   private noticed = new Set<string>()
+  /** Mirroring dell'ultimo controllo, con il testo dei riferimenti che il renderer non riceve. */
+  private mirrors = new Map<string, Mirror>()
   /** Scritture automatiche recenti per voce MCP: se un'app le annulla di continuo ci si ferma. */
   private autoWrites = new Map<string, number[]>()
 
@@ -94,7 +97,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
 
   /** Quello che ricevono i moduli dei piani e dell'esecuzione: ognuno dichiara nel suo tipo solo la parte che usa. */
   private get env() {
-    return { opts: this.opts, plans: this.plans, state: this.state, backupsRoot: this.backupsRoot }
+    return { opts: this.opts, plans: this.plans, state: this.state, backupsRoot: this.backupsRoot, mirrors: this.mirrors }
   }
 
   /** Si risolve quando le operazioni già in coda sono finite: l'app non si chiude a metà di un piano. */
@@ -141,12 +144,18 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       busy: this.applying,
       repos: []
     }
+    this.mirrors = new Map()
     if (!manifestExists) return base
     const c = await ctx(this.opts)
-    for (const [name, e] of Object.entries(c.manifest.skills)) base.items.push(await checkSkill(this.state, c, name, e.targets ?? [], e.default))
+    this.mirrors = await readMirrors(c, this.opts)
+    for (const [name, e] of Object.entries(c.manifest.skills)) {
+      const item = await checkSkill(this.state, c, name, e.targets ?? [], e.default)
+      const mirror = this.mirrors.get(name)
+      base.items.push(mirror ? mirrorItem(item, mirror) : item)
+    }
     for (const [name, e] of Object.entries(c.manifest.instructions)) base.items.push(await checkInstructions(this.state, c, name, e.file ?? INSTR_FILE, e.targets ?? []))
     for (const [name, e] of Object.entries(c.manifest.mcp)) base.items.push(await checkMcp(this.state, c, name, e.targets ?? [], e.default))
-    for (const repo of Object.keys(c.manifest.repos)) base.repos.push((await analyzeRepo(scopeCtx(c), repo)).status)
+    for (const repo of Object.keys(c.manifest.repos)) base.repos.push((await analyzeRepo({ ...scopeCtx(c), suspended: suspendedMirrors(this.mirrors) }, repo)).status)
     const orca = await orcaMcp(scopeCtx(c))
     if (orca.length) {
       base.orcaMcp = orca
@@ -184,8 +193,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     return this.exclusive(() => planReferences(this.env, repo, only, remove, target, sourceIds))
   }
 
-  planShare(inv: Inventory | null, app: string, id: string, repo?: string): Promise<SyncPlan> {
-    return this.exclusive(() => planShare(this.env, inv, app, id, repo))
+  planShare(inv: Inventory | null, app: string, ids: string | string[], repo?: string): Promise<SyncPlan> {
+    return this.exclusive(() => planShare(this.env, inv, app, ids, repo))
   }
 
   planAdopt(reqs: AdoptRequest[]): Promise<SyncPlan> {
@@ -379,7 +388,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         const targets = (int.targets ?? []).filter((t) => done.has(t) || int.satisfied?.includes(t))
         if (kind === 'skill' || kind === 'mcp') {
           const dflt = int.adoptDefault ? { default: int.adoptDefault } : {}
-          if (kind === 'skill') c.manifest.skills[name] = { targets: targets as SkillTargetId[], ...dflt }
+          if (kind === 'skill') c.manifest.skills[name] = { targets: targets as SkillTargetId[], ...dflt, ...(int.mirror ? { mirror: int.mirror.source } : {}) }
           else c.manifest.mcp[name] = { targets: targets as McpTargetId[], ...dflt }
           for (const r of int.repos ?? []) {
             c.manifest.repos ??= {}
@@ -546,6 +555,12 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       const dir = path.dirname(targetPath(paths, t, 'x'))
       if (await isDir(dir)) add(dir, false)
     }
+    // Le sorgenti in mirroring: claude.ai e i plugin le aggiornano o le spostano senza passare da PolyContext.
+    const manifest = await ctx(this.opts).then((c) => c.manifest, () => undefined)
+    const from = new Set(Object.values(manifest?.skills ?? {}).map((e) => e.mirror?.from))
+    const dirs = [...(from.has('claude') ? ['plugins/synced', 'plugins/cache', 'skills/synced'].map((d) => path.join(paths.claude.home, d)) : []),
+      ...(from.has('codex') ? [path.join(paths.codex.home, 'plugins', 'cache')] : [])]
+    for (const dir of dirs) if (await isDir(dir)) add(dir, true, (f) => /(^|[\\/])(SKILL\.md|[^\\/]+\.json|[^\\/.]+)$/.test(f) && !/(^|[\\/])(\.git|node_modules)([\\/]|$)/.test(f))
     add(paths.codex.home, false, (f) => f === 'AGENTS.md' || f === 'config.toml')
     add(paths.claude.home, false, (f) => f === 'CLAUDE.md')
     if (hasTarget({ opts: this.opts, paths }, 'mcp-opencode')) add(paths.tools!.opencode!, false, (f) => /^opencode\.jsonc?$/.test(f))

@@ -13,6 +13,7 @@ export function actionVerb(a: SyncAction): string {
     case 'pull':
       return tr('Adotta la modifica', 'Adopt the change')
     case 'push':
+    case 'mirror':
       return tr('Aggiorna', 'Update')
     case 'stub':
       return tr('Importa', 'Import')

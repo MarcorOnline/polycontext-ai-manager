@@ -126,12 +126,17 @@ export class Collector {
       onDemandWeight: estimateWeight(fm.body),
       source: opts.source
     }
-    if (loc.level === 'project') {
-      const ref = /^<!-- PolyContext skill reference v[12] ([a-f0-9]{64})(?: ([a-f0-9]{64}))? -->/.exec(fm.body)
-      if (linked && ref && path.basename(path.dirname(real)) === sha256(text)) {
+    const ref = linked && /^<!-- PolyContext skill reference v[12] ([a-f0-9]{64})(?: ([a-f0-9]{64}))? -->/.exec(fm.body)
+    if (ref) {
+      // Mirroring: il riferimento sta nell'archivio, a qualunque livello. Quello di Poly Bridge sta nei dati dell'app, solo nei progetti.
+      const mirror = await exists(path.join(real, '..', '..', 'polycontext.yaml'))
+      if (mirror || (loc.level === 'project' && path.basename(path.dirname(real)) === sha256(text))) {
         inst.source = 'poly-reference'
+        if (mirror) inst.mirror = true
         this.references.set(inst, ref)
       }
+    }
+    if (loc.level === 'project') {
       // Skill locale: chi l'ha installata e se è versionata (per proporre di portarla fuori).
       const origin = originText(await skillOrigin(dir, text, loc.project))
       if (origin) inst.origin = origin

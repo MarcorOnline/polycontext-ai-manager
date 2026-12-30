@@ -71,6 +71,32 @@ async function buildHome(home, userData, lang) {
   await write(at('.claude', 'plugins', 'installed_plugins.json'), { version: 2, plugins: installed })
   await write(at('.claude', 'settings.json'), { enabledPlugins: Object.fromEntries(Object.keys(installed).map((id) => [id, true])) })
 
+  // Archivio di Poly: due skill locali spostate lì e una del plugin in mirroring, con i collegamenti degli agenti.
+  const library = at('polycontext')
+  const link = async (name, ...agents) => {
+    for (const dir of agents) {
+      await fs.mkdir(dir, { recursive: true })
+      await fs.rm(path.join(dir, name), { recursive: true, force: true })
+      await fs.symlink(path.join(library, 'skills', name), path.join(dir, name), 'junction')
+    }
+  }
+  for (const [name, description, n] of USER_SKILLS.filter(([name]) => ['docx', 'slide-deck'].includes(name))) {
+    await skill(path.join(library, 'skills'), name, description, steps(name, n))
+    await link(name, at('.claude', 'skills'), at('.agents', 'skills'))
+  }
+  const [guide, guideText] = plugins[0][1][1]
+  await write(path.join(library, 'skills', guide, 'SKILL.md'), `---\nname: ${guide}\ndescription: ${guideText}\n---\n<!-- PolyContext skill reference v2 ${'0'.repeat(64)} ${'0'.repeat(64)} -->\n\nRead and follow the original skill.\n`)
+  await link(guide, at('.agents', 'skills'))
+  await write(path.join(library, 'polycontext.yaml'), `version: 1
+skills:
+  docx: { targets: [claude, agents] }
+  slide-deck: { targets: [claude, agents] }
+  ${guide}: { targets: [agents], mirror: { from: claude, source: plugin:team-toolkit@acme-tools } }
+instructions: {}
+mcp: {}
+repos: {}
+`)
+
   // Server MCP senza segreti: comandi e indirizzi inventati, che nessuno avvia.
   await write(at('.claude.json'), {
     mcpServers: {

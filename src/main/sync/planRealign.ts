@@ -1,18 +1,28 @@
 // Piano di riallineamento: riporta le app e i progetti allo stato che l'archivio prevede.
+import path from 'node:path'
 import type { ManagedItemStatus, McpTargetId, SyncStatus } from '@shared/types'
 import { tr } from '@shared/i18n'
 import type { ResolvedPaths } from '../paths/resolver'
-import { fingerprint, inspect } from './fsops'
+import { fingerprint, inspect, pointsTo, samePath } from './fsops'
+import type { Mirror } from './mirror'
 import { entryFp, readEntry } from './mcp'
 import { analyzeRepo, claudeResidues } from './scope'
 import { tilde, ctx, scopeCtx } from './context'
 import { newPlan, push, pushEdit, type Internal, type PlanRecord, type PlanEnv } from './plan'
 
-export async function buildRealign(env: PlanEnv, st: SyncStatus, paths: ResolvedPaths): Promise<PlanRecord> {
+export async function buildRealign(env: PlanEnv & { mirrors: Map<string, Mirror> }, st: SyncStatus, paths: ResolvedPaths): Promise<PlanRecord> {
   const rec = newPlan(env.plans, 'realign')
   const home = paths.home
   for (const item of st.items) {
-    if (item.ssotMissing) {
+    const mirror = item.mirror && env.mirrors.get(item.name)
+    if (mirror?.text && mirror.stale) {
+      const file = path.join(item.ssotPath, 'SKILL.md')
+      push(rec, { op: 'mirror', itemKey: item.key, path: file, detail: tr(`Aggiorna il mirroring di ${item.name} da ${mirror.label}`, `Refresh the mirroring of ${item.name} from ${mirror.label}`), auto: true, backup: true },
+        { fp: await fingerprint(file), mirror: { source: { from: mirror.from, source: mirror.source }, text: mirror.text } })
+      if (item.ssotMissing) continue
+    }
+    if (mirror?.problem) rec.plan.warnings.push(tr(`${item.name}: mirroring fermo. ${mirror.problem}`, `${item.name}: mirroring paused. ${mirror.problem}`))
+    else if (item.ssotMissing) {
       rec.plan.warnings.push(tr(`${item.name}: manca nell'archivio. Recuperalo dalla cronologia git o smetti di gestirlo.`, `${item.name}: missing from the library. Recover it from the git history or stop managing it.`))
       continue
     }
@@ -32,6 +42,12 @@ export async function buildRealign(env: PlanEnv, st: SyncStatus, paths: Resolved
           const o = await inspect(p)
           if (o.kind === 'link') push(rec, { ...base, op: 'unlink', detail: tr(`Togli il collegamento globale ${short}: ${item.name} è spenta di default`, `Remove the global link ${short}: ${item.name} is off by default`), auto: true, backup: false }, { fp })
           else push(rec, { ...base, op: 'retire', detail: tr(`Sposta nel backup la copia globale ${short}: ${item.name} è spenta di default`, `Move the global copy ${short} to the backup: ${item.name} is off by default`), auto: false, backup: true }, { fp })
+          break
+        }
+        case 'suspended': {
+          const o = await inspect(p)
+          if (o.kind === 'link' && (samePath(o.target, item.ssotPath) || (await pointsTo(p, item.ssotPath))))
+            push(rec, { ...base, op: 'unlink', detail: tr(`Togli il collegamento ${short}: il mirroring di ${item.name} è fermo`, `Remove the link ${short}: the mirroring of ${item.name} is paused`), auto: true, backup: false }, { fp })
           break
         }
         case 'missing':
@@ -56,7 +72,7 @@ export async function buildRealign(env: PlanEnv, st: SyncStatus, paths: Resolved
         case 'conflict': {
           const group = `conflict:${item.key}:${t.target}`
           push(rec, { ...base, id: `${group}:push`, op: 'push', detail: tr(`${short}: tieni la versione dell'archivio (la copia va nel backup)`, `${short}: keep the library version (the copy goes to the backup)`), auto: false, backup: true }, { fp, group })
-          const sameKind = !/al posto|should be/.test(t.detail ?? '')
+          const sameKind = !item.mirror && !/al posto|should be/.test(t.detail ?? '')
           if (sameKind)
             push(rec, { ...base, id: `${group}:pull`, op: 'pull', detail: tr(`${short}: tieni questa versione (quella dell'archivio resta nella cronologia git)`, `${short}: keep this version (the library's stays in the git history)`), auto: false, backup: true }, { fp, group })
           break
@@ -69,7 +85,7 @@ export async function buildRealign(env: PlanEnv, st: SyncStatus, paths: Resolved
   }
   // Interruttori per repo: collegamenti mancanti (es. worktree nuovi), residui, valori cambiati a mano.
   const c = await ctx(env.opts)
-  const sc = scopeCtx(c)
+  const sc = { ...scopeCtx(c), suspended: suspendedMirrors(env.mirrors) }
   const covered: string[] = []
   for (const repo of Object.keys(c.manifest.repos)) {
     const { status, edits } = await analyzeRepo(sc, repo)
@@ -79,6 +95,8 @@ export async function buildRealign(env: PlanEnv, st: SyncStatus, paths: Resolved
   for (const e of await claudeResidues(sc, covered)) await pushEdit(c, rec, e)
   return rec
 }
+
+export const suspendedMirrors = (mirrors: Map<string, Mirror>): Set<string> => new Set([...mirrors].filter(([, m]) => m.problem).map(([name]) => name))
 
 async function realignMcp(rec: PlanRecord, item: ManagedItemStatus, home: string): Promise<void> {
   const name = item.name

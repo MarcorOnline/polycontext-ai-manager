@@ -43,6 +43,8 @@ export interface ScopeCtx {
   defs?: Map<string, McpDef>
   /** Copie di skill che lo stesso piano sposta nel backup (adozione in corso): contano come già tolte. */
   retiring?: string[]
+  /** Skill con il mirroring fermo: nei repo niente collegamento finché non riparte. */
+  suspended?: Set<string>
 }
 
 /**
@@ -195,7 +197,7 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest, 
       const inScope = app === 'claude' ? e.targets.includes('claude') : e.targets.some((t) => t !== 'claude')
       if (!inScope) continue
       const st: RepoScopeApp = { app, state: 'ok' }
-      const wantLink = active && dflt === 'off'
+      const wantLink = active && dflt === 'off' && !c.suspended?.has(name)
       for (const dir of layout.dirs) {
         const d = await repoSkillDir(dir, app)
         if ('error' in d) {
@@ -229,7 +231,7 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest, 
           st.state = 'align'
           if (planned.has(norm(p))) continue
           planned.add(norm(p))
-          edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'unlink', path: p, ssot, exclude: excludeRef(layout, dir, p) }, detail: tr(`Togli il collegamento ${c.short(p)}: qui la skill ${name} è spenta`, `Remove the link ${c.short(p)}: the ${name} skill is off here`) })
+          edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'unlink', path: p, ssot, exclude: excludeRef(layout, dir, p) }, detail: active && c.suspended?.has(name) ? tr(`Togli il collegamento ${c.short(p)}: il mirroring di ${name} è fermo`, `Remove the link ${c.short(p)}: the mirroring of ${name} is paused`) : tr(`Togli il collegamento ${c.short(p)}: qui la skill ${name} è spenta`, `Remove the link ${c.short(p)}: the ${name} skill is off here`) })
         }
       }
       if (app === 'claude') {

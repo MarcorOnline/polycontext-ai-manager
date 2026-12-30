@@ -197,8 +197,8 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
         {s.hiddenTools.some(t => t === 'opencode' || t === 'claude' || t === 'codex') && (
           <p className="muted small">
             {tr(
-              'I collegamenti e gli hook che Poly Bridge ha già creato restano attivi. Per toglierli, mostra di nuovo gli strumenti coinvolti e usa Scollega in Agenti.',
-              'Links and hooks Poly Bridge already created stay active. To remove them, show the tools involved again and use Unlink in Agents.'
+              'Le skill in mirroring, i collegamenti e gli hook che Poly Bridge ha già creato restano attivi. Per toglierli, mostra di nuovo gli strumenti coinvolti e usa Agenti.',
+              'Mirrored skills, links and hooks Poly Bridge already created stay active. To remove them, show the tools involved again and use Agents.'
             )}
           </p>
         )}

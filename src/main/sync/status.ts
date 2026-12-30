@@ -23,7 +23,8 @@ import { NOT_A_PROJECT, targetPath, openCodeOnlyText, codexAlternative, tilde, h
 export async function installerChecks(state: StateFile, c: Ctx): Promise<{ reinstalled: string[]; rewrites: { key: string; link: string; label: string; at: number }[] }> {
   const reinstalled: string[] = []
   const rewrites: { key: string; link: string; label: string; at: number }[] = []
-  const names = Object.keys(c.manifest.skills)
+  // Una skill in mirroring è di un altro agente: una omonima in un progetto non ne è una copia.
+  const names = Object.keys(c.manifest.skills).filter((n) => !c.manifest.skills[n].mirror)
   if (!names.length) return { reinstalled, rewrites }
   const home = c.paths.home
   for (const proj of (await c.opts.getProjects?.()) ?? []) {
@@ -250,7 +251,7 @@ async function claudeMdState(c: Ctx, p: string, ssot: string, targets: SyncTarge
 export async function recordClean(state: StateFile, st: SyncStatus): Promise<void> {
   for (const item of st.items) {
     if (item.ssotMissing) continue
-    const busy = item.targets.some((t) => t.state === 'external-edit' || t.state === 'outdated' || t.state === 'conflict' || t.state === 'off-default')
+    const busy = item.targets.some((t) => t.state === 'external-edit' || t.state === 'outdated' || t.state === 'conflict' || t.state === 'off-default' || t.state === 'suspended')
     if (busy) continue
     const rec = (state.items[item.key] ??= { targets: {} })
     if (item.kind === 'mcp') {

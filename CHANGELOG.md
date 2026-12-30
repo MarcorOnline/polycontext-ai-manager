@@ -2,6 +2,28 @@
 
 What changes for people using PolyContext, newest first. Cosa cambia per chi usa PolyContext, dalla versione più recente.
 
+## 0.31.0
+
+### English
+
+- **Drag any skill to Poly’s library and every agent gets it.** Poly picks the technique. Your own files move to the library, after a preview. Skills from claude.ai or a plugin stay where they are and are **mirrored**: the library holds a reference that points the other agents to the original. Mirroring starts as soon as you drop the skill, without a preview, because it only adds Poly’s own files and links.
+- From Claude a mirrored skill reaches Codex, Orca · Codex, OpenCode, Cursor, GitHub Copilot and Antigravity. From Codex it reaches Claude, Orca · Claude, OpenCode and Cursor. When the original changes, Poly updates the reference on its own. If the original disappears or the other agent gets a skill with the same name, mirroring pauses and Poly says why.
+- **Agents** now tells apart **Local** items, **Installed** ones (from plugins and claude.ai, with the name of who distributes them) and mirrored ones, with a dashed outline. Select an installed skill to add all the skills from the same plugin at once.
+- **Remove from library** ends mirroring and leaves the original alone.
+- In **Items**, the circle of the other agent mirrors claude.ai and plugin skills for everyone. Choose a project first to link them only there.
+- The **Poly Bridge** controls moved to **Only in this project**, in **Agents**: use them for plugin hooks and for skills you want in one repository only. Mirroring does not include a plugin’s hooks and MCP servers.
+- You can also ask Poly: “make the claude.ai skills available in Codex”.
+
+### Italiano
+
+- **Trascina una skill nell’archivio di Poly e la ricevono tutti gli agenti.** La tecnica la sceglie Poly. I tuoi file si spostano nell’archivio, dopo l’anteprima. Le skill di claude.ai o di un plugin restano dove sono e vanno in **mirroring**: in archivio c’è un riferimento che porta gli altri agenti all’originale. Il mirroring parte appena rilasci la skill, senza anteprima, perché aggiunge solo file e collegamenti di Poly.
+- Da Claude una skill in mirroring arriva a Codex, Orca · Codex, OpenCode, Cursor, GitHub Copilot e Antigravity. Da Codex arriva a Claude, Orca · Claude, OpenCode e Cursor. Quando l’originale cambia Poly aggiorna il riferimento da solo. Se l’originale sparisce, o l’altro agente riceve una skill con lo stesso nome, il mirroring si ferma e Poly dice perché.
+- **Agenti** ora distingue gli elementi **Locali**, quelli **Installati** (da plugin e claude.ai, con il nome di chi li distribuisce) e quelli in mirroring, con il bordo tratteggiato. Seleziona una skill installata per portare in archivio tutte quelle dello stesso plugin.
+- **Togli dall’archivio** termina il mirroring e lascia stare l’originale.
+- In **Elementi** il cerchio dell’altro agente porta in mirroring le skill di claude.ai e dei plugin, per tutti. Scegli prima un progetto per collegarle solo lì.
+- I comandi di **Poly Bridge** sono passati in **Solo in questo progetto**, in **Agenti**: servono per gli hook dei plugin e per le skill che vuoi in una sola repo. Il mirroring non comprende gli hook e i server MCP di un plugin.
+- Puoi anche chiederlo a Poly: «porta su Codex le skill di claude.ai».
+
 ## 0.30.1
 
 ### English
