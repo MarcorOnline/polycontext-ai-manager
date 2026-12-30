@@ -7,8 +7,8 @@ import { tr } from '@shared/i18n'
 import { appBudget, claudePluginState, claudePluginStates, shadowText } from '@shared/budget'
 import { isBlueprints } from '@shared/inventorySets'
 import { skillMatrix } from '@shared/skillProbe'
-import type { BridgeTarget, Instance, McpProfileResult, SkillProbeResult } from '@shared/types'
-import { listDirs, readJson, readText, sha256 } from '../core/fsutil'
+import type { BridgeTarget, Instance, McpProfileResult, PlanItemInfo, SkillProbeResult } from '@shared/types'
+import { exists, listDirs, readJson, readText, sha256 } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
 import { adapter } from './bridge'
 import { hookChange, inspectHooks, nativeHookWarning, type HookChange, type HookStates } from './bridgeHooks'
@@ -27,6 +27,7 @@ export interface Reference {
   previous: string
   hooks?: HookChange
   reason?: string
+  group?: PlanItemInfo['group']
   next?: { source: string; hash: string; label: string; text: string; dir: string; recommended: boolean }
 }
 
@@ -75,6 +76,7 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
   const native = new Set<string>()
   const active = appBudget(inv, new Map(), app, repo).items.map(i => i.inst)
   const servers = active.filter(i => i.kind === 'mcp')
+  const activeSources = new Set(active.map(i => i.source))
   for (const i of inv.instances) {
     if (i.kind !== 'plugin' || !forTarget(i)) continue
     const name = i.name.split('@')[0]
@@ -86,6 +88,8 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
   const groups = new Map<string, Instance[]>()
   const shared = new Set<string>()
   const reserved = new Set(managed.map(key))
+  /** Skill di un plugin della destinazione spento in questa repo: non si propongono da sole, ma si possono sostituire scegliendole per nome. */
+  const dormant = new Set<string>()
   const owned = new Map<string, string>()
   const base = referenceRoot(data)
   for (const dir of await listDirs(folder)) {
@@ -100,6 +104,10 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     const k = key(inst.name)
     if (owned.get(k) === inst.path) continue
     if (app === 'opencode' && inst.referenceTo && inst.source === 'poly-reference') shared.add(inst.referenceTo)
+    if (inst.source?.startsWith('plugin:') && !activeSources.has(inst.source)) {
+      dormant.add(k)
+      continue
+    }
     reserved.add(k)
     if (app === 'opencode') reserved.add(key(path.basename(inst.path)))
   }
@@ -152,6 +160,12 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     groups.set(k, group)
   }
 
+  // Skill presenti nella cartella di un plugin attivo nella destinazione ma non esposte: chi lo distribuisce le ha lasciate fuori.
+  const leftOut = new Map<string, string[]>()
+  const pluginDirs = new Map(active.filter(i => i.kind === 'skill' && i.source?.startsWith('plugin:')).map(i => [path.dirname(i.path), i.source!.slice(7)]))
+  const omittedBy = async (dir: string) => {
+    for (const [parent, id] of pluginDirs) if (await exists(path.join(parent, path.basename(dir), 'SKILL.md'))) return id
+  }
   const covered: string[] = []
   for (const k of new Set([...groups.keys(), ...owned.keys()])) {
     if (only && !only.some(n => key(n) === k)) continue
@@ -169,7 +183,7 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
       }
     }
     const target = old ?? path.join(folder, name)
-    const blocked = reserved.has(k) || reported.some(n => key(n) === k && (!old || n.includes(':'))) ||
+    const blocked = reserved.has(k) || (dormant.has(k) && !only && !old) || reported.some(n => key(n) === k && (!old || n.includes(':'))) ||
       (app === 'codex' && disabled(k, target))
     if (blocked && !remove) covered.push(name)
     // Un collegamento alla skill condivisa copre il testo, non gli hook di OpenCode.
@@ -239,6 +253,16 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
       if (old) changes.push(change)
       continue
     }
+    // Senza una scelta esplicita si propone solo ciò che non ha una strada migliore. I riferimenti già creati si rinnovano sempre.
+    if (!only && !old && !bp(s)) {
+      const by = plugin && await omittedBy(s.path)
+      if (by) {
+        leftOut.set(by, [...leftOut.get(by) ?? [], name])
+        continue
+      }
+      if (plugin && !s.synced && app !== 'opencode' && await exists(path.join(plugin, `.${app}-plugin`, 'plugin.json'))) change.group = 'plugin'
+      else if (!plugin && !s.synced && loc.level === 'user') change.group = 'library'
+    }
     const { text, reason, review } = adapter(app, from, s, plugin, body, tools, servers, profiles,
       plugin ? hookNotes.get(plugin) : undefined, required)
     change.reason = reason
@@ -246,7 +270,7 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     if (old && (await inspect(old)).kind === 'link' && samePath(await fs.realpath(old), dir)) continue
     change.next = {
       source: s.path, hash: await dirHash(s.path), label: label + ' · ' + (bp(s) ? s.origin! : s.source?.replace(/^plugin:/, '') ?? loc.label), text, dir,
-      recommended: !review && (!!only || !!old || bp(s) || !!s.organization)
+      recommended: !review && !change.group && (!!only || !!old || bp(s) || !!s.organization)
     }
     changes.push(change)
   }
@@ -258,6 +282,10 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     const hooks = await hookChange(data, repo, tools, adapters, warnings, remove, app)
     if (hooks) changes.push({ repo, name: [...new Set(hooks.adapters.map(v => v.event))].join(' + '), target: hooks.target, previous: hooks.previous ?? '', hooks })
   }
+  const agent = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' }[app]
+  for (const [id, names] of leftOut) warnings.push(tr(
+    `${id} · già attivo in ${agent}, contiene queste skill ma non le attiva, quindi non le propongo · ${names.join(', ')}. Se te ne serve una, chiedi a Poly di collegarla per nome.`,
+    `${id} · already active in ${agent}, it contains these skills but leaves them off, so they are not suggested · ${names.join(', ')}. If you need one, ask Poly to link it by name.`))
   if (covered.length) warnings.push(tr('Già presenti, riservate o disattivate · ', 'Already present, reserved or disabled · ') + covered.join(', '))
   warnings.splice(0, warnings.length, ...new Set(warnings))
   if (changes.some(c => c.next)) warnings.push(folders[app] + '/skills · ' + tr(

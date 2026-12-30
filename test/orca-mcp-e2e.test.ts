@@ -116,4 +116,21 @@ describe.skipIf(!bin)('server MCP in Orca con Claude Code vero', () => {
     await deny(wt)
     expect(await list(wt)).not.toHaveProperty('vietato')
   }, 150_000)
+
+  it('i server di .mcp.json si spengono con i rifiuti, con /mcp e con deniedMcpServers, profilo per profilo', async () => {
+    const home = path.join(dir, 'profilo')
+    const write = async (f: string, v: unknown) => {
+      await fs.mkdir(path.dirname(f), { recursive: true })
+      await fs.writeFile(f, JSON.stringify(v))
+    }
+    const all = ['libero', 'voce', 'pannello', 'utente', 'locale', 'vietatoutente', 'vietatorepo']
+    await write(path.join(repo, '.mcp.json'), { mcpServers: Object.fromEntries(all.map((n) => [n, { type: 'http', url: `http://127.0.0.1:9/${n}` }])) })
+    await write(path.join(home, '.claude.json'), { projects: { [key(repo)]: { hasTrustDialogAccepted: true, disabledMcpjsonServers: ['voce'], disabledMcpServers: ['pannello'] } } })
+    await write(path.join(home, 'settings.json'), { enableAllProjectMcpServers: true, disabledMcpjsonServers: ['utente'], deniedMcpServers: [{ serverName: 'vietatoutente' }] })
+    await write(path.join(repo, '.claude', 'settings.local.json'), { disabledMcpjsonServers: ['locale'], deniedMcpServers: [{ serverName: 'vietatorepo' }] })
+    const [file, args] = command(bin!, ['mcp', 'list'])
+    const r = await runTool(file, args, { cwd: repo, env: { ...env, CLAUDE_CONFIG_DIR: home }, timeoutMs: 60_000 })
+    // I rifiutati e i vietati spariscono dall'elenco, come li conta scanner/index.ts (claudeMcpOff).
+    expect(Object.fromEntries([...r.out.matchAll(/^(\w+): http\S+ .*$/gm)].map((m) => [m[1], /Disabled/.test(m[0])]))).toEqual({ libero: false, pannello: true })
+  }, 90_000)
 })

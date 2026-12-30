@@ -231,6 +231,54 @@ describe('Poly Bridge: skill e riferimenti', () => {
     expect(await inspect(linkPath('claude', 'review'))).toEqual({ kind: 'missing' })
   })
 
+  it('mette a parte plugin disponibili anche nella destinazione e skill utente da archiviare, tranne se scelti per nome', async () => {
+    const root = path.dirname(path.dirname(await codexPlugin()))
+    await json(path.join(root, '.claude-plugin', 'plugin.json'), { name: 'example' })
+    await create(paths.codex.agentsSkills, 'mine')
+    await create(path.join(H.c(), '.agents', 'skills'), 'project')
+    const groups = (p: Awaited<ReturnType<typeof engine.planReferences>>) => p.items?.map(i => [i.key, i.group, i.checked])
+    const p = await engine.planReferences(H.c(), undefined, false, 'claude')
+    expect(groups(p)).toEqual([['skill:project', undefined, false], ['skill:mine', 'library', false], ['skill:review', 'plugin', false]])
+    expect(groups(await engine.planReferences(H.c(), ['review'], false, 'claude'))?.[0].slice(0, 2)).toEqual(['skill:review', undefined])
+    expect((await apply(p)).applied).toBe(3)
+    // Un riferimento già creato si rinnova come gli altri.
+    await fs.appendFile(path.join(paths.codex.agentsSkills, 'mine', 'SKILL.md'), ' update')
+    expect(groups(await engine.planReferences(H.c(), undefined, false, 'claude'))?.map(i => i.slice(0, 2))).toEqual([['skill:mine', undefined]])
+  })
+
+  it('non propone le skill che un plugin attivo nella destinazione contiene ma non espone', async () => {
+    await codexPlugin()
+    await create(await synced(), 'review')
+    const reverse = (only?: string[]) => engine.planReferences(H.c(), only, false, 'claude')
+    const p = await reverse()
+    expect(p.actions).toHaveLength(0)
+    expect(p.warnings.find(w => w.startsWith('team@synced'))).toContain('review')
+    expect((await reverse(['review'])).actions).toHaveLength(1)
+    // Con il plugin spento nella repo la sua scelta non conta.
+    await json(path.join(H.c(), '.claude', 'settings.json'), { enabledPlugins: { 'team@synced': false } })
+    expect((await reverse()).actions).toHaveLength(1)
+  })
+
+  it('un plugin spento nella repo si può sostituire scegliendo le skill per nome, e riacceso torna a prevalere', async () => {
+    await synced()
+    await create(path.join(paths.codex.home, 'plugins', 'cache', 'public', 'pack', '1', 'skills'), 'doc')
+    await json(path.join(paths.codex.home, 'plugins', 'cache', 'public', 'pack', '1', '.codex-plugin', 'plugin.json'), { skills: './skills' })
+    const config = path.join(paths.codex.home, 'config.toml')
+    const set = (on: boolean) => fs.writeFile(config, `[plugins."pack@public"]\nenabled = ${on}\n`)
+    const stale = async () => (await inventory()).projects.find(p => p.path === H.c())?.staleReferences
+    await set(true)
+    expect((await engine.planReferences(H.c(), ['doc'])).actions).toHaveLength(0)
+    await set(false)
+    expect((await inventory()).instances.some(i => i.source === 'plugin:pack@public' && i.name === 'doc')).toBe(true)
+    expect((await engine.planReferences(H.c())).actions.map(a => a.itemKey)).toEqual(['skill:other'])
+    expect((await apply(await engine.planReferences(H.c(), ['doc']))).applied).toBe(1)
+    expect(await stale()).toBeUndefined()
+    expect((await engine.planReferences(H.c())).actions.map(a => a.itemKey)).toEqual(['skill:other'])
+    await set(true)
+    expect(await stale()).toEqual(['doc'])
+    expect((await engine.planReferences(H.c())).actions.find(a => a.itemKey === 'skill:doc')?.detail).toContain('Rimuovi solo')
+  })
+
   it('risolve riferimenti inversi anche se la sorgente di progetto viene scansionata dopo', async () => {
     const src = await create(path.dirname(dest('project')), 'project')
     const reverse = () => engine.planReferences(H.c(), undefined, false, 'claude')

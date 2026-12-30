@@ -768,6 +768,20 @@ export function DiffView({ diff }: { diff: string }) {
   )
 }
 
+/** Poly Bridge: le skill che hanno una strada migliore del collegamento, in gruppi chiusi. */
+function groupText(group: NonNullable<PlanItemInfo['group']>, target: SyncPlan['referenceTarget']) {
+  const agent = target === 'claude' ? 'Claude' : 'Codex'
+  return group === 'plugin'
+    ? {
+        title: tr(`Plugin disponibili anche per ${agent}`, `Plugins also available for ${agent}`),
+        hint: tr(`Conviene installare il plugin in ${agent}: porta anche i suoi server MCP e segue i suoi aggiornamenti. Collega da qui solo le singole skill che ti servono.`, `Installing the plugin in ${agent} works better: it also brings its MCP servers and follows its updates. Link from here only the individual skills you need.`)
+      }
+    : {
+        title: tr('Skill tue fuori dall’archivio', 'Your skills outside the library'),
+        hint: tr('Conviene portarle nell’archivio da Elementi → Archivio e backup: valgono per tutti gli agenti, senza un collegamento per ogni repo.', 'Moving them to the library from Items → Library and backups works better: they serve every agent, with no link per repo.')
+      }
+}
+
 /** Piano a elementi: una riga per elemento, con verdetto, rischio e una spunta per tutte le sue operazioni. */
 function PlanItemsChecklist({ plan, checks, disabled }: { plan: SyncPlan; checks: PlanChecks; disabled?: boolean }) {
   const { checked, toggle } = checks
@@ -787,6 +801,45 @@ function PlanItemsChecklist({ plan, checks, disabled }: { plan: SyncPlan; checks
       {a.diff && <DiffView diff={a.diff} />}
     </li>
   )
+  const item = (it: PlanItemInfo) => {
+    const acts = plan.actions.filter((a) => a.itemKey === it.key)
+    const on = acts.filter((a) => checked.has(a.id)).length
+    return (
+      <li key={it.key} className={`plan-item${it.risk === 'high' ? ' risky' : ''}`}>
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={on > 0 && on === acts.length}
+            ref={(el) => {
+              if (el) el.indeterminate = on > 0 && on < acts.length
+            }}
+            disabled={disabled || !acts.length}
+            onChange={(e) => acts.forEach((a) => toggle(a, e.target.checked))}
+          />
+          <span>
+            {it.verb && <span className="tag verb">{it.verb}</span>}
+            <b>{it.title}</b>
+            {it.verdict && <span className={`tag verdict-${it.verdict}`} title={tr('Il consiglio di Poly sull’installarla', 'Poly’s advice on installing it')}>{VERDICT_LABEL[it.verdict]}</span>}
+            {it.risk && <span className={`tag risk-${it.risk}`}>{RISK_LABEL[it.risk]}</span>}
+          </span>
+        </label>
+        {it.reason && <div className="small plan-item-reason">{it.reason}</div>}
+        {it.riskReasons?.length ? (
+          <ul className={`small plan-item-risks ${it.risk === 'high' ? 'divergent' : 'warn-text'}`}>
+            {it.riskReasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        ) : null}
+        <details className="plan-preview">
+          <summary className="small muted">
+            {acts.length === 1 ? tr('1 operazione', '1 operation') : tr(`${acts.length} operazioni`, `${acts.length} operations`)}
+          </summary>
+          <ul className="plan-list">{acts.map(row)}</ul>
+        </details>
+      </li>
+    )
+  }
   return (
     <>
     {plan.referenceRepo && <label className="row">
@@ -794,41 +847,16 @@ function PlanItemsChecklist({ plan, checks, disabled }: { plan: SyncPlan; checks
       <span className="small">{visible.length} / {plan.items!.length} · {tr('Selezionate', 'Selected')} {checked.size}</span>
     </label>}
     <ul className="plan-list plan-items">
-      {visible.map((it) => {
-        const acts = plan.actions.filter((a) => a.itemKey === it.key)
-        const on = acts.filter((a) => checked.has(a.id)).length
-        return (
-          <li key={it.key} className={`plan-item${it.risk === 'high' ? ' risky' : ''}`}>
-            <label className="row">
-              <input
-                type="checkbox"
-                checked={on > 0 && on === acts.length}
-                ref={(el) => {
-                  if (el) el.indeterminate = on > 0 && on < acts.length
-                }}
-                disabled={disabled || !acts.length}
-                onChange={(e) => acts.forEach((a) => toggle(a, e.target.checked))}
-              />
-              <span>
-                {it.verb && <span className="tag verb">{it.verb}</span>}
-                <b>{it.title}</b>
-                {it.verdict && <span className={`tag verdict-${it.verdict}`} title={tr('Il consiglio di Poly sull’installarla', 'Poly’s advice on installing it')}>{VERDICT_LABEL[it.verdict]}</span>}
-                {it.risk && <span className={`tag risk-${it.risk}`}>{RISK_LABEL[it.risk]}</span>}
-              </span>
-            </label>
-            {it.reason && <div className="small plan-item-reason">{it.reason}</div>}
-            {it.riskReasons?.length ? (
-              <ul className={`small plan-item-risks ${it.risk === 'high' ? 'divergent' : 'warn-text'}`}>
-                {it.riskReasons.map((r) => (
-                  <li key={r}>{r}</li>
-                ))}
-              </ul>
-            ) : null}
-            <details className="plan-preview">
-              <summary className="small muted">
-                {acts.length === 1 ? tr('1 operazione', '1 operation') : tr(`${acts.length} operazioni`, `${acts.length} operations`)}
-              </summary>
-              <ul className="plan-list">{acts.map(row)}</ul>
+      {visible.filter(i => !i.group).map(item)}
+      {(['plugin', 'library'] as const).map(g => {
+        const list = visible.filter(i => i.group === g)
+        const { title, hint } = groupText(g, plan.referenceTarget)
+        return list.length > 0 && (
+          <li key={g}>
+            <details className="plan-group" open={query.trim() ? true : undefined}>
+              <summary>{title} <span className="muted small">{list.length}</span></summary>
+              <p className="small muted">{hint}</p>
+              <ul>{list.map(item)}</ul>
             </details>
           </li>
         )

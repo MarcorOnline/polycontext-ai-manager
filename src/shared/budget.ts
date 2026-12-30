@@ -122,6 +122,9 @@ function toolRank(app: ToolAppId, loc: Location | undefined): number {
   return fam * 2 + (loc.level === 'project' ? 0 : 1)
 }
 
+/** Server "locali" di Claude: quelli di un progetto scritti in ~/.claude.json o nel .claude.json di un profilo Orca. */
+export const isClaudeLocal = (loc: Pick<Location, 'id'>): boolean => /^project:(?:orca-)?claude-local:/.test(loc.id)
+
 /**
  * Server MCP con lo stesso nome in più file: Claude si collega una volta sola, con la definizione che prevale: locale,
  * progetto, utente (https://code.claude.com/docs/en/mcp). managed-mcp.json esclude tutte le altre (/docs/en/managed-mcp).
@@ -129,12 +132,13 @@ function toolRank(app: ToolAppId, loc: Location | undefined): number {
  */
 function mcpRank(app: AppId, loc: Location | undefined): number {
   if (loc?.level === 'machine') return isClaudeApp(app) ? 0 : 5
-  if (loc?.level === 'project') return loc.id.startsWith('project:claude-local:') ? 1 : 2
+  if (loc?.level === 'project') return isClaudeLocal(loc) ? 1 : 2
   return loc?.id.startsWith('user:claude-desktop:') || loc?.id.startsWith('user:claude-ext:') ? 4 : 3
 }
 
-/** Spenti per un'app sola (skillOverrides di Claude, [[skills.config]] di Codex, approvazioni di .mcp.json): gli altri strumenti li caricano. */
-const APP_ONLY_OFF = new Set([USER_SKILL_OFF, CODEX_SKILL_OFF, CODEX_BUNDLED_OFF, 'deniedMcpServers in settings.json', 'disabledMcpjsonServers in ~/.claude.json'])
+/** Spenti per un'app sola (skillOverrides di Claude, [[skills.config]] di Codex, server MCP spenti o rifiutati in Claude): gli altri strumenti li caricano. */
+const APP_ONLY_OFF = new Set([USER_SKILL_OFF, CODEX_SKILL_OFF, CODEX_BUNDLED_OFF])
+const appOnlyOff = (reason = ''): boolean => APP_ONLY_OFF.has(reason) || /^(?:denied|disabled)Mcp(?:json)?Servers in /.test(reason)
 
 export function locMap(inv: Inventory): Map<string, Location> {
   return new Map(inv.locations.map((l) => [l.id, l]))
@@ -299,7 +303,7 @@ function loadBudget(inv: Inventory, profiles: ProfileMap, app: AppId, projectPat
     if (owner && (owner.shadowedBy || !owner.installed)) continue
     // Eccezioni del repo: plugin (e quindi le sue skill e i suoi MCP), skill, MCP.
     // skillOverrides vale anche per le skill del progetto (verificato il 10/12/2026); per gli MCP solo quelli utente.
-    let enabled = inst.enabled || (!!tool && APP_ONLY_OFF.has(inst.disabledReason ?? ''))
+    let enabled = inst.enabled || (!!tool && appOnlyOff(inst.disabledReason))
     let nameOnly = false
     if ((loc.level !== 'project' || inst.kind === 'skill') && ov.size) {
       // In Cursor l'eccezione esclude la versione utente quando il repo ne seleziona una propria.

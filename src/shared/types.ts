@@ -679,6 +679,8 @@ export interface PlanItemInfo {
   /** Rischio calcolato dall'app (controlli statici e SkillSpector), mai dal copilota. */
   risk?: ScoutRisk
   riskReasons?: string[]
+  /** Poly Bridge: c'è una strada migliore del collegamento, cioè il plugin esiste anche per la destinazione o la skill può andare in archivio. */
+  group?: 'plugin' | 'library'
   /** Spuntato all'apertura della scheda. */
   checked: boolean
 }

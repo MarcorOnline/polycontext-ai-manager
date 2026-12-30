@@ -169,7 +169,7 @@ function planReply({ plan, applied, notAuto }: ProposeResult) {
     piano: 'pronto in anteprima nella chat: l\'utente sceglie le operazioni e lo applica, lo scarta o lo rigenera. Non è ancora applicato.',
     operazioni: plan.actions.slice(0, 40).map((a) => a.detail),
     ...(plan.actions.length > 40 ? { altre: plan.actions.length - 40 } : {}),
-    ...(plan.referenceRepo ? { compatibilita: plan.items?.slice(0, 40).map(i => [i.key, i.reason]) } : {}),
+    ...(plan.referenceRepo ? { compatibilita: plan.items?.slice(0, 40).map(i => [i.key, i.reason, ...(i.group ? [i.group === 'plugin' ? 'meglio installare il plugin nella destinazione' : 'meglio portarla nell’archivio']: [])]) } : {}),
     conBackup: plan.actions.filter((a) => a.backup).length,
     ...(plan.warnings.length ? { avvisi: plan.warnings } : {}),
     ...(plan.notes?.length ? { effetto: plan.notes } : {}),
@@ -446,6 +446,8 @@ function baseTools(src: CopilotSource): CopilotTool[] {
         const inv = needInventory(src)
         const byId = new Map(inv.instances.map((i) => [i.id, i]))
         const project = typeof a.progetto === 'string' ? findProject(inv, a.progetto).path : undefined
+        // I server MCP locali di Claude sono del progetto, ma stanno in .claude.json, fuori dalla sua cartella.
+        const here = new Set(inv.locations.filter((l) => project && l.project && normalize(l.project) === normalize(project)).map((l) => l.id))
         const q = typeof a.cerca === 'string' ? a.cerca.toLowerCase() : undefined
         const list = inv.entities.filter((e) => {
           if (a.tipo && e.kind !== (a.tipo as ItemKind)) return false
@@ -453,7 +455,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
           if (a.ignorati === true && !e.ignored) return false
           if (a.stato && (e.status !== a.stato || (e.ignored && a.ignorati !== true))) return false
           const insts = e.instanceIds.map((id) => byId.get(id)).filter((x): x is Instance => !!x)
-          if (project && !insts.some((i) => inside(i.path, project))) return false
+          if (project && !insts.some((i) => here.has(i.locationId) || inside(i.path, project))) return false
           if (q && !e.name.toLowerCase().includes(q) && !insts.some((i) => i.description?.toLowerCase().includes(q))) return false
           return true
         })
@@ -835,7 +837,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
     },
     {
       name: 'proponi_skill_codex',
-      description: 'Poly Bridge per una repo. Destinazione codex (default) da Claude, claude da Codex, opencode da entrambi. Solo skill attive e assenti nella destinazione. Prevale la variante locale. Senza nomi propone a parte anche gli hook SessionStart, UserPromptSubmit, PreToolUse e PostToolUse compatibili. Con rimuovi scollega solo quelli di Poly. Sempre con anteprima e clic.',
+      description: 'Poly Bridge per una repo. Destinazione codex (default) da Claude, claude da Codex, opencode da entrambi. Solo skill attive e assenti nella destinazione. Prevale la variante locale. Senza nomi mette a parte le skill dei plugin disponibili anche per la destinazione (meglio installarli lì) e le skill utente fuori dall’archivio (meglio proponi_adozione), e salta quelle che un plugin già attivo nella destinazione contiene ma non attiva. Con i nomi collega anche al posto di un plugin della destinazione spento in quella repo. Senza nomi propone a parte anche gli hook SessionStart, UserPromptSubmit, PreToolUse e PostToolUse compatibili. Con rimuovi scollega solo quelli di Poly. Sempre con anteprima e clic.',
       input: {
         ...planFields,
         progetto: z.string(),
