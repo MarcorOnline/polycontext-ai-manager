@@ -128,6 +128,12 @@ describe('stato in Claude', () => {
     const r = api.report()
     expect(r.connectors).toEqual([{ name: 'claude.ai Figma', state: 'connected' }])
     expect(Object.fromEntries(r.servers.map((s) => [s.id, s.state]))).toEqual({ [id('musica')]: 'connected', [id('figma')]: 'needs-auth' })
+    // Spento con /mcp: Claude non lo avvia, quindi non chiede il consenso, ma il suo stato si legge lo stesso.
+    inv.instances.find((i) => i.id === id('musica'))!.enabled = false
+    const off = make({ run: async () => ({ out: 'musica: node musica.js - ⊘ Disabled for this project (re-enable via /mcp)\n', timedOut: false }) })
+    await off.api.list(repo())
+    expect(off.confirm).toHaveBeenCalledWith(repo(), [])
+    expect(off.api.report().servers).toMatchObject([{ id: id('musica'), state: 'disabled' }])
     const none = make({ confirm: undefined })
     await expect(none.api.list()).rejects.toThrow(/annullata/)
     expect(none.calls).toHaveLength(0)

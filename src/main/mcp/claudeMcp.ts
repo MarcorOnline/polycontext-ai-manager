@@ -43,7 +43,7 @@ export function mcpState(text: string): ClaudeMcpState {
 export function parseMcpList(out: string): { name: string; state: ClaudeMcpState }[] {
   const rows: { name: string; state: ClaudeMcpState }[] = []
   for (const line of out.split(/\r?\n/)) {
-    const m = /^(\S.*?): .* - ((?:[✔✓!✘✗×⏸○] )?[A-Za-z].*)$/u.exec(line)
+    const m = /^(\S.*?): .* - ((?:[✔✓!✘✗×⏸○⊘] )?[A-Za-z].*)$/u.exec(line)
     if (m) rows.push({ name: m[1], state: mcpState(m[2]) })
   }
   return rows
@@ -183,17 +183,17 @@ export class ClaudeMcp {
     const cwd = project ?? os.homedir()
     const here = (inv?.instances ?? []).flatMap((inst) => {
       const target = claudeMcpTarget(inv!, inst)
-      return target && inst.enabled && (!target.project || (project && normalize(target.project) === normalize(project))) ? [{ inst, target }] : []
+      return target && (!target.project || (project && normalize(target.project) === normalize(project))) ? [{ inst, target }] : []
     })
-    await this.consent(cwd, here.filter((x) => !x.target.remote).map((x) => x.inst))
+    await this.consent(cwd, here.filter((x) => x.inst.enabled && !x.target.remote).map((x) => x.inst))
     const r = await this.run(['mcp', 'list'], cwd)
     const rows = parseMcpList(r.out)
     if (!rows.length && r.timedOut) throw new Error(tr('Claude Code non ha risposto in tempo.', 'Claude Code did not answer in time.'))
     const checkedAt = new Date().toISOString()
-    // Con lo stesso nome Claude ne tiene uno: quello del progetto vince su quello dell'utente.
+    // Con lo stesso nome Claude ne tiene uno: quello del progetto vince su quello dell'utente, se non è spento.
     // Fra due plugin omonimi risponde quello che nel progetto prevale.
     const plugins = inv ? claudePluginStates(inv, 'claude', project) : new Map()
-    const rank = (x: (typeof here)[number]) => (claudePluginState(plugins, x.inst, undefined)?.shadowedBy ? -1 : Number(!!x.target.project))
+    const rank = (x: (typeof here)[number]) => (!x.inst.enabled ? -2 : claudePluginState(plugins, x.inst, undefined)?.shadowedBy ? -1 : Number(!!x.target.project))
     const byName = new Map(here.sort((a, b) => rank(a) - rank(b)).map((x) => [x.target.name, x.inst.id]))
     for (const row of rows) {
       const id = byName.get(row.name)

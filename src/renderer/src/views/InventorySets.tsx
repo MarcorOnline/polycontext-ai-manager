@@ -185,7 +185,8 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
     p.entries.some(({ inst }) => inst.name.toLowerCase().includes(filter) || inst.source?.toLowerCase().includes(filter)))
   const library = data?.library.filter(matches) ?? []
   const columns = data?.columns.map(c => ({
-    ...c, packages: c.packages.filter(matches), enabled: library.filter(p => c.active.has(p.key)).length
+    ...c, packages: c.packages.filter(matches), enabled: library.filter(p => c.active.has(p.key)).length,
+    orca: library.filter(p => c.viaOrca.has(p.key) && !c.active.has(p.key)).length
   })) ?? []
   const maxTokens = Math.max(1, ...columns.map(c => tokensFor(c.budget.total, c.app)!.n))
   const focus = library.length ? columns.find(c => c.app === agent) : undefined
@@ -197,7 +198,11 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
     : library.every(p => !p.entries.length || columns.every(c => c.active.has(p.key)))
       ? tr('I pacchetti attivi sono visibili a tutti gli agenti', 'Active packages are visible to all agents')
       : tr('La visibilità varia per agente', 'Visibility varies by agent')
-  const summary = (n: number) => tr(`${n} ${n === 1 ? 'attivo' : 'attivi'} su ${library.length}`, `${n} of ${library.length} active`)
+  // Nelle colonne di Orca «collegati» sono quelli verificati da Poly: gli altri con lo stesso nome li ha portati Orca.
+  const summary = ({ app, enabled: n, orca }: (typeof columns)[number]) => app !== 'orca-claude' && app !== 'orca-codex'
+    ? tr(`${n} ${n === 1 ? 'attivo' : 'attivi'} su ${library.length}`, `${n} of ${library.length} active`)
+    : tr(`${n} ${n === 1 ? 'collegato' : 'collegati'} su ${library.length}`, `${n} of ${library.length} linked`) +
+      (orca ? tr(` · ${orca} ${orca === 1 ? 'attivo' : 'attivi'} tramite Orca`, ` · ${orca} active via Orca`) : '')
   const selected = [...library, ...columns.flatMap(c => c.packages)].find(p => p.key === active)
   const canAdopt = (p: Package) => !p.managed && !p.reason && !busy && !status?.busy && !status?.error
   function adopt(p: Package) {
@@ -237,8 +242,9 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
     const names = [...new Set(p.entries.map(e => label(e.app)))].join(', ')
     const count = new Set(p.entries.map(e => e.app)).size
     const enabled = focus?.active.has(p.key)
+    const viaOrca = !enabled && focus?.viaOrca.has(p.key)
     const state = !p.managed ? undefined : focus
-      ? enabled ? tr('Attivo', 'Active') : tr('Non attivo', 'Inactive')
+      ? enabled ? tr('Attivo', 'Active') : viaOrca ? tr('Tramite Orca', 'Via Orca') : tr('Non attivo', 'Inactive')
       : count ? tr(`${count} ${count === 1 ? 'agente' : 'agenti'}`, `${count} ${count === 1 ? 'agent' : 'agents'}`) : tr('Inattivo', 'Inactive')
     return <button key={p.key} type="button" className="inv-package" draggable={canAdopt(p)}
       aria-label={[KIND_LABEL[p.kind], p.name, scope, state, names, p.reason].filter(Boolean).join(' · ')}
@@ -258,7 +264,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
         {p.entries[0]?.inst.source === 'poly-reference' && <small>Poly Bridge</small>}
       </span>
       {issue && <i title={tr('Da verificare', 'Review needed')}><SetIcon icon="warning" /></i>}
-      {p.managed ? <small className={enabled === false ? 'inv-inactive' : undefined}>{state}</small>
+      {p.managed ? <small className={enabled === false && !viaOrca ? 'inv-inactive' : undefined}>{state}</small>
         : ['claude', 'codex'].includes(p.entries[0].app) && <SetIcon icon={p.reason ? 'lock' : 'drag'} />}
     </button>
   }
@@ -305,7 +311,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
           <span>({library.length})</span>
           <div className="inv-visibility" aria-live="polite">
             {focus ? <button onClick={() => setAgent(undefined)} aria-label={tr('Mostra tutti gli agenti', 'Show all agents')} title={tr('Mostra tutti gli agenti', 'Show all agents')}>
-              {label(focus.app)} · {summary(focus.enabled)} <SetIcon icon="close" />
+              {label(focus.app)} · {summary(focus)} <SetIcon icon="close" />
             </button> : visibility}
           </div>
           <button disabled={!status.ssotExists} className="pathlink" title={status.ssotPath} onClick={() => void window.api.reveal(status.ssotPath)}>{status.ssotExists ? tr('Mostra cartella', 'Show folder') : tr('Da creare', 'Not created yet')}</button>
@@ -332,7 +338,8 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
         </div>}
       </div>
       <div className="inv-agents" ref={agents}>
-        {columns.map(({ app, packages, enabled, budget }) => {
+        {columns.map((column) => {
+          const { app, packages, budget } = column
           const natives = packages.filter(p => p.native)
           const installed = packages.filter(p => !p.native)
           const tokens = (list: Package[]) => list.reduce((sum, p) => sum + (tokensFor(p.entries[0]?.weight, app)?.n ?? 0), 0).toLocaleString()
@@ -346,7 +353,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
               onClick={() => setAgent(focus?.app === app ? undefined : app)}
               title={[tr(`Vedi quali pacchetti di Poly sono attivi in ${label(app)}`, `See which Poly packages are active in ${label(app)}`),
                 budget.account && tr('Profilo con più token', 'Largest profile')].filter(Boolean).join('\n')}>
-              {tr('Da Poly', 'From Poly')} · {summary(enabled)} <SetIcon icon="prev" />
+              {tr('Da Poly', 'From Poly')} · {summary(column)} <SetIcon icon="prev" />
             </button>}
             <div className="inv-packages" key={query + kind + repo}>
               {!!natives.length && <details className="inv-group native" open={!!filter}>

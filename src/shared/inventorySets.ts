@@ -98,6 +98,8 @@ export function inventorySets(inv: Inventory, profiles: ProfileMap, status: Sync
     const budget = appBudget(inv, profiles, app, repo)
     const packages: Package[] = []
     const active = new Set<string>()
+    // Nei profili di Orca i server li copia Orca: accesi con il nome di un pacchetto di Poly, ma non collegati da Poly.
+    const viaOrca = new Set<string>()
     for (const entry of budget.items) {
       const { inst, loc } = entry
       const { kind, name } = inst
@@ -130,13 +132,15 @@ export function inventorySets(inv: Inventory, profiles: ProfileMap, status: Sync
         owner.entries.push({ ...entry, app })
         active.add(owner.key)
       }
+      if (!owner && !inst.source?.startsWith('plugin:') && (app === 'orca-claude' || app === 'orca-codex'))
+        for (const p of library) if (nameKey(p.kind, p.name) === id) viaOrca.add(p.key)
       if (!owner || inst.native) {
         const reason = adoptionBlock(entry, app, repo) ?? (names.has(id)
           ? tr('Poly ha già un pacchetto con questo nome. Confronta le copie in Elementi → Archivio e backup.', 'A package in Poly has this name. Review the copies in Items → Library and backups.') : undefined)
         packages.push({ key: app + ':' + inst.id, kind, name, entries: [{ ...entry, app }], reason })
       }
     }
-    return { app, packages: packages.sort(byName), active, budget }
+    return { app, packages: packages.sort(byName), active, viaOrca, budget }
   })
   for (const p of [...library, ...columns.flatMap(c => c.packages)]) {
     const key = nameKey(p.kind, p.name)

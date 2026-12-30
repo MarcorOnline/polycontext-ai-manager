@@ -81,6 +81,31 @@ describe.each(['it', 'en'] as Lang[])('viste in %s', (lang) => {
     expect(api.applyPlan).not.toHaveBeenCalled()
   })
 
+  it('Agenti: in Orca distingue i pacchetti collegati da Poly da quelli attivi tramite Orca', async () => {
+    const { api } = fakeApi()
+    api.getSettings.mockResolvedValue(settings({ onboarded: true }))
+    const inv = smallInventory()
+    const loc = (app: 'claude' | 'orca-claude') => ({ id: `mcp-${app}`, label: app, level: 'user' as const, path: `/finto/${app}.json`, consumers: [app], readonly: app !== 'claude' })
+    const mcp = (app: 'claude' | 'orca-claude') => ({ ...inv.instances[2], id: `i-${app}`, name: 'appunti', locationId: `mcp-${app}`, path: `/finto/${app}.json`, realPath: `/finto/${app}.json` })
+    inv.locations.push(loc('claude'), loc('orca-claude'))
+    inv.instances.push(mcp('claude'), mcp('orca-claude'))
+    api.getInventory.mockResolvedValue(inv)
+    const item = (name: string) => ({ key: `mcp:${name}`, kind: 'mcp', name, ssotPath: `/finto/polycontext/mcp/${name}.yaml`, ssotMissing: false, duplicates: [], default: 'on', targets: [{ target: 'mcp-claude', path: '/finto/claude.json', state: 'ok' }] })
+    api.getSyncStatus.mockResolvedValue({
+      ssotPath: '/finto/polycontext', ssotExists: true, git: true, watching: false, items: [item('appunti'), item('altro')], fileLinkMode: 'symlink', busy: false, repos: []
+    } as never)
+    await mount(<App />)
+    await click(button(['Agenti', 'Agents'][n], document.querySelector<HTMLElement>('nav.side')!))
+    const note = (app: string) => document.querySelector<HTMLElement>(`.inv-agent.${app} .inv-agent-note`)!
+    expect(text(note('claude'))).toContain(['Da Poly · 1 attivo su 2', 'From Poly · 1 of 2 active'][n])
+    expect(text(note('orca-claude'))).toContain(['Da Poly · 0 collegati su 2 · 1 attivo tramite Orca', 'From Poly · 0 of 2 linked · 1 active via Orca'][n])
+    expect(text(note('orca-codex')).trim()).toBe(['Da Poly · 0 collegati su 2', 'From Poly · 0 of 2 linked'][n])
+    await click(note('orca-claude'))
+    const library = text(document.querySelector('#inv-library')!)
+    expect(library).toContain(['appuntiTramite Orca', 'appuntiVia Orca'][n])
+    expect(library).toContain(['altroNon attivo', 'altroInactive'][n])
+  })
+
   it('aprire l’app non scarica, non installa e non applica niente', async () => {
     const api = await app()
     for (const f of [api.downloadUpdate, api.installUpdate, api.applyPlan, api.copilotApplyPlan, api.copilotRunScript, api.profileMcp, api.probeSkills])

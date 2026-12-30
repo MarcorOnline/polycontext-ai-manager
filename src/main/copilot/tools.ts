@@ -446,6 +446,8 @@ function baseTools(src: CopilotSource): CopilotTool[] {
         const inv = needInventory(src)
         const byId = new Map(inv.instances.map((i) => [i.id, i]))
         const project = typeof a.progetto === 'string' ? findProject(inv, a.progetto).path : undefined
+        // I server MCP locali di Claude sono del progetto, ma stanno in .claude.json, fuori dalla sua cartella.
+        const here = new Set(inv.locations.filter((l) => project && l.project && normalize(l.project) === normalize(project)).map((l) => l.id))
         const q = typeof a.cerca === 'string' ? a.cerca.toLowerCase() : undefined
         const list = inv.entities.filter((e) => {
           if (a.tipo && e.kind !== (a.tipo as ItemKind)) return false
@@ -453,7 +455,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
           if (a.ignorati === true && !e.ignored) return false
           if (a.stato && (e.status !== a.stato || (e.ignored && a.ignorati !== true))) return false
           const insts = e.instanceIds.map((id) => byId.get(id)).filter((x): x is Instance => !!x)
-          if (project && !insts.some((i) => inside(i.path, project))) return false
+          if (project && !insts.some((i) => here.has(i.locationId) || inside(i.path, project))) return false
           if (q && !e.name.toLowerCase().includes(q) && !insts.some((i) => i.description?.toLowerCase().includes(q))) return false
           return true
         })

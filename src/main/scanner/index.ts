@@ -4,12 +4,12 @@ import { toolChoice, type ToolChoice, USER_SKILL_OFF, type AppId, type ToolAppId
 import type { ClaudeConnector } from '@shared/claudeMcp'
 import { exists, isDir, listDirs, normalize, readJson, readJsonc, readText, realPath } from '../core/fsutil'
 import { openCodeConfigFiles, resolvePaths, type ResolvedPaths } from '../paths/resolver'
-import { appBudget, installedHere, pluginNameOf, pluginOffReason, shadowedPlugins } from '@shared/budget'
+import { appBudget, installedHere, isClaudeLocal, pluginNameOf, pluginOffReason, shadowedPlugins } from '@shared/budget'
 import { tr } from '@shared/i18n'
 import { Collector } from './collector'
 import { projectInstalls, scanCursorPlugins, type PluginEntry } from './cursorPlugins'
 import { classifySyncedSkill, pluginSkills, syncedPlugins } from './synced'
-import { parseClaudeMcpMap, parseCodexToml, parseMcpServersFile, parseOpenCodeMcp, type CodexConfig } from './parsers'
+import { parseClaudeMcpMap, parseCodexToml, parseMcpServersFile, parseOpenCodeMcp, type CodexConfig, type ParsedMcp } from './parsers'
 
 export interface ScanOptions {
   native?: string[]
@@ -32,6 +32,7 @@ export interface ScanResult {
 interface ClaudeSettings {
   enabledPlugins?: Record<string, boolean>
   deniedMcpServers?: { serverName?: string }[]
+  disabledMcpjsonServers?: string[]
   skillOverrides?: Record<string, unknown>
   env?: Record<string, unknown>
   permissions?: { deny?: unknown }
@@ -68,7 +69,8 @@ interface ClaudeStateJson {
   projects?: Record<string, { mcpServers?: Record<string, unknown>; disabledMcpjsonServers?: string[]; enabledMcpjsonServers?: string[]; disabledMcpServers?: string[] }>
 }
 
-type OrcaState = { file: string; state: ClaudeStateJson }
+/** Il .claude.json di una home di Claude, con i suoi settings utente. account: solo per i profili Orca. */
+type StateFile = { file: string; state: ClaudeStateJson; settings?: ClaudeSettings; account?: string }
 
 export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<ScanResult> {
   const t0 = Date.now()
@@ -118,7 +120,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
   // Claude Code (~/.claude) e le home Claude gestite da Orca: stessa struttura, consumatori diversi.
   const claudeState = claude ? (await readJson<ClaudeStateJson>(P.claude.stateJson)) ?? {} : {}
   // Il .claude.json di ogni profilo Orca: lì finiscono i server spenti dal pannello /mcp della chat di Orca.
-  const orcaStates: OrcaState[] = []
+  const orcaStates: StateFile[] = []
   for (const h of P.orca.claudeHomes) {
     const file = path.join(h, '.claude.json')
     const state = await readJson<ClaudeStateJson>(file)
@@ -144,6 +146,8 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     const orca = await scanClaudeHome(c, h, path.join(h, '.claude.json'), 'orca-claude', tr(`Orca · Claude (profilo ${id.slice(0, 8)})`, `Orca · Claude (profile ${id.slice(0, 8)})`), true, id)
     const mode = toolSearchMode(orca.settings, 'orca-claude')
     if (mode !== undefined) toolSearch.push({ apps: ['orca-claude'], account: id, mode, file: path.join(h, 'settings.json') })
+    const own = orcaStates.find((o) => o.file === path.join(h, '.claude.json'))
+    if (own) await scanLocalMcp(c, Object.assign(own, { settings: orca.settings, account: id }), 'orca-claude', tr(`Orca · Claude (profilo ${id.slice(0, 8)}) · MCP locali (.claude.json)`, `Orca · Claude (profile ${id.slice(0, 8)}) · local MCP servers (.claude.json)`))
     if (claude) drift.push(...compareClaudeHomes(mainClaude, orca))
   }
 
@@ -163,14 +167,9 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     await scanTools(c, T)
   }
 
-  // MCP "local scope" di Claude: definiti in ~/.claude.json per singolo progetto
-  for (const [proj, data] of Object.entries(claudeState.projects ?? {})) {
-    const parsed = parseClaudeMcpMap({ mcpServers: data.mcpServers ?? {} })
-    if (!parsed.length) continue
-    const p = path.normalize(proj)
-    const loc = c.location(`project:claude-local:${normalize(p)}`, tr('Claude · MCP locali (~/.claude.json)', 'Claude · local MCP servers (~/.claude.json)'), 'project', P.claude.stateJson, ['claude'], false, p)
-    c.mcp(parsed, loc)
-  }
+  // MCP "local scope" di Claude: definiti in ~/.claude.json per singolo progetto (quelli dei profili Orca, sopra)
+  const claudeFile: StateFile = { file: P.claude.stateJson, state: claudeState, settings: mainClaude.settings }
+  await scanLocalMcp(c, claudeFile, 'claude', tr('Claude · MCP locali (~/.claude.json)', 'Claude · local MCP servers (~/.claude.json)'))
 
   // ---------------- Livello progetti ----------------
   const trusted = new Set((mainCodex.cfg?.trustedProjects ?? []).map((p) => normalize(p)))
@@ -196,7 +195,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
       const names = new Set(ents.map((e) => e.name))
       const markers = projectMarkers.filter((m) => names.has(m))
       if (markers.length) {
-        projects.push(await scanProject(c, dir, root, markers, claudeState, orcaStates, trusted, T))
+        projects.push(await scanProject(c, dir, root, markers, claudeFile, orcaStates, trusted, T))
         // settings.local.json dopo settings.json: vince l'ultimo, come in Claude Code.
         if (names.has('.claude')) for (const f of ['settings.json', 'settings.local.json']) {
           const file = path.join(dir, '.claude', f)
@@ -222,7 +221,7 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
 
   // Collega i location "MCP locali" ai progetti trovati
   for (const loc of c.locations.values()) {
-    if (!loc.id.startsWith('project:claude-local:')) continue
+    if (!isClaudeLocal(loc)) continue
     const proj = projects.find((p) => normalize(p.path) === normalize(loc.project ?? ''))
     if (proj) proj.locationIds.push(loc.id)
   }
@@ -399,6 +398,49 @@ interface ClaudeHomeScan {
   instructionsHash?: string
 }
 
+const deniedServers = (s: ClaudeSettings | undefined) =>
+  new Set((Array.isArray(s?.deniedMcpServers) ? s.deniedMcpServers : []).flatMap((d) => d?.serverName || []))
+
+type ClaudeProjectState = NonNullable<ClaudeStateJson['projects']>[string]
+
+/**
+ * I server definiti nel progetto a cui Claude non si collega, con il motivo: spenti da /mcp nella voce del progetto o in
+ * deniedMcpServers, dell'utente o del repo. Per quelli di .mcp.json anche i rifiuti (disabledMcpjsonServers), negli stessi posti.
+ * Verificato con Claude Code vero in test/orca-mcp-e2e.test.ts. Le eccezioni del progetto in loadBudget valgono solo per i server
+ * utente, quindi lo spento si segna sull'istanza.
+ */
+async function claudeMcpOff(dir: string, { settings, account }: StateFile, entry: ClaudeProjectState | undefined, mcpJson = false): Promise<Map<string, string>> {
+  const off = new Map<string, string>()
+  const add = (names: Iterable<string> | undefined, reason: string) => {
+    for (const n of names ?? []) off.set(n, reason)
+  }
+  const state = `${account ? '' : '~/'}.claude.json`
+  const files: [string, ClaudeSettings | undefined][] = []
+  for (const f of ['settings.json', 'settings.local.json']) files.push([`.claude/${f}`, await readJson<ClaudeSettings>(path.join(dir, '.claude', f))])
+  files.push(['settings.json', settings])
+  if (mcpJson) {
+    for (const [f, s] of files) add(Array.isArray(s?.disabledMcpjsonServers) ? s.disabledMcpjsonServers : [], `disabledMcpjsonServers in ${f}`)
+    add(entry?.disabledMcpjsonServers, `disabledMcpjsonServers in ${state}`)
+  }
+  add(entry?.disabledMcpServers, `disabledMcpServers in ${state}`)
+  for (const [f, s] of files) add(deniedServers(s), `deniedMcpServers in ${f}`)
+  return off
+}
+
+const markOff = (parsed: ParsedMcp[], off: Map<string, string>): ParsedMcp[] =>
+  parsed.map((m) => (off.has(m.name) ? { ...m, enabled: false, disabledReason: off.get(m.name) } : m))
+
+/** I server di `projects.<percorso>.mcpServers`, in ~/.claude.json o nel .claude.json di un profilo Orca (in sola lettura). */
+async function scanLocalMcp(c: Collector, from: StateFile, app: 'claude' | 'orca-claude', label: string): Promise<void> {
+  const { file, state, account } = from
+  for (const [proj, data] of Object.entries(state.projects ?? {})) {
+    const parsed = parseClaudeMcpMap({ mcpServers: data?.mcpServers ?? {} })
+    if (!parsed.length) continue
+    const p = path.normalize(proj)
+    c.mcp(markOff(parsed, await claudeMcpOff(p, from, data)), c.location(`project:${app}-local:${account ? `${account}:` : ''}${normalize(p)}`, label, 'project', file, [app], !!account, p, account))
+  }
+}
+
 async function scanClaudeHome(
   c: Collector,
   home: string,
@@ -417,7 +459,7 @@ async function scanClaudeHome(
   const skillsLoc = c.location(`user:${app}:skills:${home}`, `${label} · skills/`, 'user', path.join(home, 'skills'), [app, ...(extra.skills ?? [])], readonly, undefined, account)
 
   res.settings = await readJson<ClaudeSettings>(path.join(home, 'settings.json'))
-  const denied = new Set((res.settings?.deniedMcpServers ?? []).map((d) => d.serverName).filter(Boolean) as string[])
+  const denied = deniedServers(res.settings)
 
   const instr = await c.instructions(path.join(home, 'CLAUDE.md'), base)
   res.instructionsHash = instr?.contentHash
@@ -566,15 +608,15 @@ async function scanProject(
   dir: string,
   root: string,
   markers: string[],
-  claudeState: ClaudeStateJson,
-  orcaStates: OrcaState[],
+  claudeFile: StateFile,
+  orcaStates: StateFile[],
   trusted: Set<string>,
   T: ToolDirs = {}
 ): Promise<ProjectInfo> {
   const key = normalize(dir)
   const locIds: string[] = []
-  const loc = (suffix: string, label: string, p: string, consumers: AppId[]): Location => {
-    const l = c.location(`project:${suffix}:${key}`, label, 'project', p, consumers, false, dir)
+  const loc = (suffix: string, label: string, p: string, consumers: AppId[], account?: string): Location => {
+    const l = c.location(`project:${suffix}:${key}`, label, 'project', p, consumers, false, dir, account)
     locIds.push(l.id)
     return l
   }
@@ -610,18 +652,21 @@ async function scanProject(
   await skills('.github/skills', 'github-skills', tools('copilot'))
   await skills('.agent/skills', 'agent-skills', tools('antigravity'))
 
-  // MCP di progetto (Claude): .mcp.json, con approvazioni registrate in ~/.claude.json
+  // MCP di progetto (Claude): .mcp.json. Rifiuti e spenti dipendono dalla home: una posizione sola se Claude e i profili Orca
+  // spengono gli stessi server, altrimenti una per ogni profilo.
   const mcpJson = path.join(dir, '.mcp.json')
   const hasMcpJson = await exists(mcpJson)
   if (hasMcpJson) {
-    const projState = findClaudeProject(claudeState, dir)
-    const disabled = new Set(projState?.disabledMcpjsonServers ?? [])
     const parsed = parseClaudeMcpMap(await readJson(mcpJson), { CLAUDE_PROJECT_DIR: dir })
-    for (const p of parsed) if (disabled.has(p.name)) {
-      p.enabled = false
-      p.disabledReason = 'disabledMcpjsonServers in ~/.claude.json'
+    const seenBy = async (s: StateFile) => markOff(parsed, await claudeMcpOff(dir, s, findClaudeProject(s.state, dir), true))
+    const main = await seenBy(claudeFile)
+    const orca = await Promise.all(orcaStates.map(async (s) => ({ account: s.account!, mcp: await seenBy(s) })))
+    const same = orca.every((o) => o.mcp.every((m, i) => m.enabled === main[i].enabled))
+    c.mcp(main, loc('mcp-json', '.mcp.json', mcpJson, [...(same ? claudeApps : (['claude'] as const)), ...tools('copilot')]))
+    if (!same) for (const { account, mcp } of orca) {
+      const id = account.slice(0, 8)
+      c.mcp(mcp, loc(`mcp-json:orca-claude:${account}`, tr(`.mcp.json · Orca · Claude (profilo ${id})`, `.mcp.json · Orca · Claude (profile ${id})`), mcpJson, ['orca-claude'], account))
     }
-    c.mcp(parsed, loc('mcp-json', '.mcp.json', mcpJson, [...claudeApps, ...tools('copilot')]))
   }
   // MCP di progetto degli altri strumenti
   const toolMcp = async (t: ToolAppId, rel: string, suffix: string, parse: (json: unknown) => ReturnType<typeof parseMcpServersFile>) => {
@@ -668,7 +713,7 @@ async function scanProject(
     markers,
     locationIds: [...new Set(locIds)].filter((id) => c.instances.some((i) => i.locationId === id)),
     overrides: [
-      ...(await projectOverrides(dir, claudeState, orcaStates, trusted.has(key))),
+      ...(await projectOverrides(dir, claudeFile.state, orcaStates, trusted.has(key))),
       ...[...cursorOff].map((name): ProjectOverride => ({ apps: ['cursor'], kind: 'mcp', name, value: 'off', file: cursorOffFile }))
     ]
   }
@@ -678,7 +723,7 @@ async function scanProject(
  * Eccezioni del progetto su elementi definiti a livello utente: plugin e skill accesi o spenti
  * nei settings di Claude, MCP spenti con deniedMcpServers (vale ovunque) o con /mcp (in Claude e nella chat di Orca), plugin e MCP accesi o spenti nel config.toml di Codex.
  */
-async function projectOverrides(dir: string, claudeState: ClaudeStateJson, orcaStates: OrcaState[], codexTrusted: boolean): Promise<ProjectOverride[]> {
+async function projectOverrides(dir: string, claudeState: ClaudeStateJson, orcaStates: StateFile[], codexTrusted: boolean): Promise<ProjectOverride[]> {
   const out: ProjectOverride[] = []
   const claudeApps: AppId[] = ['claude', 'orca-claude']
   // settings.json prima, settings.local.json dopo: vince l'ultima (come in Claude Code).
