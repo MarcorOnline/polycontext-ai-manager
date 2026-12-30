@@ -85,15 +85,6 @@ export async function readJson<T = unknown>(p: string): Promise<T | undefined> {
   }
 }
 
-/** Junction e symlink: su Windows Node li riporta entrambi come symbolic link in lstat. */
-export async function isLink(p: string): Promise<boolean> {
-  try {
-    return (await fs.lstat(p)).isSymbolicLink()
-  } catch {
-    return false
-  }
-}
-
 export async function realPath(p: string): Promise<string> {
   try {
     return await fs.realpath(p)

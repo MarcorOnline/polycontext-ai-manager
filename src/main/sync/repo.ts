@@ -85,11 +85,6 @@ export function excludeRef(layout: GitLayout, worktreeDir: string, p: string): E
   return { file: path.join(layout.commonDir, 'info', 'exclude'), line: '/' + fromTop.split(path.sep).join('/') }
 }
 
-export async function isExcluded(ref: ExcludeRef): Promise<boolean> {
-  const text = (await readText(ref.file)) ?? ''
-  return text.split(/\r?\n/).some((l) => l.trim() === ref.line)
-}
-
 /** Aggiunge o toglie una riga nel blocco di PolyContext; le righe scritte da altri non vengono toccate. */
 export async function setExcluded(ref: ExcludeRef, on: boolean): Promise<void> {
   const raw = (await readText(ref.file)) ?? ''

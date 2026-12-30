@@ -536,17 +536,6 @@ export const SYNC_TARGET_LABELS: Record<SyncTargetId, string> = {
   'mcp-codex': 'Codex · ~/.codex/config.toml'
 }
 
-/** Quali app vedono ciascuna destinazione. */
-export const SYNC_TARGET_APPS: Record<SyncTargetId, AppId[]> = {
-  claude: ['claude', 'orca-claude'],
-  agents: ['codex', 'orca-codex'],
-  codex: ['codex'],
-  'codex-agents': ['codex'],
-  'claude-md': ['claude', 'orca-claude'],
-  'mcp-claude': ['claude', 'orca-claude'],
-  'mcp-codex': ['codex', 'orca-codex']
-}
-
 export type LinkMode = 'junction' | 'symlink' | 'hardlink' | 'copy' | 'import'
 
 export type TargetState =

@@ -4,7 +4,7 @@ import { profileDifferences, profileInventory, skillMatrix, type SkillMatrix, ty
 import { LISTING_DAYS, type Inventory, type ProbeProfile, type ProjectInfo, type Settings, type SkillObservation, type SkillProbeResult } from '@shared/types'
 import type { Ctx } from '../App'
 import { relTime } from '../lib/model'
-import { probeEngines, jobProjects, probeKey as key, type Family, type Job } from '../lib/probe'
+import { probeEngines, probeKey as key, type Family, type Job } from '../lib/probe'
 import { shortPath } from './InventoryView'
 import './skillProbe.css'
 

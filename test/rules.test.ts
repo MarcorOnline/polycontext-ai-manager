@@ -106,7 +106,6 @@ const A = 'C:\\repos\\a'
 const B = 'C:\\repos\\b'
 const C = 'C:\\repos\\c'
 const CLAUDE: AppId[] = ['claude', 'orca-claude']
-const CODEX: AppId[] = ['codex', 'orca-codex']
 const W = (n: number): TokenWeight => ({ openai: n, claude: n, claudeExact: true })
 const now = Date.parse('2026-12-10T12:00:00Z')
 const ago = (d: number) => new Date(now - d * 86_400_000).toISOString()

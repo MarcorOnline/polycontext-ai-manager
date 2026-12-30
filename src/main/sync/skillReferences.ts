@@ -8,7 +8,7 @@ import { appBudget, claudePluginState, claudePluginStates, shadowText } from '@s
 import { isBlueprints } from '@shared/inventorySets'
 import { skillMatrix } from '@shared/skillProbe'
 import type { BridgeTarget, Instance, McpProfileResult, SkillProbeResult } from '@shared/types'
-import { listDirs, normalize, readJson, readText, sha256 } from '../core/fsutil'
+import { listDirs, readJson, readText, sha256 } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
 import { adapter } from './bridge'
 import { hookChange, inspectHooks, nativeHookWarning, type HookChange, type HookStates } from './bridgeHooks'

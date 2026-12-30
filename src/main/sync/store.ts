@@ -254,7 +254,7 @@ export class BackupSession {
   private dir: string
 
   constructor(
-    private backupsRoot: string,
+    backupsRoot: string,
     private label: string
   ) {
     const d = new Date()
