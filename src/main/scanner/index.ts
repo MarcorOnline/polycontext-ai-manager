@@ -3,7 +3,7 @@ import path from 'node:path'
 import { toolChoice, type ToolChoice, USER_SKILL_OFF, type AppId, type ToolAppId, type DriftNote, type Instance, type Inventory, type Location, type McpServerDef, type ProjectInfo, type ProjectOverride, type ScanPhase, type ToolSearchSetting } from '@shared/types'
 import type { ClaudeConnector } from '@shared/claudeMcp'
 import { exists, isDir, listDirs, normalize, readJson, readJsonc, readText, realPath } from '../core/fsutil'
-import { resolvePaths, type ResolvedPaths } from '../paths/resolver'
+import { openCodeConfigFiles, resolvePaths, type ResolvedPaths } from '../paths/resolver'
 import { appBudget, installedHere, pluginNameOf, pluginOffReason, shadowedPlugins } from '@shared/budget'
 import { tr } from '@shared/i18n'
 import { Collector } from './collector'
@@ -333,7 +333,7 @@ async function scanTools(c: Collector, T: ToolDirs): Promise<void> {
     await c.skillsDir(path.join(d, 'skills'), own('opencode', 'skills', 'OpenCode · skills/', path.join(d, 'skills')))
     // skill/ al singolare: il nome di prima, ancora letto da OpenCode.
     if (await isDir(path.join(d, 'skill'))) await c.skillsDir(path.join(d, 'skill'), own('opencode', 'skill', 'OpenCode · skill/', path.join(d, 'skill')))
-    for (const f of ['opencode.json', 'opencode.jsonc', 'config.json']) await mcpFile('opencode', path.join(d, f), `OpenCode · ${f}`, parseOpenCodeMcp)
+    for (const f of openCodeConfigFiles(d)) await mcpFile('opencode', f, `OpenCode · ${path.basename(f)}`, parseOpenCodeMcp)
   }
   if (T.cursor) {
     const d = T.cursor

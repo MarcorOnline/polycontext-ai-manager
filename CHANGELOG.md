@@ -10,6 +10,7 @@ What changes for people using PolyContext, newest first. Cosa cambia per chi usa
 - OpenCode follows the general on/off setting only: per-project exceptions do not apply there, and the preview says so. Servers already in your library are not added to OpenCode on their own.
 - Automatic application never adds or changes an MCP server in your apps: those plans always wait for **Apply**. This includes turning a server on or off for every project in Codex and OpenCode.
 - When Poly edits a JSON settings file, comments next to an added or removed entry stay where they belong.
+- PolyContext no longer reads OpenCode's old `config.json`, which OpenCode 2.5.1 ignores: servers listed only there no longer look active.
 - The name of the default suggestion rule is now translated in the English interface.
 
 ### Italiano
@@ -18,6 +19,7 @@ What changes for people using PolyContext, newest first. Cosa cambia per chi usa
 - OpenCode segue solo il valore generale, acceso o spento: lì le eccezioni per progetto non valgono, e l'anteprima lo dice. I server già in archivio non vengono aggiunti a OpenCode da soli.
 - L'applicazione automatica non aggiunge né cambia mai un server MCP nelle app: quei piani aspettano sempre **Applica**. Vale anche quando accendi o spegni un server per tutti i progetti in Codex e OpenCode.
 - Quando Poly modifica un file di impostazioni JSON, i commenti accanto a una voce aggiunta o tolta restano al loro posto.
+- PolyContext non legge più il vecchio `config.json` di OpenCode, che OpenCode 2.5.1 ignora: i server scritti solo lì non sembrano più attivi.
 - Il nome della regola predefinita dei suggerimenti ora è tradotto nell'interfaccia in inglese.
 
 ## 0.29.0

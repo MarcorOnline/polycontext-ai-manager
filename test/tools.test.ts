@@ -142,6 +142,8 @@ describe('altri strumenti di coding, in sola lettura', () => {
 
     await skill(path.join(oc, 'skills', 'oc-own'), 'oc-own', 'opencode')
     await write(path.join(oc, 'opencode.jsonc'), '{\n  // server\n  "mcp": { "oc-mcp": { "type": "local", "command": ["node", "x.js"], "enabled": false }, },\n}')
+    // OpenCode non legge più config.json: un server scritto solo lì non è caricato.
+    await write(path.join(oc, 'config.json'), JSON.stringify({ mcp: { 'oc-old': { type: 'local', command: ['node', 'old.js'] } } }))
     // Cursor non guarda disabled nel file: cur-off si carica lo stesso.
     await write(path.join(home, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { 'cur-mcp': { command: 'node' }, 'cur-off': { command: 'node', disabled: true } } }))
     await write(path.join(home, '.copilot', 'mcp-config.json'), JSON.stringify({ mcpServers: { 'cop-mcp': { type: 'local', command: 'node' } } }))
@@ -193,6 +195,7 @@ describe('altri strumenti di coding, in sola lettura', () => {
     expect(oc0.items.find((x) => x.inst.name === 'shared')?.inst.path).toContain('.agents')
     expect(oc0.doubleLoaded).toEqual([])
     expect(names('opencode', 'mcp')).toEqual([])
+    expect(inv.instances.filter((i) => i.name === 'oc-old')).toEqual([])
     expect(names('opencode', 'instructions')).toEqual(['CLAUDE.md'])
     // Claude: solo-claude resta spenta, shared una volta da ~/.claude.
     expect(names('claude', 'skill')).toEqual(['shared'])
