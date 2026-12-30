@@ -17,7 +17,8 @@ describe('countOpenAI', () => {
     const runs = ['x'.repeat(50_000), 'iVBORw0KGgo'.repeat(5_000), ' '.repeat(50_000), '='.repeat(50_000)]
     const t0 = Date.now()
     for (const r of runs) expect(countOpenAI(`prima ${r} dopo`)).toBeGreaterThan(0)
-    expect(Date.now() - t0).toBeLessThan(3_000)
+    // Limite largo per i runner lenti (4 s sul Mac Intel della CI): senza i blocchi servono minuti.
+    expect(Date.now() - t0).toBeLessThan(15_000)
   })
 
   it('a blocchi il conto resta vicino a quello esatto', () => {
