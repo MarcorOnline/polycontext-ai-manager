@@ -601,6 +601,32 @@ export interface SyncStatus {
   repos: RepoScopeStatus[]
   /** Copie di skill dell'archivio rimesse nei repo (di solito da un installatore): caricate due volte o al posto del collegamento. */
   reinstalled?: string[]
+  /** Server MCP dell'archivio nei profili di Orca, che l'app legge e non scrive. Assente senza Orca. */
+  orcaMcp?: OrcaMcpProfile[]
+}
+
+/** Un server MCP dell'archivio in un profilo di Orca: valore generale, o eccezione per il progetto dir. */
+export interface OrcaMcpRow {
+  name: string
+  dir?: string
+  want: ItemDefault
+  now: ItemDefault
+  /** waiting: ci pensa Orca; plan: c'è prima da applicare il riallineamento; manual: serve un'azione dell'utente. */
+  state: 'ok' | 'waiting' | 'plan' | 'manual'
+  detail?: string
+  /** Comando da eseguire a mano in un terminale: PolyContext non lo avvia. */
+  command?: string
+}
+
+export interface OrcaMcpProfile {
+  app: 'orca-claude' | 'orca-codex'
+  /** Inizio dell'id del profilo o dell'account, senza dati personali. */
+  account: string
+  file: string
+  error?: string
+  rows: OrcaMcpRow[]
+  /** Tutti i comandi del profilo insieme, quando sono più di uno. */
+  command?: string
 }
 
 export type SyncOp = 'adopt' | 'link' | 'replace' | 'pull' | 'push' | 'stub' | 'retire' | 'unmanage' | 'restore' | 'scope' | 'unlink' | 'repo' | 'trust' | 'user' | 'uninstall' | 'rules' | 'remove' | 'edit'

@@ -23,6 +23,7 @@ import { tr } from '@shared/i18n'
 import type { Ctx } from '../App'
 import { relTime } from '../lib/model'
 import { shortPath } from './InventoryView'
+import { OrcaMcp } from './OrcaMcp'
 
 const STATE_LABEL: Record<TargetState, string> = {
   ok: tr('collegata', 'linked'),
@@ -184,7 +185,9 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
       setCands((cs) => cs?.map((x) => (x.key === c.key ? { ...x, ignored: !c.ignored } : x)))
       upd(c.key, { selected: false })
     })
-  const problems = status?.items.reduce((n, i) => n + i.targets.filter((t) => t.state !== 'ok').length + i.duplicates.length, 0) ?? 0
+  // Anche le eccezioni dei repo ancora da scrivere: i plugin e le skill fuori dall'archivio si allineano da Progetti.
+  const inRepos = status?.repos.reduce((n, r) => n + r.items.filter((i) => i.kind !== 'plugin' && !i.outside && i.apps.some((a) => a.state === 'align')).length, 0) ?? 0
+  const problems = inRepos + (status?.items.reduce((n, i) => n + i.targets.filter((t) => t.state !== 'ok').length + i.duplicates.length, 0) ?? 0)
 
   const upd = (key: string, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [key]: { ...d[key], ...patch } }))
 
@@ -237,8 +240,8 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
         </div>
         <p className="desc">
           {tr(
-            "Il riallineamento automatico ricrea i collegamenti mancanti e porta nell'archivio le modifiche fatte da un'app, quando l'archivio non è cambiato nel frattempo. Prima di sovrascrivere sposta tutto in un backup. I conflitti li decidi tu. Le cartelle interne di Orca restano in sola lettura: Orca riprende skill, istruzioni e server MCP dalle home di Claude e Codex.",
-            "Automatic realignment recreates missing links and brings changes made by an app into the library, when the library hasn't changed in the meantime. Before overwriting, it moves everything to a backup. You decide conflicts. Orca's internal folders stay read-only: Orca picks up skills, instructions and MCP servers from the Claude and Codex homes."
+            "Il riallineamento automatico ricrea i collegamenti mancanti e porta nell'archivio le modifiche fatte da un'app, quando l'archivio non è cambiato nel frattempo. Prima di sovrascrivere sposta tutto in un backup. I conflitti li decidi tu. Le cartelle interne di Orca restano in sola lettura: Orca riprende skill, istruzioni e server MCP dalle home di Claude e Codex, e quello che non riprende è elencato qui sotto.",
+            "Automatic realignment recreates missing links and brings changes made by an app into the library, when the library hasn't changed in the meantime. Before overwriting, it moves everything to a backup. You decide conflicts. Orca's internal folders stay read-only: Orca picks up skills, instructions and MCP servers from the Claude and Codex homes, and what it doesn't pick up is listed below."
           )}
         </p>
         {status?.fileLinkMode === 'hardlink' && (
@@ -264,6 +267,8 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
 
       {error && <div className="note err">{error}</div>}
       {result && <ResultNote r={result} onClose={() => setResult(undefined)} />}
+
+      {!!status?.orcaMcp?.length && <OrcaMcp profiles={status.orcaMcp} />}
 
       <details className="managed-details">
         <summary>

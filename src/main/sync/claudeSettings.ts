@@ -22,6 +22,14 @@ export async function claudeSettingValues<T>(dir: string, keyPath: string[], pic
   return { local: pick(local), shared: pick(shared) }
 }
 
+/** Il server è in deniedMcpServers dei settings del repo: Claude non lo carica, qualunque sia il profilo che usa. */
+export const deniesMcp = (name: string) => (x: unknown): boolean => typeof x === 'object' && x !== null && (x as { serverName?: unknown }).serverName === name
+
+export async function deniedMcp(dir: string, name: string): Promise<{ local: boolean; shared: boolean }> {
+  const v = await claudeSettingValues(dir, ['deniedMcpServers'], (l) => (Array.isArray(l) ? l.some(deniesMcp(name)) : undefined))
+  return { local: !!v.local, shared: !!v.shared }
+}
+
 export const pickBool = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined)
 export const pickString = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 

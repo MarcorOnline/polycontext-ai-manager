@@ -229,7 +229,7 @@ describe('interruttori per repo', () => {
   })
 
   it('spegne in un repo una skill accesa ovunque (Claude sì, Codex no) e un MCP acceso', async () => {
-    // Orca copia projects.<repo>.mcpServers alla sessione successiva, ma non disabledMcpServers (passo 4).
+    // Orca copia projects.<repo>.mcpServers alla sessione successiva, ma non disabledMcpServers: per lo spento serve deniedMcpServers nel repo.
     const orcaHome = path.join(home, 'orca-scope', 'home')
     await fs.mkdir(orcaHome, { recursive: true })
     await fs.writeFile(path.join(orcaHome, '.claude.json'), JSON.stringify({ projects: {} }))
@@ -240,13 +240,13 @@ describe('interruttori per repo', () => {
         { key: 'mcp:brevo', value: 'off' },
         { key: 'mcp:brevo', repo: H.d(), value: 'on' }
       ])
-      expect(onlyHere.warnings.join('\n')).toMatch(/Orca·Claude non ha ancora brevo qui: lo copia .* prossima sessione Orca/)
+      expect(onlyHere.warnings.join('\n')).toMatch(/Orca·Claude .* si allinea da solo all'avvio della prossima sessione Orca \(brevo in .*repos\/d\)/)
       plan = await engine.planScope([
         { key: 'skill:generic', repo: H.d(), value: 'off' },
         { key: 'mcp:brevo', value: 'on' },
         { key: 'mcp:brevo', repo: H.d(), value: 'off' }
       ])
-      expect(plan.warnings.join('\n')).toMatch(/Orca·Claude non copia lo spento per repo .* pannello \/mcp di Orca/)
+      expect(plan.actions.filter((a) => /deniedMcpServers/.test(a.detail)).map((a) => a.path)).toEqual([path.join(H.d(), '.claude', 'settings.local.json')])
     } finally {
       paths.orca.claudeHomes = []
     }
@@ -255,6 +255,7 @@ describe('interruttori per repo', () => {
     expect(res.failed).toEqual([])
     const local = await readJson(path.join(H.d(), '.claude', 'settings.local.json'))
     expect(local.skillOverrides.generic).toBe('off')
+    expect(local.deniedMcpServers).toEqual([{ serverName: 'brevo' }])
     const cj = await readJson(H.claudeJson())
     expect(cj.mcpServers.brevo).toEqual(toClaude(brevo))
     expect(cj.projects[fwd(H.d())].disabledMcpServers).toEqual(['brevo'])

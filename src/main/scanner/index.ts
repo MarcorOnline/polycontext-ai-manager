@@ -676,7 +676,7 @@ async function scanProject(
 
 /**
  * Eccezioni del progetto su elementi definiti a livello utente: plugin e skill accesi o spenti
- * nei settings di Claude, MCP spenti con /mcp (in Claude e nella chat di Orca), plugin e MCP accesi o spenti nel config.toml di Codex.
+ * nei settings di Claude, MCP spenti con deniedMcpServers (vale ovunque) o con /mcp (in Claude e nella chat di Orca), plugin e MCP accesi o spenti nel config.toml di Codex.
  */
 async function projectOverrides(dir: string, claudeState: ClaudeStateJson, orcaStates: OrcaState[], codexTrusted: boolean): Promise<ProjectOverride[]> {
   const out: ProjectOverride[] = []
@@ -691,11 +691,14 @@ async function projectOverrides(dir: string, claudeState: ClaudeStateJson, orcaS
   }
   for (const f of ['settings.json', 'settings.local.json']) {
     const file = path.join(dir, '.claude', f)
-    const s = await readJson<{ enabledPlugins?: Record<string, unknown>; skillOverrides?: Record<string, unknown> }>(file)
+    const s = await readJson<{ enabledPlugins?: Record<string, unknown>; skillOverrides?: Record<string, unknown>; deniedMcpServers?: { serverName?: unknown }[] }>(file)
     for (const [id, v] of Object.entries(s?.enabledPlugins ?? {}))
       if (typeof v === 'boolean') put({ apps: claudeApps, kind: 'plugin', name: id, value: v ? 'on' : 'off', file })
     for (const [name, v] of Object.entries(s?.skillOverrides ?? {}))
       if (v === 'on' || v === 'off' || v === 'name-only') put({ apps: claudeApps, kind: 'skill', name, value: v, file })
+    // Una voce per app: lo spento da /mcp, qui sotto, vale solo per la sua.
+    for (const d of Array.isArray(s?.deniedMcpServers) ? s.deniedMcpServers : [])
+      if (typeof d?.serverName === 'string') for (const app of claudeApps) put({ apps: [app], kind: 'mcp', name: d.serverName, value: 'off', file })
   }
   for (const name of findClaudeProject(claudeState, dir)?.disabledMcpServers ?? [])
     put({ apps: ['claude'], kind: 'mcp', name, value: 'off', file: '~/.claude.json' })

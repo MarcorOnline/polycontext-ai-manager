@@ -789,7 +789,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'stato_sincronizzazione',
       description:
-        "Lo stato dell'archivio di PolyContext (~/polycontext): elementi gestiti, destinazioni collegate e il loro stato (mancante, link sbagliato, copia, conflitto…), repo con eccezioni.",
+        "Lo stato dell'archivio di PolyContext (~/polycontext): elementi gestiti, destinazioni collegate e il loro stato (mancante, link sbagliato, copia, conflitto…), repo con eccezioni. orcaMcp elenca, per ogni profilo di Orca, lo stato voluto (want) ed effettivo (now) dei server MCP: le righe manual si sistemano solo con il comando indicato, che esegue l'utente in un terminale; i profili di Orca non si modificano.",
       input: {},
       async run() {
         return src.syncStatus()

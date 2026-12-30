@@ -2,10 +2,13 @@
 
 What changes for people using PolyContext, newest first. Cosa cambia per chi usa PolyContext, dalla versione più recente.
 
-## Unreleased
+## 0.30.0
 
 ### English
 
+- New **MCP servers in Orca** card in **Items → Library and backups**: for each Orca profile and account, which library servers should be on or off, which really are, and who fixes the difference. Orca aligns most of them itself. It never removes Claude user servers from its profiles and copies servers without their credentials: for those you get the exact command to run. PolyContext still never writes in Orca's files.
+- Turning off an MCP server in one project now works in Orca sessions too: the plan also adds it to `deniedMcpServers` in the project's `.claude/settings.local.json`, worktrees included. For servers you had already turned off, open **Realign** once to add it. Such a server no longer shows in the `/mcp` panel of that project: turn it back on from PolyContext.
+- A switch plan now contains only the items you changed. Pending changes to other items or projects stay in **Realign**, which now counts them too.
 - MCP servers in Poly's library can now go to **OpenCode** too. Use the OpenCode circle in **Items**, or the checkbox when you add a server to the library. You see a preview first, and only that server's entry in your `opencode.json` or `opencode.jsonc` changes: comments and everything else stay.
 - OpenCode follows the general on/off setting only: per-project exceptions do not apply there, and the preview says so. Servers already in your library are not added to OpenCode on their own.
 - Automatic application never adds or changes an MCP server in your apps: those plans always wait for **Apply**. This includes turning a server on or off for every project in Codex and OpenCode.
@@ -15,6 +18,9 @@ What changes for people using PolyContext, newest first. Cosa cambia per chi usa
 
 ### Italiano
 
+- Nuova scheda **Server MCP in Orca** in **Elementi → Archivio e backup**: per ogni profilo e account di Orca dice quali server dell'archivio dovrebbero essere accesi o spenti, quali lo sono davvero e chi sistema la differenza. Quasi tutto lo allinea Orca da sé. Non toglie mai i server utente di Claude dai suoi profili e copia i server senza le credenziali: per quei casi trovi il comando esatto da eseguire. PolyContext continua a non scrivere nei file di Orca.
+- Spegnere un server MCP in un progetto ora vale anche nelle sessioni di Orca: il piano lo aggiunge anche a `deniedMcpServers` in `.claude/settings.local.json` del progetto, worktree compresi. Per i server già spenti prima, apri una volta **Riallinea**. Un server spento così non compare più nel pannello `/mcp` di quel progetto: si riaccende da PolyContext.
+- Il piano di un interruttore contiene solo gli elementi che hai cambiato. Le modifiche in sospeso di altri elementi o progetti restano in **Riallinea**, che ora le conta.
 - I server MCP dell'archivio di Poly ora possono andare anche in **OpenCode**. Usa il cerchio di OpenCode in **Elementi**, o la casella quando porti un server nell'archivio. Prima vedi l'anteprima, e cambia solo la voce di quel server in `opencode.json` o `opencode.jsonc`: commenti e tutto il resto rimangono.
 - OpenCode segue solo il valore generale, acceso o spento: lì le eccezioni per progetto non valgono, e l'anteprima lo dice. I server già in archivio non vengono aggiunti a OpenCode da soli.
 - L'applicazione automatica non aggiunge né cambia mai un server MCP nelle app: quei piani aspettano sempre **Applica**. Vale anche quando accendi o spegni un server per tutti i progetti in Codex e OpenCode.

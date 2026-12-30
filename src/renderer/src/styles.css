@@ -168,6 +168,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb
 .stderr { max-height: 160px; overflow: auto; background: var(--panel-2); padding: 8px; border-radius: 6px; font-size: 11px; white-space: pre-wrap; }
 .drift { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
 .drift-title { font-weight: 600; }
+.orca-mcp { margin-top: 12px; }
+.orca-mcp .table { margin: 6px 0; }
 .drift-detail { margin: 6px 0; font-size: 12px; white-space: pre-wrap; font-family: inherit; color: var(--muted); }
 .issues { margin: 0; padding-left: 18px; font-size: 12px; }
 

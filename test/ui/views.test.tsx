@@ -53,6 +53,34 @@ describe.each(['it', 'en'] as Lang[])('viste in %s', (lang) => {
     expect(text()).toContain(['Benvenuto in PolyContext', 'Welcome to PolyContext'][n])
   })
 
+  it('i server MCP nei profili di Orca: stato voluto ed effettivo, comando da copiare e nessuna scrittura', async () => {
+    const { api } = fakeApi()
+    api.getSettings.mockResolvedValue(settings({ onboarded: true }))
+    api.getInventory.mockResolvedValue(smallInventory())
+    const command = "claude mcp remove --scope user 'redesign'"
+    api.probeProfiles.mockResolvedValue([{ family: 'claude', id: 'c1-intero', label: 'prova@finta.invalid' }] as never)
+    api.getSyncStatus.mockResolvedValue({
+      ssotPath: '/finto/polycontext', ssotExists: true, git: true, watching: false, items: [], fileLinkMode: 'symlink', busy: false, repos: [],
+      orcaMcp: [
+        { app: 'orca-claude', account: 'c1', file: '/orca/c1/.claude.json', rows: [
+          { name: 'redesign', want: 'off', now: 'on', state: 'manual', detail: 'dettaglio-uno', command },
+          { name: 'redesign', dir: '/repos/p1', want: 'on', now: 'on', state: 'ok' }
+        ] },
+        { app: 'orca-codex', account: 'x1', file: '/orca/x1/config.toml', rows: [{ name: 'redesign', want: 'off', now: 'off', state: 'ok' }] }
+      ]
+    } as never)
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    await mount(<App />)
+    await click(button(['Elementi', 'Items'][n], document.querySelector<HTMLElement>('nav.side')!))
+    await click(button(['Archivio e backup', 'Library and backups'][n], document.querySelector<HTMLElement>('.check-tabs')!))
+    const shown = text(document.querySelector('main')!)
+    for (const t of [['Server MCP in Orca', 'MCP servers in Orca'][n], ['1 da sistemare a mano', '1 to fix by hand'][n], 'prova@finta.invalid (c1)', 'dettaglio-uno', ['tutto allineato', 'all aligned'][n]]) expect(shown).toContain(t)
+    await click(button(['Copia', 'Copy'][n], document.querySelector<HTMLElement>('.orca-mcp')!))
+    expect(writeText).toHaveBeenCalledWith(command)
+    expect(api.applyPlan).not.toHaveBeenCalled()
+  })
+
   it('aprire l’app non scarica, non installa e non applica niente', async () => {
     const api = await app()
     for (const f of [api.downloadUpdate, api.installUpdate, api.applyPlan, api.copilotApplyPlan, api.copilotRunScript, api.profileMcp, api.probeSkills])

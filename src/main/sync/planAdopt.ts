@@ -10,6 +10,7 @@ import { defHash, entryFp, literalSecrets, mcpFile, normalizeDef, readEntry, sam
 import { gitLayout } from './repo'
 import { adoptionBlock } from '@shared/inventorySets'
 import { appBudget } from '@shared/budget'
+import { orcaMcp, orcaPlanWarnings } from './orcaMcp'
 import { analyzeRepo, editPath, repoRulesKey, withDefault, type ScopeCtx } from './scope'
 import type { Manifest } from './store'
 import { SKILL_TARGETS, INSTR_TARGETS, MCP_TARGETS, INSTR_FILE, parseKey, targetPath, openCodeOnlyText, codexAlternative, tilde, hasTarget, noOpenCode, ctx, scopeCtx, importRef, type Ctx } from './context'
@@ -336,14 +337,14 @@ async function planAdoptRepos(c: Ctx, rec: PlanRecord, offs: OffAdopt[]): Promis
   const sc: ScopeCtx = { ...scopeCtx(c, next), defs: new Map(offs.flatMap((o) => (o.kind === 'mcp' ? [[o.name, o.def] as const] : []))), retiring }
   const keys = new Set(offs.map((o) => `${o.kind}:${o.name}`))
   for (const r of repos) {
-    const { status, edits } = await analyzeRepo(sc, r)
-    for (const e of edits)
-      if (keys.has(e.itemKey) || e.op === 'trust') await pushEdit(c, rec, e, retiring.some((x) => samePath(x, editPath(e.edit))) ? 'missing' : undefined)
+    const { status, edits } = await analyzeRepo(sc, r, undefined, keys)
+    for (const e of edits) await pushEdit(c, rec, e, retiring.some((x) => samePath(x, editPath(e.edit))) ? 'missing' : undefined)
     for (const n of status.notes) rec.plan.warnings.push(`${tilde(status.repo, home)}: ${n}`)
-    for (const i of status.items.filter((x) => keys.has(x.key)))
+    for (const i of status.items)
       for (const a of i.apps)
         if (a.state === 'unsupported' || a.state === 'conflict') rec.plan.warnings.push(`${tilde(status.repo, home)}: ${i.name} (${TARGET_APP_NAMES[a.app]}) ${a.detail}`)
   }
+  rec.plan.warnings.push(...orcaPlanWarnings(await orcaMcp(sc, { applied: true, want: (k) => keys.has(k) }), sc.short))
 }
 
 async function planAdoptMcp(c: Ctx, rec: PlanRecord, req: AdoptRequest, name: string): Promise<OffAdopt | undefined> {
@@ -457,10 +458,7 @@ async function planAdoptMcp(c: Ctx, rec: PlanRecord, req: AdoptRequest, name: st
     })
     if (s.copy.tracked) rec.plan.warnings.push(tr(`${short} è versionato in git: dopo l'applicazione committa la modifica, e chi usa il repo senza PolyContext avrà bisogno del server installato a parte`, `${short} is tracked in git: after applying, commit the change; anyone using the repo without PolyContext will need the server installed separately`))
   }
-  if (targets.includes('mcp-claude') && c.paths.orca.claudeHomes.length) {
-    if (!off) rec.plan.warnings.push(tr(`${name}: Orca·Claude lo riceve da ~/.claude.json al prossimo avvio di una sessione Orca`, `${name}: Orca·Claude gets it from ~/.claude.json the next time an Orca session starts`))
-    else if (srcs.some((s) => s.kind === 'orca'))
-      rec.plan.warnings.push(tr(`${name}: Orca·Claude lo ha anche fra i server utente del suo profilo, e Orca non toglie le voci: nelle sessioni Orca resta acceso ovunque finché non lo togli lì`, `${name}: Orca·Claude also has it among its profile's user servers, and Orca doesn't remove entries: in Orca sessions it stays on everywhere until you remove it there`))
-  }
+  if (!off && targets.includes('mcp-claude') && c.paths.orca.claudeHomes.length)
+    rec.plan.warnings.push(tr(`${name}: Orca·Claude lo riceve da ~/.claude.json al prossimo avvio di una sessione Orca`, `${name}: Orca·Claude gets it from ~/.claude.json the next time an Orca session starts`))
   return off ? { kind: 'mcp', name, def, targets, repos } : undefined
 }

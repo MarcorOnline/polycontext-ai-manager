@@ -9,6 +9,7 @@ import { normalize } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
 import { fingerprint } from './fsops'
 import { entryFp, readJsonPath, readTomlTable, type McpDef } from './mcp'
+import { deniesMcp } from './claudeSettings'
 import { checkRepoTarget } from './configFiles'
 import { docTextFp, docValueFp, type FileEdit } from './configEdit'
 import type { ClaudeInstallation } from './plugins'
@@ -98,6 +99,8 @@ export async function pushEdit(c: Ctx, rec: PlanRecord, e: PlannedEdit, fp?: str
       ? ed.keyPath.join('/')
       : ed.kind === 'jsonList'
         ? `${ed.keyPath.join('/')}/${ed.item}`
+        : ed.kind === 'deny'
+          ? `deniedMcpServers/${ed.name}`
         : ed.kind === 'toml'
           ? ed.keys.join('/')
           : ed.kind === 'skillToggle'
@@ -156,6 +159,10 @@ export async function editFp(e: RepoEdit): Promise<string> {
     case 'jsonList': {
       const cur = await readJsonPath(e.file, e.keyPath).catch(() => undefined)
       return String(Array.isArray(cur) && cur.map(String).includes(e.item))
+    }
+    case 'deny': {
+      const cur = await readJsonPath(e.file, ['deniedMcpServers']).catch(() => undefined)
+      return String(Array.isArray(cur) && cur.some(deniesMcp(e.name)))
     }
     case 'toml':
       return entryFp(await readTomlTable(e.file, e.keys).catch(() => 'illeggibile'))

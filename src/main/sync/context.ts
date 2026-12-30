@@ -119,7 +119,7 @@ export async function ctx(opts: CtxOptions): Promise<Ctx> {
 }
 
 export function scopeCtx(c: Ctx, manifest = c.manifest): ScopeCtx {
-  return { root: c.root, manifest, paths: c.paths, short: (p) => tilde(p, c.paths.home), openCode: hasTarget(c, 'mcp-opencode') }
+  return { root: c.root, manifest, paths: c.paths, short: (p) => tilde(p, c.paths.home), openCode: hasTarget(c, 'mcp-opencode'), orca: !c.opts.getSettings().hiddenTools?.includes('orca') }
 }
 
 export function importRef(home: string, ssotFile: string): string {

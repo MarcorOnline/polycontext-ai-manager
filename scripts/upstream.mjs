@@ -11,7 +11,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'upstream.json')
 
-/** Stato attuale: commit del ramo principale, ultima release e hash di ogni percorso osservato (null se non c'è più). */
+/**
+ * Stato attuale: commit del ramo principale, ultima release e hash di ogni percorso osservato (null se non c'è più).
+ * Senza `release` in `reviewed` contano solo i percorsi: serve per le repo che ne pubblicano di continuo (Orca).
+ */
 export async function current(entry, get = api) {
   const { default_branch } = await get(`/repos/${entry.repo}`)
   const { sha: commit } = await get(`/repos/${entry.repo}/commits/${encodeURIComponent(default_branch)}`)
@@ -19,7 +22,7 @@ export async function current(entry, get = api) {
   const shas = new Map(tree.tree.map((t) => [t.path, t.sha]))
   // Un elenco incompleto farebbe sembrare spariti dei percorsi: meglio fermarsi.
   if (tree.truncated && entry.watch.some((w) => !shas.has(w.path))) throw new Error(`${entry.repo}: elenco dei file incompleto`)
-  return { commit, release: release?.tag_name ?? null, shas: Object.fromEntries(entry.watch.map((w) => [w.path, shas.get(w.path) ?? null])) }
+  return { commit, release: 'release' in entry.reviewed ? (release?.tag_name ?? null) : undefined, shas: Object.fromEntries(entry.watch.map((w) => [w.path, shas.get(w.path) ?? null])) }
 }
 
 export function changes(entry, now) {

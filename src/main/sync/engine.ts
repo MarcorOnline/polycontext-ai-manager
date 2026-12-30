@@ -11,6 +11,7 @@ import type {
   BridgeTarget,
   InstructionsTargetId,
   McpTargetId,
+  OrcaMcpProfile,
   RepoScopeStatus,
   Rule,
   RulesChange,
@@ -36,6 +37,7 @@ import { analyzeRepo, repoRulesKey } from './scope'
 import { BackupSession, commitAll, ensureArchive, listBackups, saveManifest, StateFile, SyncLog } from './store'
 import { SKILL_TARGETS, INSTR_FILE, parseKey, targetPath, tilde, hasTarget, ctx, scopeCtx, type SyncEngineOptions } from './context'
 import { installerChecks, checkSkill, checkInstructions, checkMcp, recordClean } from './status'
+import { orcaMcp, orcaNote } from './orcaMcp'
 import { computeCandidates } from './candidates'
 import { autoApplyBlock, type PlanRecord } from './plan'
 import { referenceChanges, planReferences } from './planBridge'
@@ -51,6 +53,10 @@ export type { InstallItem } from './planAdopt'
 const OP_ORDER: Record<SyncOp, number> = { scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: 5, rules: 0, remove: 0, edit: 5 }
 
 type Source = SyncLogEntry['source']
+
+/** Le eccezioni MCP del repo che i profili Claude di Orca non hanno ancora. Per Codex conta la fiducia, che analyzeRepo segnala già. */
+const repoNotes = (orca: OrcaMcpProfile[], repo: string): string[] =>
+  orca.flatMap((p) => (p.app === 'orca-claude' ? p.rows.filter((r) => r.dir && r.state !== 'ok' && samePath(r.dir, repo)).map((r) => orcaNote(p, r)) : []))
 
 /**
  * Archivio unico (Single Source of Truth) e destinazioni collegate.
@@ -141,6 +147,15 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     for (const [name, e] of Object.entries(c.manifest.instructions)) base.items.push(await checkInstructions(this.state, c, name, e.file ?? INSTR_FILE, e.targets ?? []))
     for (const [name, e] of Object.entries(c.manifest.mcp)) base.items.push(await checkMcp(this.state, c, name, e.targets ?? [], e.default))
     for (const repo of Object.keys(c.manifest.repos)) base.repos.push((await analyzeRepo(scopeCtx(c), repo)).status)
+    const orca = await orcaMcp(scopeCtx(c))
+    if (orca.length) {
+      base.orcaMcp = orca
+      for (const item of base.items) {
+        const notes = item.kind === 'mcp' ? orca.flatMap((p) => p.rows.filter((r) => !r.dir && r.name === item.name && r.state !== 'ok').map((r) => orcaNote(p, r))) : []
+        if (notes.length) item.notes = [...(item.notes ?? []), ...notes]
+      }
+      for (const r of base.repos) r.notes.push(...repoNotes(orca, r.repo))
+    }
     const { reinstalled } = await installerChecks(this.state, c)
     if (reinstalled.length) base.reinstalled = reinstalled
     return base
@@ -148,7 +163,12 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
 
   /** Stato degli interruttori di un progetto qualsiasi (anche senza eccezioni registrate). */
   repoScope(repo: string): Promise<RepoScopeStatus> {
-    return this.exclusive(async () => (await analyzeRepo(scopeCtx(await ctx(this.opts)), repo)).status)
+    return this.exclusive(async () => {
+      const sc = scopeCtx(await ctx(this.opts))
+      const { status } = await analyzeRepo(sc, repo)
+      status.notes.push(...repoNotes(await orcaMcp(sc, { want: (_key, dir) => !!dir && samePath(dir, status.repo) }), status.repo))
+      return status
+    })
   }
 
   // ---------------- Candidati all'adozione ----------------
@@ -410,7 +430,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         ok.push(a)
         continue
       }
-      const k = `${a.itemKey}:${a.target}`
+      // Le modifiche nei repo non hanno una destinazione: una per file, altrimenti tre worktree sembrerebbero una voce riscritta di continuo.
+      const k = a.target ? `${a.itemKey}:${a.target}` : a.id
       const recent = (this.autoWrites.get(k) ?? []).filter((x) => now - x < 10 * 60_000)
       if (recent.length >= 3) stuck.push(a)
       else {

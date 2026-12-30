@@ -30,6 +30,7 @@ import {
   writeTomlTable,
   type McpDef
 } from './mcp'
+import { deniesMcp } from './claudeSettings'
 import { executeFileEdit, fileEditFp, restoreDocText, restoreDocValue } from './configEdit'
 import { setExcluded } from './repo'
 import { claudeInstallations } from './plugins'
@@ -394,6 +395,17 @@ async function executeEdit(e: RepoEdit, session: BackupSession): Promise<void> {
       const list = Array.isArray(cur) ? cur.map(String) : []
       await session.keepValue(e.file, 'json', e.keyPath, cur)
       await writeJsonPath(e.file, e.keyPath, e.add ? [...new Set([...list, e.item])] : list.filter((x) => x !== e.item))
+      return
+    }
+    case 'deny': {
+      // Le altre regole della lista (per comando o indirizzo, scritte a mano) restano come sono.
+      const cur = await readJsonPath(e.file, ['deniedMcpServers'])
+      const list = Array.isArray(cur) ? cur : []
+      const rest = list.filter((x) => !deniesMcp(e.name)(x))
+      const next = !e.add ? rest : rest.length < list.length ? list : [...list, { serverName: e.name }]
+      await session.keepValue(e.file, 'json', ['deniedMcpServers'], cur)
+      await writeJsonPath(e.file, ['deniedMcpServers'], next.length ? next : undefined)
+      if (e.exclude) await setExcluded(e.exclude, true)
       return
     }
     case 'toml':

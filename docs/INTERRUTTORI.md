@@ -75,7 +75,7 @@ Prove sui file reali:
    - ~~corregge il nome Atlassian in `~/.claude/settings.json`~~ fatto il 10/12/2026 (`claude.ai Atlassian MCP`). Orca ha copiato la voce nuova nel suo profilo in circa 25 secondi, tenendo anche quella vecchia in fondo: altra conferma che Orca aggiunge e non toglie. La voce vecchia è stata tolta a mano dal profilo.
 2. ~~Marco conferma la proposta delle skill collegate per repo~~ confermata il 10/12/2026, anche per i repo con `skills/` proprio (collegamento dentro `skills/`, escluso da git).
 3. ~~Verifica pratica delle junction~~ fatta il 10/12/2026: in un repo di prova con una skill copiata e una collegata tramite junction assoluta verso una cartella fuori dal repo, sia `codex exec` (codex-cli 0.175.0) sia `claude -p` (Claude Code 2.1.341) elencano entrambe le skill. Le junction in `.agents/skills` e `.claude/skills` funzionano.
-4. ~~Verificare se Orca copia nel suo profilo anche `projects.<path>.mcpServers` di `~/.claude.json`~~ verificato il 10/12/2026 (Orca 1.4.301, Claude Code 2.1.341) con una voce di progetto fittizia per un percorso che non esiste, cambiata a passi, aprendo ogni volta una nuova sessione con `orca agent launch`:
+4. ~~Verificare se Orca copia nel suo profilo anche `projects.<path>.mcpServers` di `~/.claude.json`~~ (comportamento aggiornato alla 1.4.324 in «Orca e i server MCP», più sotto) verificato il 10/12/2026 (Orca 1.4.301, Claude Code 2.1.341) con una voce di progetto fittizia per un percorso che non esiste, cambiata a passi, aprendo ogni volta una nuova sessione con `orca agent launch`:
    - Orca copia la voce del progetto nel suo profilo all'avvio di ogni nuova sessione Orca·Claude, non mentre una sessione è aperta: in 3 minuti senza sessioni nuove non è arrivata, con una sessione nuova è arrivata subito.
    - `mcpServers` viene sostituito per intero: un server tolto in `~/.claude.json` sparisce anche dal profilo alla sessione successiva, e viene copiato anche `mcpServers: {}`.
    - `disabledMcpServers` non viene copiato. Orca·Claude ha il suo `disabledMcpServers` per progetto, quello del pannello `/mcp` di Orca.
@@ -96,11 +96,61 @@ Codice in `src/main/sync/scope.ts` (stato voluto e modifiche), `src/main/sync/re
   - skill spenta di default: toglie i collegamenti globali; nel repo e nei suoi worktree crea `.claude/skills/<nome>` e `.agents/skills/<nome>` (o `skills/<nome>` con la convenzione) e la riga in `.git/info/exclude`, dentro un blocco di PolyContext;
   - skill accesa di default, spenta nel repo: `skillOverrides` in `.claude/settings.local.json` (escluso da git se lo crea PolyContext). Per Codex il piano avvisa che resta accesa;
   - MCP spento di default: toglie la voce utente di Claude e scrive `enabled = false` in `~/.codex/config.toml`; nel repo scrive `projects.<percorso>.mcpServers` in `~/.claude.json` (una voce per worktree) e `enabled = true` in `.codex/config.toml`; propone la fiducia Codex del repo principale se manca. In OpenCode scrive `disabled: true` e le eccezioni dei repo non valgono (dal 30/12/2026);
-  - MCP acceso di default, spento nel repo: `disabledMcpServers` della voce di progetto e `enabled = false` per Codex.
+  - MCP acceso di default, spento nel repo: `disabledMcpServers` della voce di progetto e `enabled = false` per Codex. Se ci sono profili Claude di Orca, anche `deniedMcpServers` in `.claude/settings.local.json` del repo e dei worktree (dal 30/12/2026, vedi «Orca e i server MCP»).
+- **Solo gli elementi richiesti** (dal 30/12/2026): il piano di un interruttore contiene le modifiche e gli avvisi degli elementi cambiati, non quelle in sospeso di altri elementi o repo. Quelle stanno in Riallinea.
 - Spegnendo di default un MCP, i progetti che in `~/.claude.json` lo definiscono già diventano eccezioni `on`: nessuno perde un server che usa.
 - **Controllo periodico**: dopo ogni scansione e a ogni modifica osservata il riallineamento ricrea i collegamenti nei worktree nuovi (automatico), segnala i valori cambiati a mano e propone di togliere le voci MCP per progetto rimaste dove il server è spento (non automatico).
-- **Orca**: i suoi file restano in sola lettura. Lo stato per repo segnala quando Orca·Claude non ha ancora la voce di progetto (la riceve alla sessione successiva), quando lo spento nel repo va ripetuto dal pannello `/mcp` di Orca (passo 4) e quando un account Orca·Codex non ha la fiducia o ha ancora il server acceso a livello utente.
+- **Orca**: i suoi file restano in sola lettura. Lo stato voluto e quello effettivo di ogni profilo sono in Elementi → Archivio e backup, «Server MCP in Orca» (sezione qui sotto).
 - **Backup e ripristino**: ogni valore cambiato in un file JSON o TOML viene salvato da solo (chiave o tabella), e il ripristino rimette solo quello, senza riportare indietro il resto del file.
+
+### Orca e i server MCP (30/12/2026)
+
+Letto nel sorgente di Orca 1.4.324 (licenza MIT, tag del repo `stablyai/orca`) ed eseguito con le sue funzioni di copia su dati finti; fino alla 1.4.327 gli stessi file cambiano solo negli import. Claude Code 2.1.358 provato con home temporanee. Codice in `src/main/sync/orcaMcp.ts`, test in `test/orca-mcp.test.ts` con una Orca simulata (`test/orcaSim.ts`).
+
+**Come copia Orca**
+
+| Da | A | Aggiunge e aggiorna | Toglie |
+|---|---|---|---|
+| `mcpServers` di `~/.claude.json` | ogni profilo Claude, all'avvio di una sua sessione | sì, tranne le voci del profilo con credenziali proprie | **mai** |
+| `projects.<percorso>.mcpServers` di `~/.claude.json` | come sopra | sì, come sopra | sì, se la copia nel profilo non è stata cambiata (impronte in `claude-state-sync.json`) |
+| `disabledMcpServers` dei progetti | non viene copiato | no | no |
+| header diversi da `Accept`, `Content-Type`, `User-Agent` e simili, variabili di accesso (`AWS_*`, `AZURE_*`, `ANTHROPIC_*`…) | non vengono copiati: il server arriva senza | no | no |
+| `[mcp_servers]` di `~/.codex/config.toml` | tutti gli account Codex quando Orca parte o si sceglie un account; l'account in uso prima di una sua sessione | sì, `enabled = false` compreso | sì, se il server risulta copiato da Orca (`.orca-config-settings-baseline.json`) |
+| `[projects]` (fiducia) di `~/.codex/config.toml` | come sopra | sì, ma un `untrusted` dell'account resta | no |
+
+Con «System default» Orca usa direttamente `~/.codex`. `codex-runtime-home` è un ripiego per quando quella home manca: non è un account e non entra nel confronto.
+
+**Come decide Claude Code**
+
+- La voce del progetto vince per intero su quella utente con lo stesso nome: una copia senza `Authorization` nel progetto copre quella utente che ce l'ha.
+- In un worktree git valgono `mcpServers` e `disabledMcpServers` della voce del **repo principale**, non quelli della voce del worktree. `deniedMcpServers` nei settings, invece, serve in ogni cartella.
+- `deniedMcpServers: [{ "serverName": "…" }]` in `.claude/settings.local.json` spegne il server con qualunque profilo, quindi anche nelle sessioni Orca. Il server sparisce anche dal pannello `/mcp`: si riaccende da PolyContext, non da lì.
+
+**Cosa può fare PolyContext**
+
+Orca non offre un comando per attivare, spegnere o togliere un server dai suoi profili: `orca mcp list` legge soltanto, e i metodi interni riguardano la lista di server di Orca. Quindi:
+
+- *acceso di default, spento nel repo*: si risolve con un piano, scrivendo `deniedMcpServers` nel repo (backup, ripristino, esclusione da git se il file è nuovo; le altre regole della lista restano). La prima volta si applica da Riallinea; nei worktree nuovi la regola già approvata arriva dal riallineamento automatico. Una regola scritta a mano non si toglie: compare come conflitto;
+- *spento di default*: in Codex arriva da sé. In Claude resta il server utente, che si toglie a mano;
+- *credenziali non copiate*: si rimettono a mano, come riferimento `${VARIABILE}`; da lì in poi Orca non tocca più quella voce, quindi non riceve nemmeno le modifiche successive dell'archivio.
+
+**Procedura manuale.** La scheda «Server MCP in Orca» dà il comando pronto, per riga o per tutto il profilo. PolyContext non lo esegue. In PowerShell:
+
+```powershell
+$old = $env:CLAUDE_CONFIG_DIR
+$env:CLAUDE_CONFIG_DIR = '<%APPDATA%>\orca\claude-profiles\<id>\home'
+claude mcp remove --scope user 'redesign'
+Push-Location -LiteralPath '<repo>'; claude mcp remove --scope local 'brevo'; claude mcp add --scope local --transport http 'brevo' '<url>' --header 'Authorization: Bearer ${BREVO_API_KEY}'; Pop-Location
+$env:CLAUDE_CONFIG_DIR = $old
+```
+
+Su macOS e Linux è lo stesso, in una sottoshell con `export`. Va lanciato fuori da una sessione di Claude; le sessioni già aperte cambiano al riavvio. `claude mcp remove` tocca solo quella voce: credenziali OAuth e altri server restano (provato in PowerShell 7, Windows PowerShell 5.1 e bash). Il comando manca quando la voce nel profilo è diversa dall'archivio, perché potrebbe essere una scelta dell'utente, o quando la definizione ha campi che `claude mcp add` non sa scrivere.
+
+**Alternative che chiedono una modifica architetturale**, non realizzate:
+
+1. *Lista MCP di Orca* (Impostazioni → MCP servers), che ha già la scelta per workspace e per agente. «Move to Orca» toglie anche le copie dai profili, ma toglie il server da `~/.claude.json` e `~/.codex/config.toml`: fuori da Orca sparirebbe. Diventa una destinazione possibile se Orca pubblica un comando per scriverla, o con un plugin di Orca che porta i suoi `mcpServers`.
+2. *Eccezioni in un `.mcp.json` locale* escluso da git, con `enabledMcpjsonServers`: tutti i profili leggono lo stesso file e i riferimenti `${VARIABILE}` restano. Chiede di riconoscere i `.mcp.json` versionati dei repo e di scriverlo in ogni worktree.
+3. *Scrivere nei profili di Orca* con un piano: scartata, sono file interni che Orca riscrive mentre li usa e contengono lo stato dell'account.
 
 ### Plugin (10/12/2026)
 
@@ -163,7 +213,7 @@ Codice in `src/main/sync/userDefaults.ts`, `planScope` (op `utente`), `planAdopt
   - skill dell'archivio: default `off` nel manifest; plugin senza server MCP: spento per l'utente se nessuna sua skill è usata.
   - skill incluse con Codex (`~/.codex/skills/.system`: skill-creator, imagegen, openai-docs…), dall'11/12/2026: se nessuna è usata in nessuna cartella, una proposta sola (chiave `codex:bundled-skills`) che scrive `[skills.bundled] enabled = false` in `~/.codex/config.toml`; se una si usa, le altre restano proposte una per una con `[[skills.config]]`. Verificato nel sorgente di Codex (`bundled_skills_enabled_from_stack` in `codex-rs/config/src/skills_config.rs`, `codex-rs/ext/skills/src/host_service.rs`): le esclude al caricamento, non cancella la cartella, e `[[skills.config]]` non le riaccende. Una skill di Claude con lo stesso nome (es. `skill-creator`) resta proposta a parte, solo per Claude. Lo scanner le mostra spente con il motivo, la Dashboard segnala se Orca·Codex ha un valore diverso, "Riaccendi" sta fra le skill spente per l'utente;
 - **Scanner e Dashboard**: le skill spente per l'utente compaiono con il motivo; un `"on"` nel repo le riaccende nel conto dei token di quel repo. La Dashboard segnala le differenze di `skillOverrides`, `[[skills.config]]` e `[skills.bundled]` con le copie di Orca.
-- **Orca** copia `~/.claude/settings.json` nel profilo e `~/.codex/config.toml` negli account, aggiungendo senza togliere. I suoi file restano in sola lettura: l'anteprima dà un avviso per ogni copia che non ha ancora il nuovo valore. Prova sui dati reali, sola lettura: 40 elementi mai usati, circa 1,8k token in meno a sessione per Claude e 2,0k per Codex.
+- **Orca** copia `~/.claude/settings.json` nel profilo e `~/.codex/config.toml` negli account. I suoi file restano in sola lettura: l'anteprima dà un avviso per ogni copia che non ha ancora il nuovo valore. Prova sui dati reali, sola lettura: 40 elementi mai usati, circa 1,8k token in meno a sessione per Claude e 2,0k per Codex.
 - **MCP definiti solo per un progetto** (caso `crm`, presente solo in `projects["C:/Users/utente"]` di `~/.claude.json` e nel profilo Orca): l'adozione propone "spento di default, acceso solo lì" con una casella nella riga. Il piano registra nel manifest `default: off` e l'eccezione `on`, toglie l'eventuale voce utente di Claude e scrive la voce Codex con `enabled = false`. Le scritture nel progetto vengono calcolate sul manifest come sarà dopo l'adozione e si applicano solo insieme all'adozione. Verificato in sola lettura che la voce reale di `crm` torna da archivio a `~/.claude.json` identica, quindi il progetto risulta allineato.
 - **La cartella home come progetto**: in `C:\Users\utente` i file "del progetto" (`.claude/settings.json`, `.claude/skills`, `.codex/config.toml`, `.agents/skills`) sono quelli utente, quindi un'eccezione per repo scritta lì cambierebbe il default ovunque. Il rischio c'era già: spegnendo di default un MCP definito per la home, il piano registrava la home come eccezione e avrebbe scritto `enabled = true` in `~/.codex/config.toml`. Ora:
   - nella home valgono solo le eccezioni MCP di Claude (la voce del progetto in `~/.claude.json`); il resto è "non supportato", con una nota;

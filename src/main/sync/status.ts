@@ -153,27 +153,8 @@ export async function checkMcp(state: StateFile, c: Ctx, name: string, targets: 
     } else out.push({ target: t, path: p, ...(await classifyMcp(t, p, name, def && withDefault(def, t, dflt), ssotHash, rec)) })
     if (def) for (const r of unsupported(def, t)) notes.push(r)
   }
-  if (def && dflt === 'off' && targets.includes('mcp-codex')) {
-    for (const h of c.paths.orca.codexHomes) {
-      const e = await readEntry('mcp-codex', path.join(h, 'config.toml'), name).catch(() => undefined)
-      if (e && e.enabled !== false) {
-        const acc = path.basename(path.dirname(h)).slice(0, 8)
-        notes.push(
-          tr(
-            `Orca·Codex (account ${acc}) ha ancora ${name} acceso a livello utente: Orca copia le voci nuove, non è verificato che aggiorni quelle esistenti`,
-            `Orca·Codex (account ${acc}) still has ${name} on at the user level: Orca copies new entries, but it's not verified that it updates existing ones`
-          )
-        )
-      }
-    }
-  }
   if (def && dflt !== 'off' && targets.includes('mcp-claude')) {
     const want = viewHash(def, 'mcp-claude')
-    for (const h of c.paths.orca.claudeHomes) {
-      const e = (await readClaudeServers(path.join(h, '.claude.json')).catch(() => undefined))?.user[name]
-      if (!e || viewHash(fromTarget('mcp-claude', e), 'mcp-claude') !== want)
-        notes.push(tr('Orca·Claude ha ancora la versione precedente: la riceve al prossimo avvio di una sessione Orca', 'Orca·Claude still has the previous version: it gets the new one the next time an Orca session starts'))
-    }
     const projects = (await readClaudeServers(c.paths.claude.stateJson).catch(() => undefined))?.projects ?? {}
     for (const [proj, servers] of Object.entries(projects))
       if (servers[name] && viewHash(fromTarget('mcp-claude', servers[name]), 'mcp-claude') !== want)

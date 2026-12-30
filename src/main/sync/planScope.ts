@@ -9,7 +9,8 @@ import { entryFp, literalSecrets, mcpFile, readDef, readEntry, sameEntry, unsupp
 import { gitLayout } from './repo'
 import { claudeSettingEdits, pickString, skillText } from './claudeSettings'
 import { installedPlugins, pluginEdits } from './plugins'
-import { analyzeRepo, claudeProjectsWith, claudeResidues, codexTrust, overrideOf, repoRulesKey, splitKey, withDefault } from './scope'
+import { analyzeRepo, claudeProjectsWith, claudeResidues, codexTrust, itemDefault, overrideOf, repoRulesKey, splitKey, withDefault } from './scope'
+import { orcaMcp, orcaPlanWarnings } from './orcaMcp'
 import { bundledSkillsEdits, orcaWarnings, pluginDefaultEdits, readSkillToggle, userSkillEdits, type OrcaNote } from './userDefaults'
 import { MANIFEST_FILE, type Manifest } from './store'
 import { targetPath, codexAlternative, tilde, hasTarget, noOpenCode, shadowWarning, ctx, scopeCtx, type Ctx } from './context'
@@ -257,21 +258,28 @@ export async function planScope(env: PlanEnv, changes: ScopeChange[]): Promise<S
     }
   }
 
-  // Repo: quelli con eccezioni (nuove o vecchie) ricevono le scritture del nuovo stato.
+  // Repo: ricevono le scritture degli elementi cambiati qui, nel default o con un'eccezione. Il resto lo sistema il riallineamento.
   const sc = scopeCtx(c, next)
+  const defaults = [...Object.keys(next.skills).map((n) => `skill:${n}`), ...Object.keys(next.mcp).map((n) => `mcp:${n}`)].filter((k) => itemDefault(prev, k) !== itemDefault(next, k))
+  const exceptions = (r: string) => [...new Set(changes.map((ch) => ch.key).concat(defaults))].filter((k) => /^(skill|mcp):/.test(k) && overrideOf(prev, k, r) !== overrideOf(next, k, r))
   const covered: string[] = []
   const repos: string[] = []
   for (const r of [...Object.keys(next.repos), ...touched]) if (!repos.some((x) => samePath(x, r))) repos.push(r)
   for (const r of repos) {
-    const { status, edits } = await analyzeRepo(sc, r, prev)
+    const only = new Set([...defaults, ...exceptions(r)])
+    if (!only.size) continue
+    const { status, edits } = await analyzeRepo(sc, r, prev, only)
     covered.push(status.repo, ...status.worktrees)
     for (const e of edits) await pushEdit(c, rec, e)
     for (const n of status.notes) rec.plan.warnings.push(`${tilde(status.repo, home)}: ${n}`)
-    for (const i of status.items.filter((x) => changes.some((ch) => ch.key === x.key)))
+    for (const i of status.items)
       for (const a of i.apps)
         if (a.state === 'unsupported' || a.state === 'conflict') rec.plan.warnings.push(`${tilde(status.repo, home)}: ${i.name} (${TARGET_APP_NAMES[a.app]}) ${a.detail}`)
   }
-  for (const e of await claudeResidues(sc, covered)) await pushEdit(c, rec, e)
+  for (const e of await claudeResidues(sc, covered, new Set(defaults))) await pushEdit(c, rec, e)
+  // Orca: cosa cambia da solo nei suoi profili e cosa resta da fare a mano, solo per gli elementi di questo piano.
+  const inOrca = await orcaMcp(sc, { applied: true, want: (key, dir) => defaults.includes(key) || (!!dir && exceptions(dir).includes(key)) })
+  rec.plan.warnings.push(...orcaPlanWarnings(inOrca, sc.short))
   return rec.plan
 }
 

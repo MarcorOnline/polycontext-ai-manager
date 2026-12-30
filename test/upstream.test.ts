@@ -35,6 +35,17 @@ describe('controllo delle repo da cui prendiamo idee', () => {
     expect(() => accept(entry, now('a2', null))).toThrow('b.md')
   })
 
+  it('senza release fra i dati rivisti contano solo i percorsi', async () => {
+    const { release: _, ...reviewed } = entry.reviewed
+    const only = { ...entry, reviewed }
+    const get = async (route: string) =>
+      route.endsWith('/releases/latest') ? { tag_name: 'v9' } : route.includes('/git/trees/') ? { truncated: false, tree: [{ path: 'src/a', sha: 'a1' }, { path: 'b.md', sha: 'b1' }] } : route.includes('/commits/') ? { sha: 'deadbeef00' } : { default_branch: 'main' }
+    const state = await current(only, get)
+    expect(changes(only, state).any).toBe(false)
+    expect(report(only, state)).toContain('niente di nuovo')
+    expect(JSON.parse(JSON.stringify(accept(only, state, '2027-01-04'))).reviewed).toEqual({ date: '2027-01-04', commit: 'deadbeef00' })
+  })
+
   it('apre una issue sola, la aggiorna e non riapre quelle già viste', () => {
     const run = (issues: { number: number; title: string; state: string }[], state = now('a2')) => {
       const calls: string[][] = []

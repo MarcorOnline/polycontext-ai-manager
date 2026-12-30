@@ -5,11 +5,12 @@ import type { ItemDefault, McpTargetId, RepoScopeApp, RepoScopeItem, RepoScopeSt
 import { exists, normalize, readText } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
 import type { ResolvedPaths } from '../paths/resolver'
-import { claudeFiles, claudeSettingEdits, claudeSettingValues, outsideSkillItems, pickString, skillText } from './claudeSettings'
+import { claudeFiles, claudeSettingEdits, claudeSettingValues, deniedMcp, outsideSkillItems, pickString, skillText } from './claudeSettings'
 import { inspect, pointsTo, samePath } from './fsops'
 import { canonical, mcpFile, normalizeDef, readDef, readJsonPath, readTomlTable, toClaude, type McpDef } from './mcp'
 import { analyzePlugins } from './plugins'
 import { claudeProjectKey, excludeRef, gitLayout, repoSkillDir, type ExcludeRef, type GitLayout } from './repo'
+import { orcaAccount, orcaCodexAccounts, orcaRemoveUser } from './orcaMcp'
 import type { Manifest } from './store'
 
 /**
@@ -21,7 +22,8 @@ import type { Manifest } from './store'
  * - skill accesa di default, spenta nel repo: skillOverrides "off" in .claude/settings.local.json (Codex non può);
  * - MCP spento di default, acceso nel repo: Claude projects.<repo>.mcpServers in ~/.claude.json,
  *   Codex enabled = true in .codex/config.toml del repo (che deve essere fidato);
- * - MCP acceso di default, spento nel repo: Claude disabledMcpServers, Codex enabled = false.
+ * - MCP acceso di default, spento nel repo: Claude disabledMcpServers, Codex enabled = false. Con Orca anche deniedMcpServers
+ *   in .claude/settings.local.json, perché Orca non copia disabledMcpServers nei suoi profili (orcaMcp.ts).
  * OpenCode segue solo il valore generale: nei suoi file di progetto non si scrive.
  */
 
@@ -35,6 +37,8 @@ export interface ScopeCtx {
   short: (p: string) => string
   /** OpenCode è fra le destinazioni disponibili (installato e non nascosto). */
   openCode?: boolean
+  /** false: Orca è fra gli strumenti nascosti, le sue copie non contano. */
+  orca?: boolean
   /** Definizioni MCP non ancora nell'archivio (adozione in corso): valgono al posto del file. */
   defs?: Map<string, McpDef>
   /** Copie di skill che lo stesso piano sposta nel backup (adozione in corso): contano come già tolte. */
@@ -67,6 +71,8 @@ export type RepoEdit =
   | { kind: 'json'; file: string; keyPath: string[]; value: unknown; exclude?: ExcludeRef }
   /** Aggiunge o toglie un nome da una lista JSON (es. disabledMcpServers), senza toccare gli altri. */
   | { kind: 'jsonList'; file: string; keyPath: string[]; item: string; add: boolean }
+  /** Aggiunge o toglie un server da deniedMcpServers nei settings di Claude di un repo, senza toccare le altre regole. */
+  | { kind: 'deny'; file: string; name: string; add: boolean; exclude?: ExcludeRef }
   | { kind: 'toml'; file: string; keys: [string, string]; value: Json | undefined; exclude?: ExcludeRef }
   /** Voce [[skills.config]] di Codex per nome: enabled undefined la toglie (src/main/sync/userDefaults.ts). */
   | { kind: 'skillToggle'; file: string; name: string; enabled: boolean | undefined }
@@ -142,19 +148,22 @@ function codexWant(m: Manifest, key: string, repo: string): boolean | undefined 
 
 const skillOffWanted = (m: Manifest, key: string, repo: string) => itemDefault(m, key) === 'on' && !isActive(m, key, repo)
 
-/** [projects.'<dir>'] trust_level = "trusted" nel config.toml utente (confronto senza maiuscole su Windows, come Codex). */
-export async function isCodexTrusted(configFile: string, dir: string): Promise<boolean> {
+/** trust_level di [projects.'<dir>'] nel config.toml utente (confronto senza maiuscole su Windows, come Codex). */
+async function codexTrustLevel(configFile: string, dir: string): Promise<unknown> {
   try {
     const raw = await readText(configFile)
     const t = raw ? (parseToml(raw) as Json) : {}
-    const projects = isObj(t.projects) ? t.projects : {}
-    return Object.entries(projects).some(([k, v]) => samePath(k, dir) && isObj(v) && v.trust_level === 'trusted')
+    const levels = Object.entries(isObj(t.projects) ? t.projects : {}).flatMap(([k, v]) => (samePath(k, dir) && isObj(v) ? [v.trust_level] : []))
+    return levels.includes('trusted') ? 'trusted' : levels[0]
   } catch {
-    return false
+    return undefined
   }
 }
 
-export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest): Promise<{ status: RepoScopeStatus; edits: PlannedEdit[] }> {
+export const isCodexTrusted = async (configFile: string, dir: string): Promise<boolean> => (await codexTrustLevel(configFile, dir)) === 'trusted'
+
+/** only: chiavi da considerare (skill:…, mcp:…), per i piani che cambiano solo quelle. Senza, tutti gli elementi e i plugin. */
+export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest, only?: Set<string>): Promise<{ status: RepoScopeStatus; edits: PlannedEdit[] }> {
   const layout = await gitLayout(repoIn)
   const repo = layout.project
   const m = c.manifest
@@ -176,6 +185,7 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest):
   // ---- Skill
   for (const [name, e] of Object.entries(m.skills)) {
     const key = `skill:${name}`
+    if (only && !only.has(key)) continue
     const dflt = e.default ?? 'on'
     const ov = overrideOf(m, key, repo)
     const active = ov ? ov === 'on' : dflt === 'on'
@@ -251,6 +261,7 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest):
   // ---- Server MCP
   for (const [name, e] of Object.entries(m.mcp)) {
     const key = `mcp:${name}`
+    if (only && !only.has(key)) continue
     const dflt = e.default ?? 'on'
     const ov = overrideOf(m, key, repo)
     const active = ov ? ov === 'on' : dflt === 'on'
@@ -297,23 +308,30 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest):
           }
         }
       }
-      // Orca copia projects.<repo>.mcpServers da ~/.claude.json nel suo profilo all'avvio di ogni sessione
-      // (sostituendolo, anche vuoto), ma non disabledMcpServers: verificato il 10/12/2026 (INTERRUTTORI.md, passo 4).
-      if ((dflt === 'off' && active && want) || wantDisabled) {
-        for (const h of c.paths.orca.claudeHomes) {
-          const op = ((await readJsonPath(path.join(h, '.claude.json'), ['projects']).catch(() => undefined)) ?? {}) as Json
-          const entries = Object.entries(op).filter(([k, v]) => samePath(k, repo) && isObj(v)).map(([, v]) => v as Json)
-          if (wantDisabled) {
-            const off = entries.some((v) => Array.isArray(v.disabledMcpServers) && (v.disabledMcpServers as unknown[]).map(String).includes(name))
-            if (!off) notes.push(
-                tr(
-                  `Orca·Claude non copia lo spento per repo (disabledMcpServers di ~/.claude.json): nelle sessioni Orca ${name} resta acceso qui finché non lo spegni dal pannello /mcp di Orca`,
-                  `Orca·Claude does not copy per-repo off settings (disabledMcpServers in ~/.claude.json): in Orca sessions ${name} stays on here until you turn it off from Orca's /mcp panel`
-                )
-              )
-          } else if (!entries.some((v) => isObj(v.mcpServers) && name in (v.mcpServers as Json)))
-            notes.push(tr(`Orca·Claude non ha ancora ${name} qui: lo copia da ~/.claude.json all'avvio della prossima sessione Orca`, `Orca·Claude does not have ${name} here yet: it copies it from ~/.claude.json when the next Orca session starts`))
-        }
+      // Orca non copia disabledMcpServers nei suoi profili: deniedMcpServers nei settings del repo vale anche nelle sue sessioni.
+      const wantDeny = wantDisabled && c.orca !== false && c.paths.orca.claudeHomes.length > 0
+      const mainDenied = await deniedMcp(layout.dirs[0], name)
+      for (const dir of layout.dirs) {
+        const { local: file, shared } = claudeFiles(dir)
+        if (isUserFile(c.paths, file)) continue
+        const d = await deniedMcp(dir, name)
+        if (wantDeny && !d.local && !d.shared) {
+          if (st.state === 'ok') Object.assign(st, { state: 'align', detail: tr(`nelle sessioni Orca resta acceso: manca in deniedMcpServers di ${c.short(file)}`, `it stays on in Orca sessions: missing from deniedMcpServers in ${c.short(file)}`) })
+          const ex = (await exists(file)) ? undefined : excludeRef(layout, dir, file)
+          // Un worktree nuovo riceve da solo la regola già approvata per il repo.
+          const auto = dir !== layout.dirs[0] && mainDenied.local && !(await isTracked(file))
+          edits.push({
+            op: 'repo',
+            itemKey: key,
+            auto,
+            edit: { kind: 'deny', file, name, add: true, exclude: ex },
+            detail: tr(`Spegni ${name} anche nelle sessioni Orca: deniedMcpServers in ${c.short(file)}${ex ? ', file nuovo escluso da git' : ''}`, `Turn off ${name} in Orca sessions too: deniedMcpServers in ${c.short(file)}${ex ? ', new file excluded from git' : ''}`)
+          })
+        } else if (!wantDisabled && d.local && prevDisabled) {
+          st.state = 'align'
+          edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'deny', file, name, add: false }, detail: tr(`Togli ${name} da deniedMcpServers in ${c.short(file)}`, `Remove ${name} from deniedMcpServers in ${c.short(file)}`) })
+        } else if (active && (d.local || d.shared))
+          Object.assign(st, { state: 'conflict', detail: tr(`spento da deniedMcpServers in ${c.short(d.local ? file : shared)}`, `turned off by deniedMcpServers in ${c.short(d.local ? file : shared)}`) })
       }
       apps.push(st)
     }
@@ -383,7 +401,7 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest):
     edits.splice(0, edits.length, ...edits.filter((x) => !(x.op === 'repo' && isUserFile(c.paths, editPath(x.edit)))))
     notes.push(homeNote())
     needTrust = false
-  } else {
+  } else if (!only) {
     // ---- Plugin: solo lettura qui, le scritture nascono da planScope (pluginEdits).
     const pluginItems = await analyzePlugins(c, layout)
     items.push(...pluginItems)
@@ -422,12 +440,20 @@ export async function codexTrust(c: ScopeCtx, layout: GitLayout): Promise<{ trus
           `Mark ${c.short(trustDir)} as trusted for Codex in ~/.codex/config.toml: without trust Codex ignores the repo's .codex/config.toml`
         )
       }
-  for (const h of c.paths.orca.codexHomes) {
-    if (!(await isCodexTrusted(path.join(h, 'config.toml'), trustDir)))
+  for (const h of c.orca === false ? [] : orcaCodexAccounts(c.paths)) {
+    const level = await codexTrustLevel(path.join(h, 'config.toml'), trustDir)
+    if (level === 'untrusted')
       notes.push(
         tr(
-          `Orca·Codex (account ${path.basename(path.dirname(h)).slice(0, 8)}): la fiducia per questo repo non c'è ancora. Orca la copia da ~/.codex/config.toml quando usi quell'account`,
-          `Orca·Codex (account ${path.basename(path.dirname(h)).slice(0, 8)}): this repo is not trusted yet. Orca copies trust from ~/.codex/config.toml when you use that account`
+          `Orca·Codex (account ${orcaAccount(h)}) segna questo repo come non fidato, e Orca non cambia questa scelta: confermane la fiducia in una sessione Orca con quell'account`,
+          `Orca·Codex (account ${orcaAccount(h)}) marks this repo as untrusted, and Orca keeps that choice: confirm the trust in an Orca session with that account`
+        )
+      )
+    else if (level !== 'trusted')
+      notes.push(
+        tr(
+          `Orca·Codex (account ${orcaAccount(h)}): la fiducia per questo repo non c'è ancora. Orca la copia da ~/.codex/config.toml quando usi quell'account`,
+          `Orca·Codex (account ${orcaAccount(h)}): this repo is not trusted yet. Orca copies trust from ~/.codex/config.toml when you use that account`
         )
       )
   }
@@ -438,12 +464,12 @@ export async function codexTrust(c: ScopeCtx, layout: GitLayout): Promise<{ trus
  * Voci MCP per progetto in ~/.claude.json identiche all'archivio, rimaste in progetti senza eccezioni
  * dove il server è spento di default: residui da togliere (condizione di Marco: nessun residuo).
  */
-export async function claudeResidues(c: ScopeCtx, coveredDirs: string[]): Promise<PlannedEdit[]> {
+export async function claudeResidues(c: ScopeCtx, coveredDirs: string[], only?: Set<string>): Promise<PlannedEdit[]> {
   const claudeJson = c.paths.claude.stateJson
   const projects = ((await readJsonPath(claudeJson, ['projects']).catch(() => undefined)) ?? {}) as Json
   const out: PlannedEdit[] = []
   for (const [name, e] of Object.entries(c.manifest.mcp)) {
-    if ((e.default ?? 'on') !== 'off' || !e.targets.includes('mcp-claude')) continue
+    if ((e.default ?? 'on') !== 'off' || !e.targets.includes('mcp-claude') || (only && !only.has(`mcp:${name}`))) continue
     const def = await readDef(mcpFile(c.root, name)).catch(() => undefined)
     if (!def) continue
     const want = canonical(toClaude(def))
@@ -469,7 +495,7 @@ export async function claudeResidues(c: ScopeCtx, coveredDirs: string[]): Promis
 /**
  * Rimozione di un server MCP dell'archivio: quello che PolyContext ha scritto fuori dalle voci utente.
  * - Claude: le voci per progetto in ~/.claude.json uguali all'archivio (le eccezioni "on" e i residui) e,
- *   nei repo con l'eccezione "off", il nome in disabledMcpServers;
+ *   nei repo con l'eccezione "off", il nome in disabledMcpServers e in deniedMcpServers del repo;
  * - Codex: nei .codex/config.toml dei repo, la tabella che contiene solo enabled. Senza la definizione utente
  *   resterebbe un server senza comando né url.
  * Le definizioni locali diverse dall'archivio sono del progetto: restano, con un avviso.
@@ -556,27 +582,38 @@ export async function mcpRemovalEdits(c: ScopeCtx, name: string, def: McpDef | u
       warnings.push(tr(`${name}: resta la definizione in ${c.short(file)}, che è del repo`, `${name}: the definition in ${c.short(file)} stays, because it belongs to the repo`))
   }
 
-  // Orca non toglie le voci che spariscono a monte: le sue copie restano finché non le togli lì (i suoi file sono in sola lettura).
-  for (const h of c.paths.orca.claudeHomes) {
-    const file = path.join(h, '.claude.json')
-    const servers = await readJsonPath(file, ['mcpServers']).catch(() => undefined)
-    if (isObj(servers) && name in servers)
-      warnings.push(
-        tr(
-          `${name}: Orca·Claude (profilo ${path.basename(path.dirname(h)).slice(0, 8)}) lo tiene fra i server utente del suo profilo, e Orca non toglie le voci: nelle sessioni Orca resta finché non lo togli da ${c.short(file)}`,
-          `${name}: Orca·Claude (profile ${path.basename(path.dirname(h)).slice(0, 8)}) keeps it among its profile's user servers, and Orca doesn't remove entries: in Orca sessions it stays until you remove it from ${c.short(file)}`
-        )
-      )
+  for (const dir of offDirs) {
+    const file = claudeFiles(dir).local
+    if (isUserFile(c.paths, file) || !(await deniedMcp(dir, name)).local) continue
+    edits.push({ op: 'repo', itemKey: key, auto: false, edit: { kind: 'deny', file, name, add: false }, detail: tr(`Togli ${name} da deniedMcpServers in ${c.short(file)}`, `Remove ${name} from deniedMcpServers in ${c.short(file)}`) })
   }
-  for (const h of c.paths.orca.codexHomes) {
-    const file = path.join(h, 'config.toml')
-    if (await readTomlTable(file, ['mcp_servers', name]).catch(() => undefined))
-      warnings.push(
-        tr(
-          `${name}: Orca·Codex (account ${path.basename(path.dirname(h)).slice(0, 8)}) lo tiene nel suo config.toml, e Orca non toglie le voci tolte da ~/.codex/config.toml: nelle sessioni Orca resta finché non lo togli da ${c.short(file)}`,
-          `${name}: Orca·Codex (account ${path.basename(path.dirname(h)).slice(0, 8)}) keeps it in its config.toml, and Orca doesn't remove entries removed from ~/.codex/config.toml: in Orca sessions it stays until you remove it from ${c.short(file)}`
-        )
+
+  if (c.orca === false) return { edits, warnings }
+  // Orca non toglie i server utente di Claude dai suoi profili, che qui sono in sola lettura: il comando lo esegue l'utente.
+  for (const h of c.paths.orca.claudeHomes) {
+    const servers = await readJsonPath(path.join(h, '.claude.json'), ['mcpServers']).catch(() => undefined)
+    if (!isObj(servers) || !(name in servers)) continue
+    const cmd = orcaRemoveUser(h, name, c.paths.platform === 'win32')
+    warnings.push(
+      tr(
+        `${name}: Orca·Claude (profilo ${orcaAccount(h)}) lo tiene fra i server utente del suo profilo, e Orca non li toglie: nelle sessioni Orca resta finché non esegui in un terminale: ${cmd}`,
+        `${name}: Orca·Claude (profile ${orcaAccount(h)}) keeps it among its profile's user servers, and Orca doesn't remove them: in Orca sessions it stays until you run this in a terminal: ${cmd}`
       )
+    )
+  }
+  for (const h of orcaCodexAccounts(c.paths)) {
+    if (!(await readTomlTable(path.join(h, 'config.toml'), ['mcp_servers', name]).catch(() => undefined))) continue
+    // Orca toglie dagli account solo i server che ha copiato: li elenca nel suo file di riferimento.
+    const copied = await readJsonPath(path.join(h, '.orca-config-settings-baseline.json'), ['mcpServers']).catch(() => undefined)
+    const who = `Orca·Codex (account ${orcaAccount(h)})`
+    warnings.push(
+      Array.isArray(copied) && copied.includes(name)
+        ? tr(`${name}: ${who} lo perde quando Orca riparte o alla prossima sessione con questo account`, `${name}: ${who} drops it when Orca restarts or at the next session with this account`)
+        : tr(
+            `${name}: ${who} lo tiene nel suo config.toml e non risulta copiato da Orca: nelle sessioni Orca resta finché non lo togli da ${c.short(path.join(h, 'config.toml'))}`,
+            `${name}: ${who} keeps it in its config.toml and it isn't recorded as copied by Orca: in Orca sessions it stays until you remove it from ${c.short(path.join(h, 'config.toml'))}`
+          )
+    )
   }
   if (c.paths.orca.claudeHomes.length && edits.some((e) => e.edit.kind === 'json'))
     warnings.push(tr(`${name}: le voci per progetto spariscono anche da Orca·Claude all'avvio della prossima sessione Orca`, `${name}: the per-project entries also disappear from Orca·Claude when the next Orca session starts`))

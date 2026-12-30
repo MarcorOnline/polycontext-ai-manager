@@ -68,5 +68,69 @@
         "ours": []
       }
     ]
+  },
+  {
+    "repo": "stablyai/orca",
+    "reviewed": {
+      "date": "2026-12-30",
+      "commit": "57e7b94d19a9082842ebb55cf8b352cdd977a525"
+    },
+    "watch": [
+      {
+        "path": "src/main/claude-accounts/profiles/setup/claude-profile-state.ts",
+        "sha": "a6f0acda89d58c26e919fd17e21ea2ca63194104",
+        "taken": true,
+        "why": "Non un'idea ma un comportamento da cui dipendiamo: quali server di ~/.claude.json Orca copia nei profili Claude, e che quelli utente non li toglie.",
+        "ours": [
+          "src/main/sync/orcaMcp.ts",
+          "test/orcaSim.ts",
+          "docs/INTERRUTTORI.md (Orca e i server MCP)"
+        ]
+      },
+      {
+        "path": "src/main/claude-accounts/profiles/setup/claude-profile-copied-servers.ts",
+        "sha": "85e66fa4f189b0cc7947b672693c35d377490a94",
+        "taken": true,
+        "why": "Le impronte con cui Orca riconosce e toglie le copie dei server di progetto.",
+        "ours": [
+          "src/main/sync/orcaMcp.ts",
+          "test/orcaSim.ts",
+          "docs/INTERRUTTORI.md (Orca e i server MCP)"
+        ]
+      },
+      {
+        "path": "src/main/claude-accounts/profiles/setup/claude-profile-private-settings.ts",
+        "sha": "0ca8514492e397f419a0d02580617d0f3fa0f95a",
+        "taken": true,
+        "why": "Header e variabili che Orca non copia perché li considera credenziali.",
+        "ours": [
+          "src/main/sync/orcaMcp.ts",
+          "test/orcaSim.ts",
+          "docs/INTERRUTTORI.md (Orca e i server MCP)"
+        ]
+      },
+      {
+        "path": "src/main/codex/configuration/settings/codex-config-mirror-merge.ts",
+        "sha": "8a1c40bd7c426907da5f08f9475b3835f3360702",
+        "taken": true,
+        "why": "Come Orca riallinea server MCP e fiducia degli account Codex a ~/.codex/config.toml.",
+        "ours": [
+          "src/main/sync/orcaMcp.ts",
+          "test/orcaSim.ts",
+          "docs/INTERRUTTORI.md (Orca e i server MCP)"
+        ]
+      },
+      {
+        "path": "src/main/codex/configuration/settings/config-settings-baseline.ts",
+        "sha": "6a99760710375f865259c58af3e5e31cb7b1ca79",
+        "taken": true,
+        "why": "Il file in cui Orca segna i server MCP che ha copiato in un account Codex.",
+        "ours": [
+          "src/main/sync/orcaMcp.ts",
+          "test/orcaSim.ts",
+          "docs/INTERRUTTORI.md (Orca e i server MCP)"
+        ]
+      }
+    ]
   }
 ]
