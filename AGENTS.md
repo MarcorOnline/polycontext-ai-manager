@@ -22,7 +22,7 @@ Si sviluppa su `develop`. Ogni push su `main` pubblica la release della versione
 ## Regole sempre valide
 
 - **Sul PC reale solo letture, valutazioni e anteprime.** Non applicare piani sulle cartelle reali durante test o prove: usa `test/sync.test.ts` e `test/scope.test.ts` (home finta) o `npm run sync:dry`. Non completare accessi, non applicare approvazioni o disinstallazioni e non provare l'installazione sul PolyContext reale. Prima di una prova con il copilota vero spegni l'applicazione automatica (`settings.copilot.autoApply`, accesa di default) nella cartella dati usata.
-- La sincronizzazione scrive solo tramite piani approvati (`planX` → `apply` con gli id scelti) e sposta in backup ciò che sovrascrive.
+- La sincronizzazione scrive solo tramite piani approvati (`planX` → `apply` con gli id scelti) e sposta in backup ciò che sovrascrive. Per il mirroring l'approvazione è il gesto stesso (sezione in `docs/REGOLE.md`).
 - Ogni percorso di sistema passa da `src/main/paths/resolver.ts`. Non scrivere `%APPDATA%` o `~/.claude` altrove: i percorsi reali variano (Claude Desktop MSIX usa `%LOCALAPPDATA%\Claude-Data\claude_*`, Orca usa `%APPDATA%\orca`).
 - I file interni di Orca (`claude-profiles/*/home`, `codex-accounts/*/home`, `codex-runtime-home/home`) sono in sola lettura: l'app li legge e segnala il drift, non li scrive.
 - Valori di `env`, header e token non finiscono mai in log, cache o UI in chiaro: passano da `maskSecrets`. L'archivio di sincronizzazione contiene solo nomi di variabili d'ambiente, mai valori (`literalSecrets` in `src/main/sync/mcp.ts` blocca il resto).
@@ -40,7 +40,7 @@ Si sviluppa su `develop`. Ogni push su `main` pubblica la release della versione
 |---|---|---|
 | Scanner, sonde e cronologie | `src/main/scanner/`, `profiler/`, `usage/`, `mcp/` | Lo scanner non avvia mai processi. Sonde e accessi MCP partono solo da un clic dell'utente. Un'approvazione non si applica mai da sola. |
 | Strumenti che mancano agli agenti | `src/main/extras/` | Si installa solo su clic e solo dal catalogo chiuso di `catalog.ts`. |
-| Altri strumenti di coding e Poly Bridge | OpenCode, Cursor, Copilot, Antigravity, `TOOL_APPS`, `planReferences` | Sola lettura, tranne i tre casi approvati per OpenCode: server MCP dell'archivio nel suo file utente (`mcp-opencode`) e due casi di progetto. |
+| Altri strumenti di coding, mirroring e Poly Bridge | OpenCode, Cursor, Copilot, Antigravity, `TOOL_APPS`, `planReferences`, `mirror.ts`, `planShare` | Sola lettura, tranne i tre casi approvati per OpenCode: server MCP dell'archivio nel suo file utente (`mcp-opencode`) e due casi di progetto. Senza anteprima si applicano solo i piani `mirror` senza avvisi, su un gesto dell'utente. |
 | Profili di Orca | `orcaMcp.ts`, `deniedMcpServers`, `test/orcaSim.ts` | Sola lettura. Quello che Orca non allinea si risolve nei file del repo o con un comando che esegue l'utente. |
 | Regole, suggerimenti e segnalazioni | `src/main/rules/`, `ignored.ts`, `keep.ts` | Propongono e non scrivono. Niente si esclude in silenzio. Il poco uso è solo un indizio. |
 | Disinstallazione dei plugin | `planUninstall` | È l'unico piano che avvia un processo. |

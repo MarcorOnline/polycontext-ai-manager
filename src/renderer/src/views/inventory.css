@@ -241,10 +241,25 @@ button.dist-dot:hover, .default-switch:hover { background: color-mix(in srgb, va
   text-align: left;
 }
 .inv-package span { flex: 1; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.inv-package span:has(small) { -webkit-line-clamp: 3; }
 .inv-package span.match { display: block; }
 .inv-package svg:first-child { color: color-mix(in srgb, var(--tone) 70%, var(--text)); }
 .inv-package > svg:last-child { color: var(--ink-soft); width: 13px; }
 .inv-package i svg:first-child { color: var(--warn); }
+/* Locale: scheda piena. Installata: fascia di chi la distribuisce. In mirroring: tratteggio, l'originale è altrove. */
+.inv-package.installed { border-left: 3px solid color-mix(in srgb, var(--tone) 55%, var(--line)); padding-left: 4px; }
+.inv-package.mirror { --tone: var(--link); border-style: dashed; border-color: color-mix(in srgb, var(--tone) 55%, var(--line)); background: color-mix(in srgb, var(--tone) 7%, var(--panel)); }
+.inv-key { display: inline-flex; align-items: center; gap: 5px; }
+.inv-key i { width: 18px; height: 12px; border: 1px solid var(--muted); border-radius: 3px; background: var(--panel); }
+.inv-key.installed i { border-left: 3px solid var(--ink-soft); }
+.inv-key.mirror i { border: 1px dashed var(--link); background: color-mix(in srgb, var(--link) 9%, var(--panel)); }
+.inv-key.mirror svg { width: 14px; color: color-mix(in srgb, var(--link) 70%, var(--text)); }
+.inv-foot { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.inv-done:empty { position: absolute; }
+.project-bridge { width: min(400px, 96vw); }
+.project-bridge ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.project-bridge li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 6px; }
+.project-bridge small { display: block; }
 .inv-package:hover, .inv-package[aria-pressed=true] { border-color: var(--tone); }
 .inv-package[aria-pressed=true] { outline: 1px solid var(--tone); }
 .inv-package[draggable=true] { cursor: grab; }

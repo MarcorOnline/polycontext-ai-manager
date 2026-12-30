@@ -36,6 +36,7 @@ import { ConfigPathError, configRoots, readConfig, type ConfigScope } from '../s
 import { DocEditError } from '../sync/docEdit'
 import { isProbeEngine, presentApps, PROBE_ENGINES, USAGE_DAYS, type EditOp } from '@shared/types'
 import { entityWeight, historySince, inProject, isLoaded, shadowText, mcpUseCounts, mcpWeight, measuredStart, usageName } from '@shared/budget'
+import { shareRoute } from '@shared/inventorySets'
 import { BUILTIN_KEEP, keepMatcher } from '@shared/keep'
 import { projectKey, skillMatrix } from '@shared/skillProbe'
 import { validSkillName } from '../usage/skillListings'
@@ -314,7 +315,7 @@ function row(inv: Inventory, e: Entity, byId: Map<string, Instance>) {
     ...(projects.length ? { progetti: projects } : {}),
     ...(insts.find((i) => i.source)?.source ? { da: insts.find((i) => i.source)!.source } : {}),
     ...(insts.some(i => i.synced) ? { sincronizzate: [...new Set(insts.filter(i => i.synced).map(i => i.source))] } : {}),
-    ...(insts.some(i => i.source === 'poly-reference') ? { riferimentoPolyBridge: true } : {}),
+    ...(insts.some(i => i.mirror) ? { inMirroring: true } : insts.some(i => i.source === 'poly-reference') ? { riferimentoPolyBridge: true } : {}),
     token: tokens(e.weight),
     descrizione: clip(insts.find((i) => i.description)?.description, 120)
   }
@@ -837,7 +838,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
     },
     {
       name: 'proponi_skill_codex',
-      description: 'Poly Bridge per una repo. Destinazione codex (default) da Claude, claude da Codex, opencode da entrambi. Solo skill attive e assenti nella destinazione. Prevale la variante locale. Senza nomi mette a parte le skill dei plugin disponibili anche per la destinazione (meglio installarli lì) e le skill utente fuori dall’archivio (meglio proponi_adozione), e salta quelle che un plugin già attivo nella destinazione contiene ma non attiva. Con i nomi collega anche al posto di un plugin della destinazione spento in quella repo. Senza nomi propone a parte anche gli hook SessionStart, UserPromptSubmit, PreToolUse e PostToolUse compatibili. Con rimuovi scollega solo quelli di Poly. Sempre con anteprima e clic.',
+      description: 'Poly Bridge per una repo sola: skill di progetto o del team, e hook dei plugin. Per dare a tutti gli agenti una skill di claude.ai o di un plugin usa proponi_mirroring. Destinazione codex (default) da Claude, claude da Codex, opencode da entrambi. Solo skill attive e assenti nella destinazione. Prevale la variante locale. Senza nomi mette a parte le skill dei plugin disponibili anche per la destinazione (meglio installarli lì) e le skill utente fuori dall’archivio (meglio proponi_adozione), e salta quelle che un plugin già attivo nella destinazione contiene ma non attiva. Con i nomi collega anche al posto di un plugin della destinazione spento in quella repo. Senza nomi propone a parte anche gli hook SessionStart, UserPromptSubmit, PreToolUse e PostToolUse compatibili. Con rimuovi scollega solo quelli di Poly. Sempre con anteprima e clic.',
       input: {
         ...planFields,
         progetto: z.string(),
@@ -916,6 +917,32 @@ function baseTools(src: CopilotSource): CopilotTool[] {
           return { key: c.key, sourcePath: source.realPath, targets: el.destinazioni?.length ? el.destinazioni : c.defaultTargets, ...(only?.length ? { offExcept: only } : {}) }
         })
         return planReply(await propose(a, { kind: 'adopt', requests }))
+      }
+    },
+    {
+      name: 'proponi_mirroring',
+      description:
+        "Prepara un piano per portare nell'archivio in mirroring skill distribuite da claude.ai o da un plugin (Claude o Codex), come trascinarle nell'archivio nella vista Agenti. L'originale resta dov'è: in archivio va un riferimento, che PolyContext rigenera da solo quando l'originale cambia, e la skill arriva agli altri agenti. Da Claude: Codex, Orca · Codex, OpenCode, Cursor, Copilot e Antigravity. Da Codex: Claude, Orca · Claude, OpenCode e Cursor. Hook e server MCP del plugin restano fuori. Con progetto, solo per skill attive soltanto lì. Per toglierle usa proponi_fine_gestione. Per i file locali usa proponi_adozione. Lo applica sempre l'utente.",
+      input: {
+        ...planFields,
+        da: z.enum(['claude', 'codex']).describe("l'agente che ha già le skill"),
+        nomi: z.array(z.string()).min(1).max(100),
+        progetto: z.string().optional()
+      },
+      async run(a) {
+        const inv = needInventory(src)
+        const repo = a.progetto ? findProject(inv, String(a.progetto)).path : undefined
+        const app = a.da as 'claude' | 'codex'
+        const locs = new Map(inv.locations.map((l) => [l.id, l]))
+        const instances = (a.nomi as string[]).map((n) => {
+          const found = inv.instances.find((i) => {
+            const loc = locs.get(i.locationId)
+            return i.kind === 'skill' && i.name.toLowerCase() === n.toLowerCase() && isLoaded(i) && (!i.native || i.synced) && shareRoute(i) === 'mirror' && loc?.consumers.includes(app) && (!loc.project || loc.project === repo)
+          })
+          if (!found) throw new ToolError(tr(`"${n}" non è una skill di claude.ai o di un plugin attiva in ${app}: controlla con elenca_elementi.`, `"${n}" is not an active claude.ai or plugin skill in ${app}: check with elenca_elementi.`))
+          return found.id
+        })
+        return planReply(await propose(a, { kind: 'share', app, instances, ...(repo ? { repo } : {}) }))
       }
     },
     {

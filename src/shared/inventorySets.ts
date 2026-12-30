@@ -1,6 +1,6 @@
-import { appBudget, type AppBudget, type ProfileMap } from './budget'
+import { appBudget, instMap, locMap, type AppBudget, type ProfileMap } from './budget'
 import { tr } from './i18n'
-import { isToolApp, presentApps, type AppId, type Inventory, type ManagedItemStatus, type SyncStatus } from './types'
+import { APP_LABELS, isToolApp, presentApps, type AppId, type Instance, type Inventory, type ManagedItemStatus, type SyncStatus } from './types'
 
 type Entry = AppBudget['items'][number]
 export interface Package {
@@ -13,14 +13,35 @@ export interface Package {
   shadow?: boolean
   differs?: boolean
   reason?: string
+  /** Colonne: la skill resta dov'è e in archivio va un riferimento. Archivio: collegata da Poly Bridge solo in questo progetto. */
+  route?: ShareRoute
 }
+
+/** Come si porta in archivio: spostando i file, con un riferimento all'originale, o con un collegamento nel solo progetto. */
+export type ShareRoute = 'move' | 'mirror' | 'project'
 
 export const isBlueprints = (origin?: string) => /^(?:[\w.-]+-)?blueprints(?: |,|$)/i.test(origin ?? '')
 
+/** Chi distribuisce una skill che non si può spostare: claude.ai o plugin:<id>. Gli esempi di Anthropic restano nativi. */
+export const shareSource = (i: Instance): string | undefined =>
+  i.kind === 'skill' && !isBlueprints(i.origin) && (i.source?.startsWith('plugin:') || (i.source === 'claude.ai' && i.synced)) ? i.source : undefined
+
+export const shareRoute = (i: Instance): ShareRoute => (isBlueprints(i.origin) ? 'project' : shareSource(i) ? 'mirror' : 'move')
+
+/** Chi ha installato un pacchetto: il plugin, claude.ai o l'organizzazione. Senza, sono file locali. */
+export function installedFrom(i?: Instance): string | undefined {
+  const plugin = i?.source?.startsWith('plugin:') ? i.source.slice(7).split('@')[0] : undefined
+  const cloud = i?.synced ? (i.organization ? tr('Organizzazione', 'Organization') : 'claude.ai') : undefined
+  return [plugin, cloud].filter(Boolean).join(' · ') || undefined
+}
+
 export function adoptionBlock({ inst, loc }: Entry, app: AppId, repo?: string) {
   if (inst.source === 'poly-reference') return tr('Riferimento di Poly alla skill originale.', 'Poly reference to the original skill.')
-  if (inst.synced || isBlueprints(inst.origin)) return tr('Per condividerla seleziona la repo e usa Poly Bridge.', 'To share it, select a repo and use Poly Bridge.')
-  if (inst.native) return tr('Elemento nativo', 'Native item')
+  const route = shareRoute(inst)
+  if (route !== 'move' && app !== 'claude' && app !== 'codex') return tr('Sorgente in sola lettura.', 'Read-only source.')
+  if (route === 'project') return repo ? undefined : tr('Per condividerla seleziona il progetto che la contiene.', 'To share it, select the project that contains it.')
+  if (inst.native && !inst.synced) return tr('Elemento nativo', 'Native item')
+  if (route === 'mirror') return loc.readonly || inst.linked ? tr('Sorgente in sola lettura.', 'Read-only source.') : undefined
   if (inst.kind === 'instructions') return loc.level === 'user' && !loc.readonly && (app === 'claude' || app === 'codex')
     ? tr('Puoi confrontare e centralizzare le istruzioni globali in Elementi → Archivio e backup.', 'Compare and centralize global instructions in Items → Library and backups.')
     : tr('File di istruzioni in sola lettura.', 'Read-only instruction file.')
@@ -63,6 +84,8 @@ export function inventorySets(inv: Inventory, profiles: ProfileMap, status: Sync
   const pathKey = (s: string) => inv.platform === 'win32' ? s.replaceAll('/', '\\').toLowerCase() : s
   const library: Package[] = []
   const sources = new Map<string, Package>()
+  // Skill in archivio ma tenute da un altro agente: percorso dell'originale → pacchetto.
+  const mirrored = new Map<string, Package>()
   const instructions = new Map<string, Package>()
   const targets = new Map<string, Package>()
   const projectServers = new Map<string, Package>()
@@ -77,6 +100,7 @@ export function inventorySets(inv: Inventory, profiles: ProfileMap, status: Sync
     const p: Package = { key, kind, name, managed, entries: [] }
     library.push(p)
     names.add(nameKey(kind, name))
+    if (managed.mirror?.path) mirrored.set(pathKey(managed.mirror.path), p)
     if (managed.ssotMissing) continue
     if (kind === 'skill') sources.set(pathKey(managed.ssotPath), p)
     if (kind === 'instructions') instructions.set(pathKey(managed.ssotPath), p)
@@ -92,10 +116,28 @@ export function inventorySets(inv: Inventory, profiles: ProfileMap, status: Sync
       else targets.set(name + '|' + pathKey(t.path), p)
     }
   }
+  // I collegamenti di Poly Bridge valgono in un progetto: lì contano come archivio.
+  if (repo) {
+    const locs = locMap(inv)
+    const insts = instMap(inv)
+    const linked = new Map<string, Package>()
+    for (const i of inv.instances) {
+      const project = locs.get(i.locationId)?.project
+      const source = i.referenceTo && insts.get(i.referenceTo)
+      if (i.source !== 'poly-reference' || i.mirror || !source || !project || pathKey(project) !== pathKey(repo)) continue
+      const p = linked.get(source.id) ?? { key: 'reference:' + source.id, kind: 'skill', name: i.name, route: 'project', entries: [] }
+      if (!linked.has(source.id)) library.push(p)
+      linked.set(source.id, p)
+      mirrored.set(pathKey(source.path), p)
+      mirrored.set(pathKey(i.path), p)
+    }
+  }
+  const budgets = new Map(presentApps(inv).map(app => [app, appBudget(inv, profiles, app, repo)]))
+  const skillsOf = (app: AppId) => new Set((budgets.get(app)?.items ?? []).filter(e => e.inst.kind === 'skill' && e.inst.source !== 'poly-reference').map(e => e.inst.name.toLowerCase()))
+  const taken = { claude: skillsOf('codex'), codex: skillsOf('claude') }
   const byName = (a: Package, b: Package) =>
     Number(b.kind === 'instructions') - Number(a.kind === 'instructions') || a.name.localeCompare(b.name)
-  const columns = presentApps(inv).map(app => {
-    const budget = appBudget(inv, profiles, app, repo)
+  const columns = [...budgets].map(([app, budget]) => {
     const packages: Package[] = []
     const active = new Set<string>()
     // Nei profili di Orca i server li copia Orca: accesi con il nome di un pacchetto di Poly, ma non collegati da Poly.
@@ -118,6 +160,12 @@ export function inventorySets(inv: Inventory, profiles: ProfileMap, status: Sync
         continue
       }
       const id = nameKey(kind, name)
+      const mirror = kind === 'skill' ? mirrored.get(pathKey(inst.path)) ?? (inst.mirror ? sources.get(pathKey(inst.realPath)) : undefined) : undefined
+      if (mirror) {
+        mirror.entries.push({ ...entry, app })
+        active.add(mirror.key)
+        continue
+      }
       if (inst.native) nativeKeys.add(id)
       else personalKeys.add(id)
       const variants = hashes.get(id) ?? new Set()
@@ -137,13 +185,17 @@ export function inventorySets(inv: Inventory, profiles: ProfileMap, status: Sync
       if (!owner || inst.native) {
         const reason = adoptionBlock(entry, app, repo) ?? (names.has(id)
           ? tr('Poly ha già un pacchetto con questo nome. Confronta le copie in Elementi → Archivio e backup.', 'A package in Poly has this name. Review the copies in Items → Library and backups.') : undefined)
-        packages.push({ key: app + ':' + inst.id, kind, name, entries: [{ ...entry, app }], reason })
+        const route = kind === 'skill' ? shareRoute(inst) : undefined
+        const twin = route === 'mirror' && (app === 'claude' || app === 'codex') && taken[app].has(name.toLowerCase())
+          ? tr(`${app === 'claude' ? 'Codex' : 'Claude'} ha già una skill con questo nome.`, `${app === 'claude' ? 'Codex' : 'Claude'} already has a skill with this name.`) : undefined
+        packages.push({ key: app + ':' + inst.id, kind, name, entries: [{ ...entry, app }], reason: reason ?? twin, route })
       }
     }
     return { app, packages: packages.sort(byName), active, viaOrca, budget }
   })
   for (const p of [...library, ...columns.flatMap(c => c.packages)]) {
     const key = nameKey(p.kind, p.name)
+    if (p.managed?.mirror || p.key.startsWith('reference:')) continue
     p.native = !!p.entries.length && p.entries.every(e => e.inst.native)
     p.shadow = nativeKeys.has(key) && personalKeys.has(key)
     p.differs = (!p.native || p.shadow) && (hashes.get(key)?.size ?? 0) > 1

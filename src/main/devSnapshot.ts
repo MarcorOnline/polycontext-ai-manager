@@ -4,7 +4,7 @@ import type { BrowserWindow } from 'electron'
 import type { Mascot } from './mascot/mascot'
 import { lang, tr } from '@shared/i18n'
 import type { ConsoleRun } from '@shared/console'
-import type { UpdateStatus } from '@shared/types'
+import { BRIDGE_ROUTES, type UpdateStatus } from '@shared/types'
 
 /**
  * Solo sviluppo: POLYCONTEXT_SNAPSHOT_DIR=<dir> fa scansionare l'app, salvare uno screenshot
@@ -39,6 +39,8 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       el.value = ${JSON.stringify(value)}
       el.dispatchEvent(new Event('change', { bubbles: true }))
     })()`)
+  const drag = (event: 'dragstart' | 'dragend') => win.webContents.executeJavaScript(
+    `document.querySelector('.inv-package[aria-pressed=true]').dispatchEvent(new DragEvent('${event}', { bubbles: true, dataTransfer: new DataTransfer() }))`)
   // Primo avvio dopo l'onboarding: la proposta di skill-evaluator, poi «Non ora» (si salva solo nella cartella dati di sviluppo).
   if (await win.webContents.executeJavaScript(`!!document.querySelector('.agent-offer')`)) {
     await shot('00b-proposta-skill-evaluator')
@@ -47,6 +49,8 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   }
   for (let i = 0; i < 40 && await win.webContents.executeJavaScript(`!!document.querySelector('.guide[aria-busy="true"]')`); i++) await wait(250)
   for (let i = 0; i < 40 && !await win.webContents.executeJavaScript("!!document.querySelector('.agent-total')"); i++) await wait(250)
+  // Un avviso della sincronizzazione resta 8 secondi e coprirebbe l'immagine del README.
+  for (let i = 0; i < 40 && await win.webContents.executeJavaScript("!!document.querySelector('.toast')"); i++) await wait(250)
   await shot('00b-dashboard')
   if (await click('.inv-group.native summary', '')) {
     await wait(180)
@@ -187,11 +191,16 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       await click('.inv-pop [role=option]', '')
       await wait(250)
       await shot('02e-repo')
-      for (const target of ['codex', 'claude', 'opencode']) {
-        if (!await win.webContents.executeJavaScript("!!document.querySelector('.inv-tools .row select')")) break
-        await selectOption('.inv-tools .row select', target)
-        await wait(100)
-        if (!await click('.inv-tools button', 'Poly Bridge')) break
+      for (const target of ['codex', 'claude', 'opencode'] as const) {
+        if (!await click('[popovertarget=project-bridge]', '')) break
+        await wait(200)
+        if (target === 'codex') await shot('02e-project-bridge')
+        const row = await win.webContents.executeJavaScript(`(() => {
+          const li = [...document.querySelectorAll('.project-bridge li')].find(x => x.textContent.startsWith(${JSON.stringify(BRIDGE_ROUTES[target])}))
+          li?.querySelector('button').click()
+          return !!li
+        })()`)
+        if (!row) { await click('[popovertarget=project-bridge]', ''); continue }
         for (let attempt = 0; attempt < 100; attempt++) {
           await wait(200)
           if (await win.webContents.executeJavaScript("!!document.querySelector('.modal, [role=alert]')")) break
@@ -201,7 +210,7 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       }
       await selectOption('.inv-tools > select', 'instructions')
       await wait(200)
-      if (await click('.inv-agent .inv-packages > .inv-package', '')) {
+      if (await click('.inv-agent .inv-group:not(.native) .inv-package', '')) {
         await wait(250)
         await shot('02e-file')
         await click('.inv-info .btn[aria-label]', '')
@@ -219,14 +228,24 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       await wait(200)
       await selectOption('.inv-tools > select', 'skill')
       await wait(200)
-      if (await click('.inv-package[draggable=true]', '')) {
+      // Solo quelli che si spostano: il rilascio apre l'anteprima. Il mirroring partirebbe subito, qui se ne vede solo il riquadro.
+      if (await click('.inv-package[data-route=mirror]', '')) {
+        await wait(250)
+        await shot('02f-mirror')
+        await drag('dragstart')
+        await wait(350)
+        await shot('02f-mirroring')
+        await drag('dragend')
+        await wait(200)
+      }
+      if (await click('.inv-library .inv-package.mirror', '')) {
+        await wait(250)
+        await shot('02f-mirrored')
+      }
+      if (await click('.inv-package[data-route=move]', '')) {
         await wait(250)
         await shot('02f-package')
-        await win.webContents.executeJavaScript(`(() => {
-          const el = document.querySelector('.inv-package[aria-pressed=true]')
-          const dataTransfer = new DataTransfer()
-          el.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }))
-        })()`)
+        await drag('dragstart')
         await wait(350)
         await shot('02f-sharing')
         await win.webContents.executeJavaScript(`document.querySelector('.inv-library').dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: new DataTransfer() }))`)

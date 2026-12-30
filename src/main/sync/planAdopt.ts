@@ -1,6 +1,6 @@
 // Piani che portano elementi nell'archivio: adozione, condivisione da una colonna di Agenti e installazione dal valutatore di skill.
 import path from 'node:path'
-import type { AdoptCandidate, AdoptRequest, Inventory, McpTargetId, PlanItemInfo, SkillTargetId, SyncPlan, SyncTargetId } from '@shared/types'
+import type { AdoptCandidate, AdoptRequest, Instance, Inventory, McpTargetId, PlanItemInfo, SkillTargetId, SyncPlan, SyncTargetId } from '@shared/types'
 import { TARGET_APP_NAMES, targetApp } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { exists, expandHome, isDir, readText } from '../core/fsutil'
@@ -8,10 +8,15 @@ import { findImports } from '../scanner/parsers'
 import { fingerprint, inspect, pointsTo, samePath } from './fsops'
 import { defHash, entryFp, literalSecrets, mcpFile, normalizeDef, readEntry, sameEntry, unsupported, viewFor, type McpDef } from './mcp'
 import { gitLayout } from './repo'
-import { adoptionBlock } from '@shared/inventorySets'
+import { adoptionBlock, shareRoute } from '@shared/inventorySets'
 import { appBudget } from '@shared/budget'
+import { bridgeTools } from '../paths/resolver'
+import { describeMirror, mirrorScan, mirrorSource, mirrorTarget, nativeAlternative, otherAgent, type MirrorOptions } from './mirror'
+import { planReferences } from './planBridge'
+import { key as skillKey } from './skillReferences'
 import { orcaMcp, orcaPlanWarnings } from './orcaMcp'
 import { analyzeRepo, editPath, repoRulesKey, withDefault, type ScopeCtx } from './scope'
+import type { SyncEngineOptions } from './context'
 import type { Manifest } from './store'
 import { SKILL_TARGETS, INSTR_TARGETS, MCP_TARGETS, INSTR_FILE, parseKey, targetPath, openCodeOnlyText, codexAlternative, tilde, hasTarget, noOpenCode, ctx, scopeCtx, importRef, type Ctx } from './context'
 import { computeCandidates, mcpSources, faithfulTargets, type McpSource } from './candidates'
@@ -31,8 +36,14 @@ type OffAdopt =
   | { kind: 'mcp'; name: string; def: McpDef; targets: McpTargetId[]; repos: string[] }
   | { kind: 'skill'; name: string; targets: SkillTargetId[]; repos: string[]; retiring: string[] }
 
-/** The renderer selects a scanned package, never a path or a destination. */
-export async function planShare(env: PlanEnv, inv: Inventory | null, app: string, id: string, repo?: string): Promise<SyncPlan> {
+type ShareEnv = PlanEnv & { opts: MirrorOptions & Pick<SyncEngineOptions, 'getProbes'> }
+
+/**
+ * The renderer selects scanned packages, never a path, a destination or a technique: files move, distributed skills are mirrored,
+ * team skills in a repo stay there. Più pacchetti insieme solo se sono tutti da tenere in mirroring (le skill di un plugin).
+ */
+export async function planShare(env: ShareEnv, inv: Inventory | null, app: string, ids: string | string[], repo?: string): Promise<SyncPlan> {
+  const [id, ...more] = [ids].flat()
   const stale = tr('La sorgente o il progetto sono cambiati. Ripeti la scansione.', 'The source or project changed. Scan again.')
   const conflict = tr('Ci sono copie o destinazioni da verificare. Confrontale in Elementi → Archivio e backup.', 'Review the copies and targets in Items → Library and backups.')
   if (!inv || (app !== 'claude' && app !== 'codex') || (repo !== undefined && (!repo || !inv.projects.some(p => p.path === repo)))) throw new Error(stale)
@@ -41,6 +52,10 @@ export async function planShare(env: PlanEnv, inv: Inventory | null, app: string
   const reason = adoptionBlock(entry, app, repo)
   if (reason) throw new Error(reason)
   const { inst } = entry
+  const route = shareRoute(inst)
+  if (route === 'project') return planReferences(env, repo!, [inst.name], false, otherAgent(app), [inst.id])
+  if (route === 'mirror') return planMirror(env, inv, app, [id, ...more], repo)
+  if (more.length) throw new Error(stale)
   const c = await ctx(env.opts)
   const rec = newPlan(env.plans, 'adopt')
   rec.libraryRoot = c.root
@@ -68,6 +83,91 @@ export async function planShare(env: PlanEnv, inv: Inventory | null, app: string
   rec.plan.notes = [repo ? tr('Poly conserva la skill e la attiva solo nel progetto scelto e nei suoi worktree.', 'Poly stores the skill and enables it only in the selected project and its worktrees.')
     : tr('Poly gestirà questo pacchetto a livello utente.', 'Poly will manage this package at user level.')]
   return rec.plan
+}
+
+/**
+ * Skill distribuite da claude.ai o da un plugin: l'originale resta dov'è, in archivio va un riferimento che gli altri agenti
+ * ricevono con un collegamento. Attive per l'utente valgono ovunque, attive solo nel progetto scelto valgono solo lì.
+ * Il piano crea file di Poly dove non c'era niente: se una destinazione è occupata la skill resta fuori, con il motivo.
+ */
+async function planMirror(env: ShareEnv, inv: Inventory, app: 'claude' | 'codex', ids: string[], repo?: string): Promise<SyncPlan> {
+  const c = await ctx(env.opts)
+  const home = c.paths.home
+  const other = otherAgent(app)
+  const t = mirrorTarget(app)
+  const agent = TARGET_APP_NAMES[other]
+  // Riletto adesso: la sorgente può essere cambiata dopo la scansione mostrata.
+  const now = await mirrorScan(c, repo)
+  const user = new Set(appBudget(now, new Map(), app).items.map((e) => e.inst.id))
+  const here = appBudget(now, new Map(), app, repo).items
+  const taken = new Set(repo ? appBudget(now, new Map(), other, repo).items.filter((e) => e.inst.kind === 'skill' && e.inst.source !== 'poly-reference').map((e) => skillKey(e.inst.name)) : [])
+  const tools = await bridgeTools()
+  const rec = newPlan(env.plans, 'adopt')
+  rec.libraryRoot = c.root
+  rec.plan.mirror = true
+  const offs: OffAdopt[] = []
+  const skipped: string[] = []
+  const natives = new Set<string>()
+  for (const id of ids) {
+    const entry = here.find((e) => e.inst.id === id)
+    const name = entry?.inst.name ?? inv.instances.find((i) => i.id === id)?.name ?? id
+    const skip = (why: string) => void skipped.push(`${name} · ${why}`)
+    const blocked = entry && adoptionBlock(entry, app, repo)
+    if (!entry || blocked || shareRoute(entry.inst) !== 'mirror') {
+      skip(blocked || tr('La sorgente o il progetto sono cambiati. Ripeti la scansione.', 'The source or project changed. Scan again.'))
+      continue
+    }
+    const { inst, loc } = entry
+    const key = `skill:${name}`
+    const ssot = path.join(c.root, 'skills', name)
+    const source = mirrorSource(inst, app)
+    if (c.manifest.skills[name] || rec.internals.has(`adopt:${key}:${ssot}`) || (await inspect(ssot)).kind !== 'missing') {
+      skip(tr('Poly ha già una skill con questo nome', 'Poly already has a skill with this name'))
+      continue
+    }
+    const mirror = await describeMirror(c, env.opts, now, name, source, tools, inst)
+    const links = [t, codexAlternative([t])].filter((x): x is SkillTargetId => !!x).map((x) => targetPath(c.paths, x, name))
+    const busy = (await Promise.all(links.map(async (p) => ((await inspect(p)).kind === 'missing' ? undefined : tilde(p, home))))).find(Boolean)
+    if (!mirror.text || taken.has(skillKey(name)) || busy) {
+      skip(mirror.problem ?? (busy ? tr(`c’è già qualcosa in ${busy}`, `there is already something in ${busy}`) : tr(`${agent} ha già una skill con questo nome`, `${agent} already has a skill with this name`)))
+      continue
+    }
+    if (loc.id.includes(':plugin:') && !inst.synced && await nativeAlternative(loc.path, other)) natives.add(mirror.label)
+    const local = !user.has(id)
+    const project = local ? (await gitLayout(repo!)).project : undefined
+    push(
+      rec,
+      { op: 'adopt', itemKey: key, path: ssot, detail: tr(`Aggiungi ${name} all'archivio in mirroring da ${mirror.label}: l'originale resta in ${TARGET_APP_NAMES[app]}`, `Add ${name} to the library, mirrored from ${mirror.label}: the original stays in ${TARGET_APP_NAMES[app]}`), auto: false, backup: false },
+      { mirror: { source, text: mirror.text }, source: inst.path, sourceFp: await fingerprint(inst.path), fp: 'missing', targets: [t], satisfied: local ? [t] : [], ...(project ? { adoptDefault: 'off' as const, repos: [project] } : {}) }
+    )
+    // I collegamenti di Poly Bridge alla stessa skill, fatti prima repo per repo, non servono più.
+    const old = await repoReferences(inv, inst, repo && local ? repo : undefined)
+    for (const { dir, project: from } of old)
+      push(rec, { id: `reference:${dir}`, op: 'repo', itemKey: key, path: dir, detail: tr(`Togli il collegamento di Poly Bridge ${tilde(dir, home)}: lo sostituisce l'archivio`, `Remove the Poly Bridge link ${tilde(dir, home)}: the library replaces it`), auto: false, backup: true },
+        { reference: { repo: from, name, target: dir, previous: await fingerprint(dir) } })
+    if (project) offs.push({ kind: 'skill', name, targets: [t], repos: [project], retiring: old.map((o) => o.dir) })
+    else {
+      const p = targetPath(c.paths, t, name)
+      push(rec, { op: 'link', itemKey: key, target: t, path: p, detail: tr(`Crea ${tilde(p, home)} collegato all'archivio`, `Create ${tilde(p, home)} linked to the library`), auto: false, backup: false }, { fp: 'missing' })
+    }
+  }
+  if (!rec.plan.actions.length) throw new Error(skipped.join('\n'))
+  if (offs.length) await planAdoptRepos(c, rec, offs)
+  for (const n of natives) rec.plan.warnings.push(tr(`${n} esiste anche come plugin per ${agent}: installandolo lì arrivano anche hook e server MCP. Il mirroring porta solo le skill`, `${n} is also available as a plugin for ${agent}: installing it there brings hooks and MCP servers too. Mirroring only brings the skills`))
+  rec.plan.notes = skipped.map((s) => tr(`Resta fuori: ${s}`, `Left out: ${s}`))
+  return rec.plan
+}
+
+/** Collegamenti di Poly Bridge a una skill nei progetti: tutti, o solo quelli di un progetto. */
+async function repoReferences(inv: Inventory, source: Instance, repo?: string): Promise<{ dir: string; project: string }[]> {
+  const locs = new Map(inv.locations.map((l) => [l.id, l]))
+  const out: { dir: string; project: string }[] = []
+  for (const i of inv.instances) {
+    const project = locs.get(i.locationId)?.project
+    if (i.source !== 'poly-reference' || i.mirror || i.referenceTo !== source.id || !project || (repo && !samePath(project, repo))) continue
+    if ((await inspect(i.path)).kind === 'link' && !out.some((o) => samePath(o.dir, i.path))) out.push({ dir: i.path, project })
+  }
+  return out
 }
 
 export async function planAdopt(env: PlanEnv, reqs: AdoptRequest[]): Promise<SyncPlan> {

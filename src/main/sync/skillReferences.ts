@@ -7,7 +7,7 @@ import { tr } from '@shared/i18n'
 import { appBudget, claudePluginState, claudePluginStates, shadowText } from '@shared/budget'
 import { isBlueprints } from '@shared/inventorySets'
 import { skillMatrix } from '@shared/skillProbe'
-import type { BridgeTarget, Instance, McpProfileResult, PlanItemInfo, SkillProbeResult } from '@shared/types'
+import type { BridgeTarget, Instance, Location, McpProfileResult, PlanItemInfo, SkillProbeResult } from '@shared/types'
 import { exists, listDirs, readJson, readText, sha256 } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
 import { adapter } from './bridge'
@@ -31,13 +31,13 @@ export interface Reference {
   next?: { source: string; hash: string; label: string; text: string; dir: string; recommended: boolean }
 }
 
-const valid = (name: string) => /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(name) && !/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name)
+export const valid = (name: string) => /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(name) && !/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name)
 const inside = (root: string, file: string) => {
   const rel = path.relative(root, file)
   return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel)
 }
 const bp = (s: Instance) => isBlueprints(s.origin)
-const key = (name: string) => name.split(':').pop()!.toLowerCase()
+export const key = (name: string) => name.split(':').pop()!.toLowerCase()
 const folders = { codex: '.agents', claude: '.claude', opencode: '.opencode' }
 const skills = (repo: string, app: BridgeTarget) => path.join(repo, folders[app], 'skills')
 const targets = Object.keys(folders) as BridgeTarget[]
@@ -49,6 +49,44 @@ async function safeProject(repo: string, app: BridgeTarget) {
   await checkRepoTarget(repo, exclude(repo))
   if ((await inspect(path.join(repo, '.git'))).kind !== 'dir')
     throw new Error(tr('Seleziona la radice di una repo Git con .git locale.', 'Select a repository root with a local .git directory.'))
+}
+
+/**
+ * La skill originale di un riferimento, letta senza seguire deviazioni. external: sta fuori dalle cartelle del suo agente;
+ * restricted: ha vincoli di invocazione o metadati che gli altri agenti non rispetterebbero.
+ */
+export async function readSource(paths: ResolvedPaths, s: Instance, loc: Location, mcp: Instance[], repo?: string): Promise<
+  { from: 'claude' | 'codex'; plugin?: string; body: string; required: string[]; problem?: undefined } | { problem: 'external' | 'restricted' }> {
+  const from = loc.consumers.includes('claude') ? 'claude' : 'codex'
+  const plugin = s.source?.startsWith('plugin:') ? loc.path : undefined
+  const root = loc.level === 'project' && repo ? repo : plugin
+    ? path.join(paths[from].home, 'plugins', s.synced ? 'synced' : 'cache')
+    : from === 'codex' && inside(paths.codex.agentsSkills, s.path) ? paths.codex.agentsSkills : path.join(paths[from].home, 'skills')
+  try {
+    if (!inside(root, s.path) || (plugin && !inside(plugin, s.path))) throw new Error()
+    await checkRepoTarget(root, path.join(s.path, 'SKILL.md'))
+  } catch {
+    return { problem: 'external' }
+  }
+  const body = await fs.readFile(path.join(s.path, 'SKILL.md'), 'utf8')
+  const required = plugin ? mcp.filter(i => i.locationId === s.locationId).map(i => i.name) : []
+  // Le cartelle di compatibilità sono visibili anche a client che ignorano i vincoli di invocazione.
+  try {
+    if (parseFrontmatter(body).restricted) throw new Error()
+    const config = path.join(s.path, 'agents', 'openai.yaml')
+    if (from === 'codex' && (await inspect(config)).kind !== 'missing') {
+      await checkRepoTarget(s.path, config)
+      const info = parseYaml(await fs.readFile(config, 'utf8'))
+      if (info?.policy?.allow_implicit_invocation === false) throw new Error()
+      for (const dep of info?.dependencies?.tools ?? []) {
+        if (dep?.type !== 'mcp' || typeof dep.value !== 'string' || !/^[\w.-]{1,128}$/.test(dep.value)) throw new Error()
+        if (!required.includes(dep.value)) required.push(dep.value)
+      }
+    }
+  } catch {
+    return { problem: 'restricted' }
+  }
+  return { from, plugin, body, required }
 }
 
 export async function references(paths: ResolvedPaths, data: string, repo: string, app: BridgeTarget, probes: SkillProbeResult[], managed: string[], only?: string[], remove = false, profiles: McpProfileResult[] = [], nativeRules?: string[], sourceIds?: string[], hidden: ToolChoice[] = []) {
@@ -103,7 +141,7 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     if (!forTarget(inst)) continue
     const k = key(inst.name)
     if (owned.get(k) === inst.path) continue
-    if (app === 'opencode' && inst.referenceTo && inst.source === 'poly-reference') shared.add(inst.referenceTo)
+    if ((app === 'opencode' || inst.mirror) && inst.referenceTo && inst.source === 'poly-reference') shared.add(inst.referenceTo)
     if (inst.source?.startsWith('plugin:') && !activeSources.has(inst.source)) {
       dormant.add(k)
       continue
@@ -186,10 +224,10 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     const blocked = reserved.has(k) || (dormant.has(k) && !only && !old) || reported.some(n => key(n) === k && (!old || n.includes(':'))) ||
       (app === 'codex' && disabled(k, target))
     if (blocked && !remove) covered.push(name)
-    // Un collegamento alla skill condivisa copre il testo, non gli hook di OpenCode.
+    // Un collegamento alla skill condivisa, o il mirroring, copre il testo ma non gli hook.
     const hooksOnly = blocked && !only && !remove && candidates.length === 1 && shared.has(s.id)
     if (!old && !hooksOnly && (blocked || remove)) continue
-    if (await isTracked(target) || (!old && (await inspect(target)).kind !== 'missing')) {
+    if (await isTracked(target) || (!old && !hooksOnly && (await inspect(target)).kind !== 'missing')) {
       warnings.push(name + tr(' · destinazione occupata o versionata', ' · occupied or tracked target'))
       continue
     }
@@ -212,36 +250,14 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
       warnings.push(name + tr(' · assente nella sonda ', ' · absent from probe ') + label)
       continue
     }
-    const root = loc.level === 'project' ? repo : plugin
-      ? path.join(paths[from].home, 'plugins', s.synced ? 'synced' : 'cache')
-      : from === 'codex' && inside(paths.codex.agentsSkills, s.path) ? paths.codex.agentsSkills : path.join(paths[from].home, 'skills')
-    try {
-      if (!inside(root, s.path) || (plugin && !inside(plugin, s.path))) throw new Error()
-      await checkRepoTarget(root, path.join(s.path, 'SKILL.md'))
-    } catch {
-      warnings.push(name + tr(' · sorgente esterna o reindirizzata', ' · external or redirected source'))
+    const read = await readSource(paths, s, loc, effective.map(({ inst }) => inst).filter(i => i.kind === 'mcp'), repo)
+    if (read.problem) {
+      warnings.push(name + (read.problem === 'external' ? tr(' · sorgente esterna o reindirizzata', ' · external or redirected source')
+        : tr(' · vincoli di invocazione o metadati non trasferibili', ' · incompatible invocation policy or metadata')))
+      if (old && read.problem === 'restricted') changes.push(change)
       continue
     }
-    const body = await fs.readFile(path.join(s.path, 'SKILL.md'), 'utf8')
-    const required = plugin ? effective.filter(({ inst }) => inst.kind === 'mcp' && inst.locationId === s.locationId).map(({ inst }) => inst.name) : []
-    // Le cartelle di compatibilità sono visibili anche a client che ignorano i vincoli di invocazione.
-    try {
-      if (parseFrontmatter(body).restricted) throw new Error()
-      const config = path.join(s.path, 'agents', 'openai.yaml')
-      if (from === 'codex' && (await inspect(config)).kind !== 'missing') {
-        await checkRepoTarget(s.path, config)
-        const info = parseYaml(await fs.readFile(config, 'utf8'))
-        if (info?.policy?.allow_implicit_invocation === false) throw new Error()
-        for (const dep of info?.dependencies?.tools ?? []) {
-          if (dep?.type !== 'mcp' || typeof dep.value !== 'string' || !/^[\w.-]{1,128}$/.test(dep.value)) throw new Error()
-          if (!required.includes(dep.value)) required.push(dep.value)
-        }
-      }
-    } catch {
-      warnings.push(name + tr(' · vincoli di invocazione o metadati non trasferibili', ' · incompatible invocation policy or metadata'))
-      if (old) changes.push(change)
-      continue
-    }
+    const { body, required } = read
     if (plugin && !hookNotes.has(plugin)) {
       const id = s.source!.slice(7).split('@')[0]
       const note = native.has(id) ? tr('hook del plugin nativo', 'native plugin hooks')

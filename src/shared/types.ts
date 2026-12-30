@@ -96,6 +96,8 @@ export interface Instance {
   shadowedBy?: string
   referenceTo?: string
   referenceStale?: boolean
+  /** Riferimento generato in archivio (mirroring), non quello di Poly Bridge in un solo progetto. */
+  mirror?: boolean
   native?: boolean
   id: string
   kind: ItemKind
@@ -558,6 +560,8 @@ export type TargetState =
   | 'no-import'
   /** Elemento spento di default ma ancora attivo qui (collegamento o voce globale da togliere). */
   | 'off-default'
+  /** Mirroring fermo: la skill originale non c'è più, o l'agente ne ha una sua. Riparte da solo. */
+  | 'suspended'
 
 export interface TargetStatus {
   target: SyncTargetId
@@ -568,6 +572,29 @@ export interface TargetStatus {
 }
 
 export type SyncItemKind = 'skill' | 'instructions' | 'mcp'
+
+/**
+ * Skill in mirroring: resta dove la tiene l'agente che la distribuisce (claude.ai, un plugin). In archivio c'è un riferimento
+ * generato da PolyContext, che la porta agli altri agenti e si aggiorna quando cambia l'originale.
+ */
+export interface MirrorSource {
+  from: 'claude' | 'codex'
+  /** Come `Instance.source` della skill originale: claude.ai o plugin:<id>. */
+  source: string
+}
+
+export interface MirrorStatus extends MirrorSource {
+  /** Chi la distribuisce: claude.ai o il nome del plugin. */
+  label: string
+  /** Cartella della skill originale, se c'è. */
+  path?: string
+  /** Cosa è stato adattato e cosa va verificato nell'altro agente. */
+  note?: string
+  /** Il riferimento in archivio va rigenerato. */
+  stale?: boolean
+  /** Perché il mirroring è fermo. */
+  problem?: string
+}
 
 export interface ManagedItemStatus {
   key: string
@@ -584,6 +611,8 @@ export interface ManagedItemStatus {
   notes?: string[]
   /** Skill e MCP: acceso ovunque (on) o solo nei repo che lo accendono (off). */
   default?: ItemDefault
+  /** In archivio c'è solo un riferimento: la skill è di un altro agente. */
+  mirror?: MirrorStatus
 }
 
 export interface SyncStatus {
@@ -629,7 +658,7 @@ export interface OrcaMcpProfile {
   command?: string
 }
 
-export type SyncOp = 'adopt' | 'link' | 'replace' | 'pull' | 'push' | 'stub' | 'retire' | 'unmanage' | 'restore' | 'scope' | 'unlink' | 'repo' | 'trust' | 'user' | 'uninstall' | 'rules' | 'remove' | 'edit'
+export type SyncOp = 'adopt' | 'link' | 'replace' | 'pull' | 'push' | 'stub' | 'retire' | 'unmanage' | 'restore' | 'scope' | 'unlink' | 'repo' | 'trust' | 'user' | 'uninstall' | 'rules' | 'remove' | 'edit' | 'mirror'
 
 export interface SyncAction {
   id: string
@@ -651,6 +680,8 @@ export interface SyncAction {
 
 export interface SyncPlan {
   targetChange?: boolean
+  /** Avvia o toglie solo un mirroring: tocca i file di Poly e i suoi collegamenti, quindi senza avvisi si applica senza anteprima. */
+  mirror?: boolean
   referenceRepo?: string
   referenceTarget?: BridgeTarget
   id: string
@@ -1088,6 +1119,8 @@ export type CopilotPlanRequest =
   | { kind: 'references'; repo: string; target?: BridgeTarget; only?: string[]; remove?: boolean }
   | { kind: 'scope'; changes: ScopeChange[] }
   | { kind: 'adopt'; requests: AdoptRequest[] }
+  /** Skill di claude.ai o di un plugin da tenere in archivio in mirroring (istanze dell'inventario). */
+  | { kind: 'share'; app: 'claude' | 'codex'; instances: string[]; repo?: string }
   | { kind: 'unmanage'; keys: string[] }
   | { kind: 'remove'; keys: string[] }
   | { kind: 'realign' }

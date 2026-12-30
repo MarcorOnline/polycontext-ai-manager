@@ -25,6 +25,7 @@ export async function planTarget(env: PlanEnv, key: string, app: TargetAppId, on
   if (!Object.hasOwn(table, name) || !name || name.startsWith('.') || /[\\/:]/.test(name) ||
       !(['claude', 'codex'].includes(app) || (app === 'opencode' && kind === 'mcp')) || typeof on !== 'boolean') throw new Error(invalid)
   const entry = table[name]
+  if (kind === 'skill' && next.skills[name].mirror?.from === app) throw new Error(tr('È l’agente che distribuisce la skill: lì c’è già l’originale.', 'This is the agent that distributes the skill: the original is already there.'))
   const targets: SyncTargetId[] = entry.targets
   const shared = kind === 'skill' && (targets.includes('agents') || next.skills[name].sharedCodex)
   const t = kind === 'mcp' ? `mcp-${app}` as const

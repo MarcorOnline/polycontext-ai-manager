@@ -18,6 +18,7 @@ import { copilotTools, FILE_LIMIT, type CopilotSource, type CopilotTool } from '
 
 let home: string
 let inv: Inventory
+let paths: ResolvedPaths
 let engine: SyncEngine
 let tools: CopilotTool[]
 let mcp: CopilotMcp
@@ -38,7 +39,7 @@ const skill = (name: string, body = 'corpo') => `---\nname: ${name}\ndescription
 
 beforeAll(async () => {
   home = await fs.mkdtemp(path.join(os.tmpdir(), 'polyctx-copilot-'))
-  const paths: ResolvedPaths = {
+  paths = {
     platform: process.platform,
     home,
     claude: { home: path.join(home, '.claude'), stateJson: path.join(home, '.claude.json'), desktopConfigs: [], desktopDataDirs: [] },
@@ -109,6 +110,7 @@ beforeAll(async () => {
     propose: async (title, req, requested) => {
       const plan =
         req.kind === 'references' ? await engine.planReferences(req.repo, req.only, req.remove, req.target) :
+        req.kind === 'share' ? await engine.planShare(inv, req.app, req.instances, req.repo) :
         req.kind === 'target' ? await engine.planTarget(req.key, req.app, req.on) :
         req.kind === 'scope' ? await engine.planScope(req.changes) : req.kind === 'adopt' ? await engine.planAdopt(req.requests) : req.kind === 'unmanage'
               ? await engine.planUnmanage(req.keys)
@@ -279,6 +281,32 @@ describe('strumenti di proposta del copilota', () => {
     await run('proponi_skill_codex', { titolo: 'Adatta doc', progetto: repoA(), destinazione: 'claude' })
     expect(proposed.at(-1)?.req).toMatchObject({ kind: 'references', target: 'claude' })
     await expect(run('proponi_skill_codex', { titolo: 'Condividi doc', progetto: home })).rejects.toThrow(/panoramica/)
+  })
+
+  it('proponi_mirroring porta in archivio le skill di un plugin, e rimanda all’adozione per i file locali', async () => {
+    const before = inv
+    const dir = path.join(home, '.claude', 'plugins', 'cache', 'negozio', 'officina', '1.0.0')
+    const files = { installed: path.join(home, '.claude', 'plugins', 'installed_plugins.json'), settings: path.join(home, '.claude', 'settings.json') }
+    await write(path.join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'officina', version: '1.0.0' }))
+    await write(path.join(dir, 'skills', 'bozze', 'SKILL.md'), skill('bozze'))
+    await write(files.installed, JSON.stringify({ version: 2, plugins: { 'officina@negozio': [{ scope: 'user', installPath: dir, version: '1.0.0' }] } }))
+    await write(files.settings, JSON.stringify({ enabledPlugins: { 'officina@negozio': true } }))
+    try {
+      inv = (await scan({ roots: [path.join(home, 'repos')], excludeDirs: [], maxDepth: 2 }, paths)).inventory
+      const r = await run('proponi_mirroring', { titolo: 'Bozze anche su Codex', da: 'claude', nomi: ['bozze'] })
+      expect(r.piano).toMatch(/anteprima/)
+      const { req, plan } = proposed.at(-1)!
+      expect(req).toMatchObject({ kind: 'share', app: 'claude', instances: [inv.instances.find((i) => i.name === 'bozze')!.id] })
+      expect(plan).toMatchObject({ kind: 'adopt', mirror: true })
+      // Anche se la UI lo applica al rilascio, una proposta di Poly aspetta l'utente.
+      expect(await engine.autoApplyBlock(plan.id)).toBeTruthy()
+      await expect(fs.stat(path.join(home, '.agents', 'skills', 'bozze'))).rejects.toThrow()
+      await expect(run('proponi_mirroring', { titolo: 'Pdf su Codex', da: 'claude', nomi: ['pdf'] })).rejects.toThrow(/plugin/)
+    } finally {
+      inv = before
+      await fs.rm(path.join(home, '.claude', 'plugins'), { recursive: true })
+      await fs.rm(files.settings)
+    }
   })
 
   it('proponi_adozione: copia più recente, destinazioni proposte, acceso solo nei progetti; il piano non scrive nulla', async () => {

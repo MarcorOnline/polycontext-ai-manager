@@ -3,11 +3,11 @@ import path from 'node:path'
 import type { SyncPlan, SyncItemKind, UninstallRequest } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { exists, isDir } from '../core/fsutil'
-import { fingerprint, samePath } from './fsops'
+import { fingerprint, inspect, pointsTo, samePath } from './fsops'
 import { entryFp, mcpFile, readDef, readEntry } from './mcp'
 import { claudeInstallations, installedPlugins, installedPluginsFile, scopeSettingsFile, type ClaudeInstallation } from './plugins'
-import { mcpRemovalEdits } from './scope'
-import { MCP_TARGETS, INSTR_FILE, parseKey, targetPath, tilde, hasTarget, noOpenCode, whereList, shadowWarning, ctx, scopeCtx } from './context'
+import { analyzeRepo, mcpRemovalEdits, overrideOf } from './scope'
+import { SKILL_TARGETS, MCP_TARGETS, INSTR_FILE, parseKey, targetPath, tilde, hasTarget, noOpenCode, whereList, shadowWarning, ctx, scopeCtx, type Ctx } from './context'
 import { newPlan, push, pushEdit, type PlanEnv } from './plan'
 
 const scopeLabel = (s: ClaudeInstallation['scope']): string =>
@@ -16,11 +16,35 @@ const scopeLabel = (s: ClaudeInstallation['scope']): string =>
 export const sameInstall = (a: ClaudeInstallation, b: ClaudeInstallation) =>
   a.id === b.id && a.scope === b.scope && (a.scope === 'user' || (!!a.projectPath && !!b.projectPath && samePath(a.projectPath, b.projectPath)))
 
+/** I collegamenti a livello utente di una skill in mirroring. */
+export async function mirrorLinks(c: Ctx, name: string): Promise<string[]> {
+  const ssot = path.join(c.root, 'skills', name)
+  const out: string[] = []
+  for (const t of SKILL_TARGETS) {
+    const p = targetPath(c.paths, t, name)
+    const o = await inspect(p)
+    if (o.kind === 'link' && (samePath(o.target, ssot) || (await pointsTo(p, ssot)))) out.push(p)
+  }
+  return out
+}
+
 export async function planUnmanage(env: PlanEnv, keys: string[]): Promise<SyncPlan> {
   const c = await ctx(env.opts)
   const rec = newPlan(env.plans, 'unmanage')
+  if (keys.length && keys.every((k) => k.startsWith('skill:') && c.manifest.skills[k.slice(6)]?.mirror)) rec.plan.mirror = true
   for (const key of keys) {
     const { kind, name } = parseKey(key)
+    const mirror = kind === 'skill' && c.manifest.skills[name]?.mirror
+    if (mirror) {
+      const agent = mirror.from === 'claude' ? 'Claude' : 'Codex'
+      const links = (await mirrorLinks(c, name)).map((p) => tilde(p, c.paths.home)).join(', ')
+      push(rec, { op: 'unmanage', itemKey: key, path: path.join(c.root, 'skills', name), auto: false, backup: true,
+        detail: tr(`Togli ${name} dall'archivio${links ? ` e da ${links}` : ''}: il mirroring finisce, la skill resta in ${agent}`, `Remove ${name} from the library${links ? ` and from ${links}` : ''}: mirroring ends, the skill stays in ${agent}`) })
+      const { targets } = c.manifest.skills[name]
+      const off = scopeCtx(c, { version: 1, skills: { [name]: { targets, default: 'off' } }, mcp: {}, instructions: {}, repos: {} })
+      for (const repo of Object.keys(c.manifest.repos)) if (overrideOf(c.manifest, key, repo)) for (const e of (await analyzeRepo(off, repo, c.manifest, new Set([key]))).edits) await pushEdit(c, rec, e)
+      continue
+    }
     if (kind === 'mcp') {
       const m = c.manifest.mcp[name]
       if (!m) continue

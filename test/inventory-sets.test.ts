@@ -208,7 +208,7 @@ describe('Inventario per agente', () => {
     const inst = inv.instances.find(i => i.name === 'sets-user')!
     const preview = () => engine.planShare(inv, 'codex', inst.id)
     inst.source = 'plugin:example'
-    await expect(preview()).rejects.toThrow(/plugin/)
+    await expect(preview()).rejects.toThrow(/sono cambiati/)
     inst.source = undefined
     const plan = await preview()
     await fs.appendFile(path.join(src, 'SKILL.md'), 'new')

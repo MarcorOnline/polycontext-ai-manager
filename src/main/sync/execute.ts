@@ -35,13 +35,13 @@ import { executeFileEdit, fileEditFp, restoreDocText, restoreDocValue } from './
 import { setExcluded } from './repo'
 import { claudeInstallations } from './plugins'
 import { withDefault, type RepoEdit } from './scope'
+import { mirrorLinks, sameInstall } from './planRemove'
 import { readSkillToggle, writeSkillToggle } from './userDefaults'
 import { BackupSession, MANIFEST_FILE, readBackup, type StateFile } from './store'
 import { INSTR_FILE, parseKey, targetPath, openCodeOnlyText, hasTarget, noOpenCode, importRef, type SyncEngineOptions, type Ctx } from './context'
 import { mcpSources } from './candidates'
 import { editFp, type Internal } from './plan'
 import { checkReferenceRepo } from './planBridge'
-import { sameInstall } from './planRemove'
 
 interface ExecEnv {
   opts: Pick<SyncEngineOptions, 'userData' | 'runClaude'>
@@ -94,6 +94,11 @@ async function linkTarget(state: StateFile, c: Ctx, key: string, t: SyncTargetId
   const { kind, ssot } = ssotOf(c, key)
   if ((await inspect(ssot)).kind === 'missing') throw new Error(tr("l'elemento non è nell'archivio", 'the item is not in the library'))
   const mode = kind === 'skill' ? await linkDir(ssot, p) : await linkFile(ssot, p)
+  // Una copia del riferimento resterebbe indietro e l'agente la prenderebbe per una skill sua.
+  if (mode === 'copy' && kind === 'skill' && /<!-- PolyContext skill reference /.test((await readText(path.join(ssot, 'SKILL.md'))) ?? '')) {
+    await fs.rm(p, { recursive: true, force: true })
+    throw new Error(tr('impossibile creare il collegamento (junction o symlink) in questa cartella', 'unable to create the link (junction or symlink) in this folder'))
+  }
   await recordTarget(state, key, t, mode, ssot)
 }
 
@@ -127,9 +132,15 @@ export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal
       if (rec && a.target) delete rec.targets[a.target]
       return
     }
+    case 'mirror': {
+      await session.keepCopy(a.path)
+      await writeMirror(path.dirname(a.path), int.mirror!.text)
+      return
+    }
     case 'adopt': {
       await session.stash(a.path)
-      await copyItem(int.source!, a.path)
+      if (int.mirror) await writeMirror(a.path, int.mirror.text)
+      else await copyItem(int.source!, a.path)
       env.state.items[a.itemKey] = { ssotHash: await itemHash(a.path), targets: {} }
       return
     }
@@ -171,18 +182,16 @@ export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal
     }
     case 'retire':
       await session.stash(a.path)
-      if (int.dropSkill) {
-        const k = `skill:${int.dropSkill}`
-        delete c.manifest.skills[int.dropSkill]
-        for (const r of Object.values(c.manifest.repos ?? {})) {
-          r.on = r.on?.filter((x) => x !== k)
-          r.off = r.off?.filter((x) => x !== k)
-        }
-        delete env.state.items[k]
-      }
+      if (int.dropSkill) forgetSkill(env.state, c, int.dropSkill)
       return
     case 'unmanage': {
       const { kind, name, ssot } = ssotOf(c, a.itemKey)
+      if (kind === 'skill' && c.manifest.skills[name]?.mirror) {
+        // Il riferimento serve solo all'archivio: via i collegamenti e la cartella, l'originale resta al suo agente.
+        for (const p of await mirrorLinks(c, name)) await removeLink(p)
+        await session.stash(ssot)
+        return forgetSkill(env.state, c, name)
+      }
       const entry = kind === 'skill' ? c.manifest.skills[name] : c.manifest.instructions[name]
       for (const t of entry?.targets ?? []) {
         if (t === 'claude-md') continue
@@ -247,6 +256,22 @@ export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal
       return
     }
   }
+}
+
+async function writeMirror(dir: string, text: string): Promise<void> {
+  await fs.mkdir(dir, { recursive: true })
+  await fs.writeFile(path.join(dir, 'SKILL.md'), text)
+}
+
+/** La skill esce dall'archivio con le sue eccezioni nei progetti. */
+function forgetSkill(state: StateFile, c: Ctx, name: string): void {
+  const k = `skill:${name}`
+  delete c.manifest.skills[name]
+  for (const r of Object.values(c.manifest.repos ?? {})) {
+    r.on = r.on?.filter((x) => x !== k)
+    r.off = r.off?.filter((x) => x !== k)
+  }
+  delete state.items[k]
 }
 
 /** Il comando di Claude Code, dopo aver messo nel backup quello che cambia. Poi si verifica che l'installazione non ci sia più. */

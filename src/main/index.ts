@@ -175,10 +175,10 @@ async function start(): Promise<void> {
       // non disponibile su alcuni sistemi
     }
     service.schedule(s.autostartDelaySec)
-  } else if (!app.isPackaged && process.env.POLYCONTEXT_SNAPSHOT_DIR) {
+  } else if (snapshotDir()) {
     showWindow()
     const { runSnapshot } = await import('./devSnapshot')
-    await runSnapshot(win!, process.env.POLYCONTEXT_SNAPSHOT_DIR, () => service.scanNow(), mascot!, () => {
+    await runSnapshot(win!, snapshotDir()!, () => service.scanNow(), mascot!, () => {
       quitting = true
       app.quit()
     })
@@ -298,9 +298,12 @@ function send(channel: string, payload: unknown): void {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
 }
 
+/** Solo sviluppo: cartella degli screenshot, se l'app gira per farli. */
+const snapshotDir = () => (app.isPackaged ? undefined : process.env.POLYCONTEXT_SNAPSHOT_DIR || undefined)
+
 function forwardEvents(): void {
   // Poly: compare solo se la scansione parte mentre PolyContext non è davanti all'utente (tray, ridotta, altra finestra).
-  const snapshot = !app.isPackaged && !!process.env.POLYCONTEXT_SNAPSHOT_DIR
+  const snapshot = !!snapshotDir()
   mascot = new Mascot({ onOpen: () => showWindow(), home: os.homedir() })
   let polyRun = false
   service.on('scanStatus', (s) => {
@@ -404,8 +407,8 @@ function registerIpc(): void {
   ipcMain.handle('sync:status', () => service.sync.getStatus())
   ipcMain.handle('sync:verify', () => service.sync.verifyAndHeal('utente'))
   ipcMain.handle('sync:candidates', () => service.adoptCandidates())
-  ipcMain.handle('sync:planShare', (_e, app: string, id: string, repo?: string) =>
-    service.sync.planShare(service.getInventory(), app, id, repo))
+  ipcMain.handle('sync:planShare', (_e, app: string, ids: unknown, repo?: string) =>
+    service.sync.planShare(service.getInventory(), app, typeof ids === 'string' ? ids : strings(ids), repo))
   ipcMain.handle('sync:planTarget', (_e, key, app, on) => service.sync.planTarget(key, app, on))
   ipcMain.handle('sync:planReferences', (_e, repo: string, remove: boolean, target?: BridgeTarget, only?: string[], sourceIds?: string[]) =>
     service.sync.planReferences(repo, only === undefined ? undefined : strings(only), remove === true, target, sourceIds === undefined ? undefined : strings(sourceIds)))
@@ -438,7 +441,11 @@ function registerIpc(): void {
     )
   )
   ipcMain.handle('sync:repoScope', (_e, repo: unknown) => service.sync.repoScope(String(repo)))
-  ipcMain.handle('sync:apply', (_e, planId: unknown, ids: unknown) => service.applyPlan(String(planId), strings(ids)))
+  // Gli screenshot girano anche sui dati veri: trascinare una skill applica il mirroring senza anteprima, quindi lì non si scrive.
+  ipcMain.handle('sync:apply', (_e, planId: unknown, ids: unknown) => {
+    if (snapshotDir()) throw new Error(tr('Modalità screenshot: nessuna modifica.', 'Screenshot mode: no changes.'))
+    return service.applyPlan(String(planId), strings(ids))
+  })
   ipcMain.handle('sync:log', () => service.sync.getLog(200))
   ipcMain.handle('sync:backups', () => service.sync.getBackups())
   // Copilota: gli errori attesi (CopilotError) arrivano al renderer come { error }, non come eccezioni IPC.

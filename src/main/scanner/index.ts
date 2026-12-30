@@ -264,7 +264,8 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     ...(toolSearch.length && { toolSearch })
   }
   // Solo i progetti già collegati. La scansione segnala il drift senza applicare piani.
-  const refs = c.instances.filter(i => i.source === 'poly-reference')
+  // Quelli in archivio (mirroring) li verifica e aggiorna il motore.
+  const refs = c.instances.filter(i => i.source === 'poly-reference' && !i.mirror)
   if (refs.length) for (const project of projects) {
     const here = refs.filter(i => project.locationIds.includes(i.locationId))
     if (!here.length) continue

@@ -578,6 +578,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
         return this.sync.planScope(req.changes)
       case 'adopt':
         return this.sync.planAdopt(req.requests)
+      case 'share':
+        return this.sync.planShare(this.inventory, req.app, req.instances, req.repo)
       case 'unmanage':
         return this.sync.planUnmanage(req.keys)
       case 'remove':

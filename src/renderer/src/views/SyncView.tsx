@@ -34,7 +34,8 @@ const STATE_LABEL: Record<TargetState, string> = {
   outdated: tr('da aggiornare', 'outdated'),
   conflict: tr('conflitto', 'conflict'),
   'no-import': tr('import mancante', 'import missing'),
-  'off-default': tr('da spegnere', 'to turn off')
+  'off-default': tr('da spegnere', 'to turn off'),
+  suspended: tr('mirroring fermo', 'mirroring paused')
 }
 const STATE_CLASS: Record<TargetState, string> = {
   ok: 'ok',
@@ -45,7 +46,8 @@ const STATE_CLASS: Record<TargetState, string> = {
   outdated: 'warn',
   conflict: 'divergent',
   'no-import': 'warn',
-  'off-default': 'warn'
+  'off-default': 'warn',
+  suspended: 'warn'
 }
 const KIND_LABEL: Record<SyncItemKind, string> = { skill: 'skill', instructions: tr('istruzioni', 'instructions'), mcp: 'MCP' }
 const stateLabel = (kind: SyncItemKind, s: TargetState) =>
@@ -70,6 +72,7 @@ const OP_LABEL: Record<string, string> = {
   rules: tr('regole', 'rules'),
   remove: tr('rimozione', 'removal'),
   edit: tr('modifica', 'change'),
+  mirror: tr('mirroring aggiornato', 'mirroring refreshed'),
   commit: 'commit',
   conflict: tr('conflitto', 'conflict')
 }
@@ -291,6 +294,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                   <td>
                     <span className={`tag ${i.kind}`}>{KIND_LABEL[i.kind]}</span>
                     <span className="name">{i.name}</span>
+                    {i.mirror && <div className="small muted">{tr('In mirroring da ', 'Mirrored from ')}{i.mirror.label}{i.mirror.problem && <span className="warn-text"> · {i.mirror.problem}</span>}</div>}
                     {i.ssotMissing && <div className="small divergent">{tr("manca nell'archivio", 'missing from the library')}</div>}
                     {i.notes?.map((n) => (
                       <div key={n} className="small muted">
@@ -317,7 +321,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                   </td>
                   <td className="num">
                     <button className="btn small ghost" disabled={busy} onClick={() => void openPlan(window.api.planUnmanage([i.key]))}>
-                      {tr('Smetti di gestire…', 'Stop managing…')}
+                      {i.mirror ? tr('Togli dall’archivio…', 'Remove from the library…') : tr('Smetti di gestire…', 'Stop managing…')}
                     </button>
                     {i.kind === 'mcp' && (
                       <button
@@ -882,7 +886,7 @@ export function PlanModal({ plan, busy, onCancel, onApply, moveToLibrary }: { pl
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="modal wide" onClick={(e) => e.stopPropagation()}>
-        <h3>{plan.targetChange ? tr('Modifica destinazione', 'Change destination') : plan.referenceRepo ? 'Poly Bridge · ' + BRIDGE_ROUTES[plan.referenceTarget ?? 'codex'] + ' · ' + plan.referenceRepo.split(/[\\/]/).pop() : moveToLibrary ? tr('Sposta nell’archivio di Poly', 'Move to Poly’s library') : PLAN_TITLE[plan.kind]}</h3>
+        <h3>{plan.targetChange ? tr('Modifica destinazione', 'Change destination') : plan.referenceRepo ? 'Poly Bridge · ' + BRIDGE_ROUTES[plan.referenceTarget ?? 'codex'] + ' · ' + plan.referenceRepo.split(/[\\/]/).pop() : plan.mirror && plan.kind === 'adopt' ? tr('Porta in archivio in mirroring', 'Mirror in Poly’s library') : moveToLibrary ? tr('Sposta nell’archivio di Poly', 'Move to Poly’s library') : PLAN_TITLE[plan.kind]}</h3>
         {plan.actions.length === 0 ? (
           <p>{tr('Nessuna operazione da fare.', 'Nothing to do.')}</p>
         ) : (

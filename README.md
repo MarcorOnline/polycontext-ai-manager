@@ -105,9 +105,9 @@ To chat with Poly, sign in to [Claude Code](https://docs.claude.com/en/docs/clau
 
    In **Agents**, Poly’s library spans the top of the agent columns. Select a token total to see the estimated session start cost of instructions, skills and MCP servers. Servers without valid measurements are flagged separately. Select an instruction file to see its path and imports. Click **From Poly** to see which library items are active for that agent. Inactive ones appear first.
 
-   **New project** shows user defaults. Search for a repository by name or path to include its instructions and local overrides in the estimate. Name and type filters change the visible items while keeping the token total unchanged. Drag a compatible skill or MCP server from Claude or Codex into the library, or select it and click **Move to Poly…** to review the plan before applying it. Local skills remain enabled only in the selected project and its worktrees. Use **Items → Library and backups** to centralize global instructions.
+   **New project** shows user defaults. Search for a repository by name or path to include its instructions and local overrides in the estimate. Name and type filters change the visible items while keeping the token total unchanged. Drag a skill or MCP server from Claude or Codex into the library and Poly picks the technique. **Local** items are your files: they move to the library after a preview. **Installed** skills, from plugins and claude.ai, stay where they are and are [mirrored](#mirroring) right away. Mirrored items have a dashed outline. Skills found only in a project remain enabled only in that project and its worktrees. Use **Items → Library and backups** to centralize global instructions.
 
-3. **Items and Probe.** Search by skill or plugin name, here or in **Agents**. In **Items → List**, **In projects** shows where an item is on: **All**, **All but 2**, **Only 2** or **None**. The switch applies to every project, new ones included, except those that choose otherwise. Hover it or open the row to see which ones. For managed skills and MCP servers, blue circles show selected destinations even when the switch is off. Click a circle to preview a change. MCP servers also have a circle for OpenCode, which only follows the general setting: per-project exceptions do not apply there. Green dots show where an agent detects an item. A lock marks the protected claude.ai source. Choose a project to link plugin skills to Codex or OpenCode through Poly Bridge. Select hooks separately in **Agents**.
+3. **Items and Probe.** Search by skill or plugin name, here or in **Agents**. In **Items → List**, **In projects** shows where an item is on: **All**, **All but 2**, **Only 2** or **None**. The switch applies to every project, new ones included, except those that choose otherwise. Hover it or open the row to see which ones. For managed skills and MCP servers, blue circles show selected destinations even when the switch is off. Click a circle to preview a change. MCP servers also have a circle for OpenCode, which only follows the general setting: per-project exceptions do not apply there. Green dots show where an agent detects an item. A lock marks the protected claude.ai source. For claude.ai and plugin skills, the other agent’s circle mirrors them in the library for everyone. Choose a project first to link them only there. Select hooks separately in **Agents**.
 
    The status summary and the three heaviest items are always above the list; **Show more** opens the top ten. Select a status count to filter the list, and select it again to clear the filter. If a diverged or duplicate item is intentional, open its row and press **ignore…** with a reason: it leaves counts and questions, and comes back if its status, folders or contents change. **Show ignored** lists them, **restore** brings them back. The **Source** column distinguishes copies with the same name. In **Probe → Skills**, select the local inventory and detected Orca profiles together for each enabled engine. A new scan refreshes the profiles. **Shared skills** indicates that the profile uses the local inventory. Expand the engine to compare installed and expected skills per profile. Available account emails stay in the view. The CLI catalog and latest session are shown per engine. A dash means unknown. Partial lists give a lower bound. Seeing a name in context does not prove the agent read or used the skill. The session account may be unknown. **Check** refreshes the standard CLI catalog without sending a prompt and may update caches or contact remote services. Use **MCP servers** to measure tools.
 
@@ -125,9 +125,20 @@ The interface is available in English and Italian: it follows your system langua
 
 By default, the app stays in the tray and rescans every 30 minutes. If a scan starts while you're working elsewhere, Poly, the mascot, pops up in a corner of the screen and tells you what it found.
 
-### Poly Bridge for Claude, Codex and OpenCode
+### Mirroring
 
-In **Agents**, select a Git repository, choose a direction and open **Poly Bridge…**. You can also ask Poly to “Adapt Codex skills for Claude in this repo”. Each plan covers one destination.
+Skills from claude.ai and plugins belong to whoever distributes them, so Poly never moves them. Drop one on the library and Poly writes a short reference there, then links it for the other agents. The reference points to the original and adapts paths, questions and tools.
+
+| From | Also reaches |
+| --- | --- |
+| Claude | Codex, Orca · Codex, OpenCode, Cursor, GitHub Copilot, Antigravity |
+| Codex | Claude, Orca · Claude, OpenCode, Cursor |
+
+There is no preview, because mirroring only adds Poly’s own files and links. You still get one when there is something to decide, for example when the plugin also exists for the other agent: installing it there also brings its hooks and MCP servers, which mirroring leaves out. With **Realign automatically** on, Poly refreshes the reference when the original changes. If the original disappears or the other agent gets a skill with the same name, mirroring pauses and Poly says why. **Remove from library** ends it and leaves the original alone.
+
+### Poly Bridge: only in one project
+
+Use the Bridge for plugin hooks and for skills you want in one repository only. In **Agents**, select a Git repository, open **Only in this project** and choose **Link…** next to a direction. You can also ask Poly to “Adapt Codex skills for Claude in this repo”. Each plan covers one destination.
 
 | Direction | Links in the repository |
 | --- | --- |
@@ -137,7 +148,7 @@ In **Agents**, select a Git repository, choose a direction and open **Poly Bridg
 
 Poly checks active skills on disk, including plugin skills, against available Claude and Codex probes for that folder. Local variants, including Blueprints, take precedence. Poly flags ambiguous sources and skips existing or reserved names, system skills and skills that require explicit invocation. OpenCode also reads `.agents/skills` and `.claude/skills`. If you add a shared link after linking to OpenCode directly, preview OpenCode again to remove the redundant link.
 
-Use the Bridge for skills synced from claude.ai or Codex, for plugins that exist for one agent only and for skills written in the repository. Skills with a better route sit in closed groups, unselected: install a plugin that also supports the destination there, and move your own user skills to the library. If a plugin already active in the destination contains a skill but leaves it off, Poly says so and does not suggest it. To link one anyway, ask Poly for it by name.
+Skills with a better route sit in closed groups, unselected: install a plugin that also supports the destination there, and move your own user skills to the library. If a plugin already active in the destination contains a skill but leaves it off, Poly says so and does not suggest it. To link one anyway, ask Poly for it by name.
 
 Filter by skill, plugin or dependency. Filtering keeps hidden selections. The preview preselects organization and Blueprints skills that need no extra review. Confirm with **Apply**. Links stay local via `.git/info/exclude`. **Unlink…** affects only the selected destination. Use **Items → Library and backups** to restore a backup.
 

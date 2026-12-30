@@ -2,7 +2,7 @@
 // e i motivi per cui un piano non si applica senza chiedere (autoApplyBlock).
 import type { HookChange } from './bridgeHooks'
 import type { Reference } from './skillReferences'
-import type { BridgeTarget, ItemDefault, McpTargetId, SyncAction, SyncPlan, SyncTargetId } from '@shared/types'
+import type { BridgeTarget, ItemDefault, McpTargetId, MirrorSource, SyncAction, SyncPlan, SyncTargetId } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { defaultChecks } from '@shared/plans'
 import { normalize } from '../core/fsutil'
@@ -49,6 +49,8 @@ export interface Internal {
   uninstall?: { inst: ClaudeInstallation; files: string[]; cwd: string }
   /** rules: il testo di rules.yaml da scrivere (l'impronta del file di partenza è in fp). */
   rulesText?: string
+  /** adopt e mirror: il riferimento da scrivere in archivio al posto di una copia. */
+  mirror?: { source: MirrorSource; text: string }
   /** retire della cartella di una skill rinominata: il nome vecchio da togliere dal manifest. */
   dropSkill?: string
   /** edit: la modifica a un file di configurazione (proponi_modifica), con l'impronta di quello che cambia. */
