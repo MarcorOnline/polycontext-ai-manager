@@ -38,16 +38,17 @@ import type {
   SyncItemKind,
   SyncTargetId,
   TargetStatus,
+  TargetAppId,
   UninstallRequest,
   EditOp
 } from '@shared/types'
-import { bridgeAvailable, BRIDGE_ROUTES, CODEX_BUNDLED_KEY } from '@shared/types'
+import { bridgeAvailable, BRIDGE_ROUTES, CODEX_BUNDLED_KEY, TARGET_APP_NAMES, targetApp } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { defaultChecks } from '@shared/plans'
 import { exists, expandHome, isDir, normalize, readText } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
 import { originText, rewroteThroughLink, skillOrigin } from '../scanner/origin'
-import type { ResolvedPaths } from '../paths/resolver'
+import { openCodeConfigFiles, type ResolvedPaths } from '../paths/resolver'
 import { findImports, parseFrontmatter } from '../scanner/parsers'
 import {
   copyItem,
@@ -73,12 +74,15 @@ import {
   literalSecrets,
   mcpFile,
   normalizeDef,
+  openCodeOnly,
   readClaudeServers,
   readCodexServers,
   readDef,
   readEntry,
   readJsonPath,
+  readOpenCodeServers,
   readTomlTable,
+  sameEntry,
   toTarget,
   unsupported,
   viewFor,
@@ -89,6 +93,7 @@ import {
   writeTomlTable,
   type McpDef
 } from './mcp'
+import { openCodeFileOf, shadowedOpenCodeFile } from './openCodeFile'
 import { editRules, loadRules, parseRules, RULES_FILE, rulesYaml } from '../rules/rules'
 import { checkRepoTarget, ConfigPathError, configScope, type RepoAccess } from './configFiles'
 import { describeOps, docTextFp, docValueFp, executeFileEdit, fileEditFp, planFileEdit, restoreDocText, restoreDocValue, type FileEdit } from './configEdit'
@@ -118,7 +123,7 @@ import {
 
 const SKILL_TARGETS: SkillTargetId[] = ['claude', 'agents', 'codex']
 const INSTR_TARGETS: InstructionsTargetId[] = ['codex-agents', 'claude-md']
-const MCP_TARGETS: McpTargetId[] = ['mcp-claude', 'mcp-codex']
+const MCP_TARGETS: McpTargetId[] = ['mcp-claude', 'mcp-codex', 'mcp-opencode']
 const SKIP_SKILL_DIRS = new Set(['synced', '.system', '.trash', '.staging'])
 const INSTR_FILE = 'instructions/AGENTS.md'
 const OP_ORDER: Record<SyncOp, number> = { scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: 5, rules: 0, remove: 0, edit: 5 }
@@ -179,13 +184,15 @@ type OffAdopt =
 /** Cartelle di progetto che non sono progetti veri: copie di backup (es. backup-skill-copie-20261204). */
 const NOT_A_PROJECT = /backup/i
 
-type McpSourceKind = 'claude' | 'codex' | 'project' | 'orca' | 'mcpjson'
+type McpSourceKind = 'claude' | 'codex' | 'opencode' | 'project' | 'orca' | 'mcpjson'
 interface McpSource {
   copy: AdoptCopy
   def: McpDef
   kind: McpSourceKind
   /** kind project: la cartella del progetto in ~/.claude.json; kind mcpjson: il progetto del .mcp.json. */
   project?: string
+  /** Voce di OpenCode che non si può portare nell'archivio senza cambiarne il senso (openCodeOnly). */
+  lossy?: boolean
 }
 
 interface PlanRecord {
@@ -251,8 +258,15 @@ export function targetPath(paths: ResolvedPaths, t: SyncTargetId, name: string):
       return paths.claude.stateJson
     case 'mcp-codex':
       return path.join(paths.codex.home, 'config.toml')
+    case 'mcp-opencode':
+      // Senza la cartella di OpenCode la destinazione non esiste: hasTarget la esclude prima di arrivare qui.
+      if (!paths.tools?.opencode) throw new Error(tr('OpenCode non è installato', 'OpenCode is not installed'))
+      return openCodeFileOf(paths.tools.opencode, name)
   }
 }
+
+const openCodeOnlyText = (): string =>
+  tr('usa {file:…}, ${…} o una forma che solo OpenCode capisce', 'uses {file:…}, ${…} or a shape only OpenCode understands')
 
 /** Le due cartelle Codex si escludono per evitare copie della stessa skill in entrambe. */
 function codexAlternative(targets: SyncTargetId[]): SkillTargetId | undefined {
@@ -310,6 +324,28 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     const rel = path.relative(home, p)
     if (rel === '') return '~'
     return !rel.startsWith('..') && !path.isAbsolute(rel) ? `~/${rel.split(path.sep).join('/')}` : p
+  }
+
+  /** OpenCode è una destinazione solo se è installato e non è nascosto: altrimenti non si scrive e non si toglie nulla. */
+  private hasTarget(paths: ResolvedPaths, t: SyncTargetId): boolean {
+    return t !== 'mcp-opencode' || (!!paths.tools?.opencode && !this.opts.getSettings().hiddenTools?.includes('opencode'))
+  }
+
+  private noOpenCode(name: string): string {
+    return tr(`${name}: OpenCode è nascosto o non installato, la sua configurazione non viene toccata`, `${name}: OpenCode is hidden or not installed, its configuration is left alone`)
+  }
+
+  /** Le destinazioni da nominare: quelle disponibili. */
+  private whereList(c: Ctx, targets: SyncTargetId[], name: string): string {
+    return targets.filter((t) => this.hasTarget(c.paths, t)).map((t) => this.tilde(targetPath(c.paths, t, name), c.paths.home)).join(', ')
+  }
+
+  /** Togliendo da OpenCode la voce che vale, quella omonima nell'altro file tornerebbe a valere. */
+  private shadowWarning(c: Ctx, t: McpTargetId, name: string): string[] {
+    const other = t === 'mcp-opencode' ? shadowedOpenCodeFile(c.paths.tools!.opencode!, name) : undefined
+    if (!other) return []
+    const short = this.tilde(other, c.paths.home)
+    return [tr(`${name}: c'è una voce con lo stesso nome anche in ${short}. Tolta questa, OpenCode userà quella`, `${name}: there is an entry with the same name in ${short} too. Once this one is gone, OpenCode will use that one`)]
   }
 
   private async ctx(): Promise<Ctx> {
@@ -423,7 +459,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   }
 
   private scopeCtx(c: Ctx, manifest = c.manifest): ScopeCtx {
-    return { root: c.root, manifest, paths: c.paths, short: (p) => this.tilde(p, c.paths.home) }
+    return { root: c.root, manifest, paths: c.paths, short: (p) => this.tilde(p, c.paths.home), openCode: this.hasTarget(c.paths, 'mcp-opencode') }
   }
 
   /** Stato degli interruttori di un progetto qualsiasi (anche senza eccezioni registrate). */
@@ -497,6 +533,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     const ssotHash = def ? defHash(def) : ''
     const out: TargetStatus[] = []
     for (const t of targets) {
+      if (!this.hasTarget(c.paths, t)) {
+        notes.push(this.noOpenCode(name))
+        continue
+      }
       const p = targetPath(c.paths, t, name)
       if (dflt === 'off' && t === 'mcp-claude') {
         // Spento di default: Claude lo riceve solo nelle voci dei progetti che lo accendono.
@@ -557,7 +597,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     if (!entry) return { state: 'missing' }
     const actual = fromTarget(t, entry)
     const h = viewHash(actual, t)
-    if (h === viewHash(def, t)) return { state: 'ok' }
+    if (sameEntry(t, entry, def)) return { state: 'ok' }
+    if (t === 'mcp-opencode' && openCodeOnly(entry)) return { state: 'conflict', detail: openCodeOnlyText() }
     const trec = rec?.targets[t]
     if (trec && trec.hash === h) return { state: 'outdated', detail: tr("l'archivio è più recente", 'the library is newer') }
     const secrets = literalSecrets(actual)
@@ -896,6 +937,18 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         add(n, { copy: copy(codexFile, `mcp_servers.${n}`, m, def, 'mcp-codex'), def, kind: 'codex' })
       }
     }
+    if (this.hasTarget(c.paths, 'mcp-opencode')) {
+      // Con lo stesso nome in entrambi i file conta solo la voce che OpenCode usa.
+      for (const f of openCodeConfigFiles(c.paths.tools!.opencode!)) {
+        const servers = await readOpenCodeServers(f).catch(() => undefined)
+        const m = await mtime(f)
+        for (const [n, e] of Object.entries(servers ?? {})) {
+          if (!samePath(targetPath(c.paths, 'mcp-opencode', n), f)) continue
+          const def = fromTarget('mcp-opencode', e)
+          add(n, { copy: copy(f, `mcp.${n}`, m, def, 'mcp-opencode'), def, kind: 'opencode', lossy: openCodeOnly(e) })
+        }
+      }
+    }
     // .mcp.json dei progetti (spesso versionati): restano fuori la home, l'archivio, le cartelle di backup
     // e i server che usano ${CLAUDE_PROJECT_DIR}, che dipendono dal progetto.
     for (const proj of (await this.opts.getProjects?.()) ?? []) {
@@ -930,18 +983,23 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     return byName
   }
 
+  /** Le destinazioni proposte per un server: Codex non ha SSE, OpenCode solo se c'è e se il server si traduce fedelmente. */
+  private faithfulTargets(c: Ctx, def: McpDef): McpTargetId[] {
+    return MCP_TARGETS.filter((t) => (t === 'mcp-opencode' ? this.hasTarget(c.paths, t) && !unsupported(def, t).length : !(t === 'mcp-codex' && def.transport === 'sse')))
+  }
+
   private async mcpCandidates(c: Ctx): Promise<AdoptCandidate[]> {
     const out: AdoptCandidate[] = []
     for (const [name, srcs] of [...(await this.mcpSources(c))].sort(([a], [b]) => a.localeCompare(b))) {
       // Solo nei .mcp.json: candidato quando è copiato in almeno due progetti, come le skill locali.
       const jsons = srcs.filter((s) => s.kind === 'mcpjson')
       if (jsons.length === srcs.length && new Set(jsons.map((s) => s.project!.toLowerCase())).size < 2) continue
-      const clean = srcs.filter((s) => !literalSecrets(s.def).length)
+      const clean = srcs.filter((s) => !s.lossy && !literalSecrets(s.def).length)
       const first = clean[0] ?? srcs[0]
       const notes: string[] = []
-      // Nessuna voce utente in Claude o Codex: si propone spento di default, acceso solo nei progetti che lo definiscono.
+      // Nessuna voce utente in Claude, Codex o OpenCode: si propone spento di default, acceso solo nei progetti che lo definiscono.
       const projects: string[] = []
-      if (!srcs.some((s) => s.kind === 'claude' || s.kind === 'codex'))
+      if (!srcs.some((s) => s.kind === 'claude' || s.kind === 'codex' || s.kind === 'opencode'))
         for (const s of srcs) if (s.project && (await isDir(s.project)) && !projects.some((x) => samePath(x, s.project!))) projects.push(s.project)
       const where = (x: string) => (samePath(x, c.paths.home) ? tr('~ (la home)', '~ (home)') : this.tilde(x, c.paths.home))
       if (projects.length) {
@@ -977,8 +1035,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         name,
         copies: srcs.map((s) => s.copy),
         identical: new Set(srcs.map((s) => s.copy.hash)).size === 1,
-        defaultTargets: MCP_TARGETS.filter((t) => !(t === 'mcp-codex' && first.def.transport === 'sse')),
-        blocked: clean.length ? undefined : tr(`contiene un segreto in chiaro (${literalSecrets(first.def).join(', ')}): spostalo in una variabile d'ambiente, poi riprova`, `contains a plain-text secret (${literalSecrets(first.def).join(', ')}): move it to an environment variable, then try again`),
+        defaultTargets: this.faithfulTargets(c, first.def),
+        blocked: clean.length ? undefined : !literalSecrets(first.def).length ? openCodeOnlyText() : tr(`contiene un segreto in chiaro (${literalSecrets(first.def).join(', ')}): spostalo in una variabile d'ambiente, poi riprova`, `contains a plain-text secret (${literalSecrets(first.def).join(', ')}): move it to an environment variable, then try again`),
         notes,
         ...(projects.length ? { projects } : {})
       })
@@ -1086,7 +1144,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         const target = app === 'claude' ? 'mcp-claude' : 'mcp-codex'
         const source = (await this.mcpSources(c)).get(inst.name)?.find(s => s.copy.target === target && samePath(s.copy.path, inst.path))
         if (!source) throw new Error(conflict)
-        await this.planAdoptMcp(c, rec, { key: 'mcp:' + inst.name, sourcePath: source.copy.realPath, targets: MCP_TARGETS }, inst.name)
+        await this.planAdoptMcp(c, rec, { key: 'mcp:' + inst.name, sourcePath: source.copy.realPath, targets: this.faithfulTargets(c, source.def) }, inst.name)
         if (rec.plan.actions.some(a => a.op === 'repo' || a.op === 'replace' || a.backup)) throw new Error(conflict)
       } else {
         const name = path.basename(inst.path)
@@ -1385,7 +1443,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       for (const n of status.notes) rec.plan.warnings.push(`${this.tilde(status.repo, home)}: ${n}`)
       for (const i of status.items.filter((x) => keys.has(x.key)))
         for (const a of i.apps)
-          if (a.state === 'unsupported' || a.state === 'conflict') rec.plan.warnings.push(`${this.tilde(status.repo, home)}: ${i.name} (${a.app === 'claude' ? 'Claude' : 'Codex'}) ${a.detail}`)
+          if (a.state === 'unsupported' || a.state === 'conflict') rec.plan.warnings.push(`${this.tilde(status.repo, home)}: ${i.name} (${TARGET_APP_NAMES[a.app]}) ${a.detail}`)
     }
   }
 
@@ -1410,17 +1468,28 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     const fromLabel = source.copy.label ?? this.tilde(source.copy.path, home)
     // Gli extra di ciascuna app vengono dalla copia di quell'app, così non si perdono (es. tool_timeout_sec di Codex).
     const codexCopy = source.kind === 'codex' ? source : srcs.find((s) => s.kind === 'codex')
-    const claudeCopy = source.kind !== 'codex' ? source : (srcs.find((s) => s.kind === 'claude') ?? srcs.find((s) => s.kind !== 'codex'))
-    const def = normalizeDef({ ...viewFor(source.def, 'core'), claude: claudeCopy?.def.claude, codex: codexCopy?.def.codex })
+    const openCodeCopy = source.kind === 'opencode' ? source : srcs.find((s) => s.kind === 'opencode' && !s.lossy)
+    const likeClaude = (s: McpSource) => s.kind !== 'codex' && s.kind !== 'opencode'
+    const claudeCopy = likeClaude(source) ? source : (srcs.find((s) => s.kind === 'claude') ?? srcs.find(likeClaude))
+    const def = normalizeDef({ ...viewFor(source.def, 'core'), claude: claudeCopy?.def.claude, codex: codexCopy?.def.codex, opencode: openCodeCopy?.def.opencode })
+    if (source.lossy) {
+      rec.plan.warnings.push(`${name}: ${openCodeOnlyText()}`)
+      return
+    }
     const secrets = literalSecrets(def)
     if (secrets.length) {
       rec.plan.warnings.push(tr(`${name}: contiene un segreto in chiaro (${secrets.join(', ')}). Spostalo in una variabile d'ambiente e riprova`, `${name}: contains a plain-text secret (${secrets.join(', ')}). Move it to an environment variable and try again`))
       return
     }
     let targets = [...new Set(req.targets)].filter((t): t is McpTargetId => MCP_TARGETS.includes(t as McpTargetId))
-    if (def.transport === 'sse' && targets.includes('mcp-codex')) {
-      targets = targets.filter((t) => t !== 'mcp-codex')
-      rec.plan.warnings.push(tr(`${name}: Codex non supporta SSE, resta solo in Claude`, `${name}: Codex doesn't support SSE, it stays only in Claude`))
+    if (targets.some((t) => !this.hasTarget(c.paths, t))) {
+      targets = targets.filter((t) => this.hasTarget(c.paths, t))
+      rec.plan.warnings.push(this.noOpenCode(name))
+    }
+    if (def.transport === 'sse') {
+      const no = targets.filter((t) => t !== 'mcp-claude').map((t) => TARGET_APP_NAMES[targetApp(t)])
+      targets = targets.filter((t) => t === 'mcp-claude')
+      for (const app of no) rec.plan.warnings.push(tr(`${name}: ${app} non supporta SSE, resta solo in Claude`, `${name}: ${app} doesn't support SSE, it stays only in Claude`))
     }
     if (!targets.length) {
       rec.plan.warnings.push(tr(`${name}: nessuna destinazione scelta`, `${name}: no destination chosen`))
@@ -1458,11 +1527,11 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         continue
       }
       const want = withDefault(def, t, off ? 'off' : undefined)
-      if (cur && viewHash(fromTarget(t, cur), t) === viewHash(want, t)) {
+      if (cur && sameEntry(t, cur, want)) {
         satisfied.push(t)
         continue
       }
-      const state = off && t === 'mcp-codex' ? tr(', spento (enabled = false)', ', off (enabled = false)') : ''
+      const state = !off ? '' : t === 'mcp-codex' ? tr(', spento (enabled = false)', ', off (enabled = false)') : tr(', spento (disabled)', ', off (disabled)')
       this.push(
         rec,
         cur
@@ -1629,7 +1698,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           }
           const group = `conflict:${item.key}:${target}`
           this.push(rec, { ...base, id: `${group}:push`, op: 'push', detail: tr(`${short}: tieni la versione di ${name} dell'archivio (quella attuale va nel backup)`, `${short}: keep the library version of ${name} (the current one goes to the backup)`), auto: false, backup: true }, { ...int, group })
-          if (!/in chiaro|plain-text/.test(t.detail ?? ''))
+          if (!/in chiaro|plain-text|solo OpenCode|only OpenCode/.test(t.detail ?? ''))
             this.push(rec, { ...base, id: `${group}:pull`, op: 'pull', detail: tr(`${short}: tieni questa versione di ${name} e portala nelle altre app`, `${short}: keep this version of ${name} and bring it to the other apps`), auto: false, backup: true }, { ...int, group })
           break
         }
@@ -1639,7 +1708,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     }
   }
 
-  planTarget(key: string, app: 'claude' | 'codex', on: boolean): Promise<SyncPlan> {
+  planTarget(key: string, app: TargetAppId, on: boolean): Promise<SyncPlan> {
     return this.exclusive(async () => {
       const c = await this.ctx()
       const next = structuredClone(c.manifest)
@@ -1647,13 +1716,14 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       const table = kind === 'skill' ? next.skills : next.mcp
       const invalid = tr('Destinazione non valida o cambiata. Ripeti la scansione.', 'Invalid or changed destination. Scan again.')
       if (!Object.hasOwn(table, name) || !name || name.startsWith('.') || /[\\/:]/.test(name) ||
-          !['claude', 'codex'].includes(app) || typeof on !== 'boolean') throw new Error(invalid)
+          !(['claude', 'codex'].includes(app) || (app === 'opencode' && kind === 'mcp')) || typeof on !== 'boolean') throw new Error(invalid)
       const entry = table[name]
       const targets: SyncTargetId[] = entry.targets
       const shared = kind === 'skill' && (targets.includes('agents') || next.skills[name].sharedCodex)
-      const t = kind === 'mcp' ? (app === 'claude' ? 'mcp-claude' : 'mcp-codex')
+      const t = kind === 'mcp' ? `mcp-${app}` as const
         : app === 'claude' ? 'claude' : shared ? 'agents' : 'codex'
       if (targets.includes(t) === on) throw new Error(invalid)
+      if (!this.hasTarget(c.paths, t)) throw new Error(this.noOpenCode(name))
       if (on) targets.push(t)
       else targets.splice(targets.indexOf(t), 1)
       const rec = this.newPlan('scope')
@@ -1665,7 +1735,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       }
       const file = targetPath(c.paths, t, name)
       const manifest = path.join(c.root, MANIFEST_FILE)
-      const agent = app === 'claude' ? 'Claude' : 'Codex'
+      const agent = TARGET_APP_NAMES[app]
       const detail = on ? tr(`Distribuisci ${name} a ${agent}`, `Distribute ${name} to ${agent}`)
         : tr(`Interrompi la distribuzione di ${name} a ${agent}`, `Stop distributing ${name} to ${agent}`)
       const conflict = tr('La destinazione contiene una copia indipendente o modificata. Controllala in Archivio e backup.', 'The destination has an independent or changed copy. Review Library and backups.')
@@ -1675,13 +1745,16 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         { manifest: next, manifestFp: await fingerprint(manifest), source, sourceFp: await fingerprint(source) })
       const op = on ? 'link' : 'unlink'
       const action = { op, itemKey: key, target: t, path: file, detail: this.tilde(file, c.paths.home), auto: false, backup: !on } as const
-      if (t === 'mcp-claude' || t === 'mcp-codex') {
+      if (t === 'mcp-claude' || t === 'mcp-codex' || t === 'mcp-opencode') {
         const def = await readDef(source)
         if (!def || literalSecrets(def).length || (on && t === 'mcp-codex' && def.transport === 'sse')) throw new Error(invalid)
+        if (on && t === 'mcp-opencode' && def.transport === 'sse') throw new Error(unsupported(def, t)[0])
         const cur = await readEntry(t, file, name)
-        if (cur && (on || viewHash(fromTarget(t, cur), t) !== viewHash(withDefault(def, t, entry.default), t))) throw new Error(conflict)
+        // Una voce di OpenCode già uguale si registra soltanto: spesso il server c'era prima che OpenCode fosse una destinazione.
+        if (cur && ((on && t !== 'mcp-opencode') || !sameEntry(t, cur, withDefault(def, t, entry.default)))) throw new Error(conflict)
         if (on) rec.plan.warnings.push(...unsupported(def, t))
-        if (on ? t === 'mcp-codex' || entry.default !== 'off' : !!cur)
+        else if (cur) rec.plan.warnings.push(...this.shadowWarning(c, t, name))
+        if (on ? !cur && (t !== 'mcp-claude' || entry.default !== 'off') : !!cur)
           this.push(rec, action, { mcp: { t, name }, fp: entryFp(cur) })
       } else {
         const dest = await inspect(file)
@@ -1693,7 +1766,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       }
       // Ricalcola solo questa destinazione. Alla rimozione ritira le eccezioni locali, conservando le regole.
       const scoped: Manifest = { version: 1, skills: {}, mcp: {}, instructions: {}, repos: on ? next.repos : {} }
-      if (t === 'mcp-claude' || t === 'mcp-codex') scoped.mcp[name] = { targets: [t], default: entry.default }
+      if (t === 'mcp-claude' || t === 'mcp-codex' || t === 'mcp-opencode') scoped.mcp[name] = { targets: [t], default: entry.default }
       else scoped.skills[name] = { targets: [t], default: entry.default }
       for (const repo of Object.keys(next.repos)) {
         if (!overrideOf(next, key, repo)) continue
@@ -1861,6 +1934,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         const now = e.default ?? 'on'
         if (was === now) continue
         for (const t of e.targets) {
+          if (!this.hasTarget(c.paths, t)) {
+            rec.plan.warnings.push(this.noOpenCode(name))
+            continue
+          }
           const p = targetPath(c.paths, t, name)
           const cur = await readEntry(t, p, name).catch(() => undefined)
           const int: Internal = { fp: entryFp(cur), mcp: { t, name } }
@@ -1869,7 +1946,9 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             if (now === 'off' && cur) this.push(rec, { op: 'unlink', itemKey: `mcp:${name}`, target: t, path: p, detail: tr(`Togli ${name} dai server utente di Claude (${short}): resta solo nei progetti che lo accendono`, `Remove ${name} from Claude's user servers (${short}): it stays only in the projects that turn it on`), auto: false, backup: true }, int)
             if (now === 'on' && !cur) this.push(rec, { op: 'link', itemKey: `mcp:${name}`, target: t, path: p, detail: tr(`Aggiungi ${name} ai server utente di Claude (${short})`, `Add ${name} to Claude's user servers (${short})`), auto: false, backup: false }, int)
           } else {
-            this.push(rec, { op: 'push', itemKey: `mcp:${name}`, target: t, path: p, detail: now === 'off' ? tr(`Spegni ${name} per Codex a livello utente (enabled = false in ${short})`, `Turn off ${name} for Codex at the user level (enabled = false in ${short})`) : tr(`Accendi ${name} per Codex a livello utente (${short})`, `Turn on ${name} for Codex at the user level (${short})`), auto: false, backup: true }, int)
+            const app = TARGET_APP_NAMES[targetApp(t)]
+            const how = t === 'mcp-codex' ? 'enabled = false' : 'disabled'
+            this.push(rec, { op: 'push', itemKey: `mcp:${name}`, target: t, path: p, detail: now === 'off' ? tr(`Spegni ${name} per ${app} a livello utente (${how} in ${short})`, `Turn off ${name} for ${app} at the user level (${how} in ${short})`) : tr(`Accendi ${name} per ${app} a livello utente (${short})`, `Turn on ${name} for ${app} at the user level (${short})`), auto: false, backup: true }, int)
           }
         }
       }
@@ -1886,7 +1965,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         for (const n of status.notes) rec.plan.warnings.push(`${this.tilde(status.repo, home)}: ${n}`)
         for (const i of status.items.filter((x) => changes.some((ch) => ch.key === x.key)))
           for (const a of i.apps)
-            if (a.state === 'unsupported' || a.state === 'conflict') rec.plan.warnings.push(`${this.tilde(status.repo, home)}: ${i.name} (${a.app === 'claude' ? 'Claude' : 'Codex'}) ${a.detail}`)
+            if (a.state === 'unsupported' || a.state === 'conflict') rec.plan.warnings.push(`${this.tilde(status.repo, home)}: ${i.name} (${TARGET_APP_NAMES[a.app]}) ${a.detail}`)
       }
       for (const e of await claudeResidues(sc, covered)) await this.pushEdit(rec, e)
       return rec.plan
@@ -1929,7 +2008,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         if (kind === 'mcp') {
           const m = c.manifest.mcp[name]
           if (!m) continue
-          const where = m.targets.map((t) => this.tilde(targetPath(c.paths, t, name), c.paths.home)).join(', ')
+          const where = this.whereList(c, m.targets, name)
           this.push(rec, {
             op: 'unmanage',
             itemKey: key,
@@ -1942,7 +2021,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         }
         const entry = kind === 'skill' ? c.manifest.skills[name] : c.manifest.instructions[name]
         if (!entry) continue
-        const where = entry.targets.map((t) => this.tilde(targetPath(c.paths, t, name), c.paths.home)).join(', ')
+        const where = this.whereList(c, entry.targets, name)
         this.push(rec, {
           op: 'unmanage',
           itemKey: key,
@@ -1960,7 +2039,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
 
   /**
    * Rimozione di server MCP dell'archivio da tutte le app: il file dell'archivio e le eccezioni nel manifest,
-   * le voci utente di Claude e Codex, le voci per progetto e le eccezioni nei repo scritte da PolyContext.
+   * le voci utente di Claude, Codex e OpenCode, le voci per progetto e le eccezioni nei repo scritte da PolyContext.
    * Tutto va nel backup. Le copie di Orca (sola lettura) e le definizioni locali diverse restano, con un avviso.
    */
   planRemove(keys: string[]): Promise<SyncPlan> {
@@ -2003,6 +2082,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           { fp }
         )
         for (const t of MCP_TARGETS) {
+          if (!this.hasTarget(c.paths, t)) {
+            if (m.targets.includes(t)) rec.plan.warnings.push(this.noOpenCode(name))
+            continue
+          }
           const file = targetPath(c.paths, t, name)
           const short = this.tilde(file, home)
           let cur: Record<string, unknown> | undefined
@@ -2017,6 +2100,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             rec.plan.warnings.push(tr(`${name}: resta in ${short}, dove l'archivio non lo gestisce`, `${name}: stays in ${short}, where the library doesn't manage it`))
             continue
           }
+          rec.plan.warnings.push(...this.shadowWarning(c, t, name))
           this.push(rec, { op: 'unlink', itemKey: key, target: t, path: file, detail: tr(`Togli ${name} da ${short}`, `Remove ${name} from ${short}`), auto: false, backup: true }, { fp: entryFp(cur), mcp: { t, name } })
         }
         const r = await mcpRemovalEdits(this.scopeCtx(c), name, def, projects)
@@ -2218,7 +2302,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   /**
    * Perché un piano in anteprima non si può applicare senza chiedere (undefined: si può). Basso rischio: ogni operazione
    * spuntata ha il backup e riguarda file non versionati in git, niente da installare o disinstallare, e nelle modifiche
-   * ai file nessuna chiave che esegue comandi, dà permessi o aggiunge server.
+   * ai file nessuna chiave che esegue comandi, dà permessi o aggiunge server. Un piano che aggiunge o cambia un server MCP
+   * aspetta sempre l'utente: la voce avvia un programma o si collega a un indirizzo.
    */
   async autoApplyBlock(planId: string): Promise<string | undefined> {
     const rec = this.plans.get(planId)
@@ -2235,6 +2320,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     for (const a of chosen) {
       if (!a.backup) return tr(`«${a.detail}» non ha un backup`, `“${a.detail}” has no backup`)
       const int = rec.internals.get(a.id) ?? {}
+      if (int.mcp && a.op !== 'unlink') return tr(`cambia il server MCP ${int.mcp.name} in ${this.tilde(a.path, home)}`, `it changes the MCP server ${int.mcp.name} in ${this.tilde(a.path, home)}`)
       const real = int.fileEdit?.real
       if ((await isTracked(a.path)) || (real && normalize(real) !== normalize(a.path) && (await isTracked(real))))
         return tr(`${this.tilde(a.path, home)} è versionato in git`, `${this.tilde(a.path, home)} is versioned in git`)
@@ -2339,8 +2425,12 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           continue
         }
         if (e.kind === 'mcp') {
-          const prev = await this.backupMcpEntry(b.dir, e.stored)
           const t = e.mcpTarget!
+          if (!this.hasTarget(await this.opts.getPaths(), t)) {
+            rec.plan.warnings.push(this.noOpenCode(e.mcpName!))
+            continue
+          }
+          const prev = await this.backupMcpEntry(b.dir, e.stored)
           this.push(
             rec,
             {
@@ -2576,6 +2666,9 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       return undefined
     }
     if (int.mcp) {
+      if (!this.hasTarget(c.paths, int.mcp.t)) return this.noOpenCode(int.mcp.name)
+      if (int.mcp.t === 'mcp-opencode' && a.op !== 'restore' && !samePath(a.path, targetPath(c.paths, int.mcp.t, int.mcp.name)))
+        return tr('OpenCode ora usa un altro file per questo server', 'OpenCode now uses another file for this server')
       const cur = await readEntry(int.mcp.t, a.path, int.mcp.name).catch(() => undefined)
       return entryFp(cur) !== int.fp ? tr('la voce è cambiata dopo l’anteprima', 'the entry changed after the preview') : undefined
     }
@@ -2778,7 +2871,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     return v ?? undefined
   }
 
-  /** def è la versione dell'archivio; nella destinazione si scrive quella con il default applicato (Codex: enabled). */
+  /** def è la versione dell'archivio; nella destinazione si scrive quella con il default applicato (Codex: enabled, OpenCode: disabled). */
   private recordMcp(key: string, t: McpTargetId, def: McpDef, dflt?: ItemDefault): void {
     const rec = (this.state.items[key] ??= { targets: {} })
     rec.ssotHash = defHash(def)
@@ -2822,10 +2915,12 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         const t = a.target as McpTargetId
         const cur = await readEntry(t, a.path, name)
         if (!cur) throw new Error(tr('la voce non esiste più', 'the entry no longer exists'))
+        if (t === 'mcp-opencode' && openCodeOnly(cur)) throw new Error(openCodeOnlyText())
         const dflt = c.manifest.mcp[name]?.default
         const incoming = fromTarget(t, cur)
-        // Con un default esplicito enabled lo decide PolyContext, non fa parte della definizione.
+        // Con un default esplicito enabled e disabled li decide PolyContext, non fanno parte della definizione.
         if (dflt && incoming.codex) delete incoming.codex.enabled
+        if (dflt && incoming.opencode) delete incoming.opencode.disabled
         const secrets = literalSecrets(incoming)
         if (secrets.length) throw new Error(tr(`contiene un segreto in chiaro (${secrets.join(', ')})`, `contains a plain-text secret (${secrets.join(', ')})`))
         const old = await readDef(ssot)
@@ -2834,18 +2929,19 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
           // Claude non ha cwd: modificando da Claude non lo si perde.
           cwd: t === 'mcp-claude' ? old?.cwd : incoming.cwd,
           claude: t === 'mcp-claude' ? incoming.claude : old?.claude,
-          codex: t === 'mcp-codex' ? incoming.codex : old?.codex
+          codex: t === 'mcp-codex' ? incoming.codex : old?.codex,
+          opencode: t === 'mcp-opencode' ? incoming.opencode : old?.opencode
         })
         await session.stash(ssot)
         await writeDef(ssot, merged)
         this.recordMcp(a.itemKey, t, merged, dflt)
         // Le altre app allineate alla versione precedente ricevono subito quella nuova (come fanno i link per le skill).
         for (const other of c.manifest.mcp[name]?.targets ?? []) {
-          if (other === t) continue
+          if (other === t || !this.hasTarget(c.paths, other)) continue
           const file = targetPath(c.paths, other, name)
           if (dflt === 'off' && other === 'mcp-claude') continue
           const e = await readEntry(other, file, name).catch(() => undefined)
-          if (old && e && viewHash(fromTarget(other, e), other) !== viewHash(withDefault(old, other, dflt), other)) continue
+          if (old && e && !sameEntry(other, e, withDefault(old, other, dflt))) continue
           await session.keepMcpEntry(file, other, name, e)
           await writeEntry(other, file, name, toTarget(other, withDefault(merged, other, dflt)))
           this.recordMcp(a.itemKey, other, merged, dflt)
@@ -2998,6 +3094,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     }
     add(paths.codex.home, false, (f) => f === 'AGENTS.md' || f === 'config.toml')
     add(paths.claude.home, false, (f) => f === 'CLAUDE.md')
+    if (this.hasTarget(paths, 'mcp-opencode')) add(paths.tools!.opencode!, false, (f) => /^opencode\.jsonc?$/.test(f))
     add(path.dirname(paths.claude.stateJson), false, (f) => f === path.basename(paths.claude.stateJson))
   }
 

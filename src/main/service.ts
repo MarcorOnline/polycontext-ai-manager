@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import fsSync, { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { ExtraResult, ExtraTool, ScoutTools, AdoptCandidate, CopilotEvent, CopilotPlanRequest, CopilotSignal, InstallRequest, ScoutRisk, ScoutSkill, SyncApplyResult, SyncPlan, Inventory, McpProfileResult, McpServerDef, ProfileProgress, Rule, ScanPhase, ScanStatus, Settings, SkillUsage, SuggestionsResult } from '@shared/types'
+import type { ExtraResult, ExtraTool, ScoutTools, AdoptCandidate, CopilotEvent, CopilotPlanRequest, CopilotSignal, InstallRequest, ScoutRisk, ScoutSkill, ScoutVerdict, SyncApplyResult, SyncPlan, Inventory, McpProfileResult, McpServerDef, ProfileProgress, Rule, ScanPhase, ScanStatus, Settings, SkillUsage, SuggestionsResult } from '@shared/types'
 import type { ConsoleRequest } from '@shared/console'
 import { CommandConsole } from './console/console'
 import { knownSecrets } from './console/mask'
@@ -291,7 +291,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
     if ((scanChanged || langChanged || (!prev.onboarded && next.onboarded)) && next.onboarded) void this.scanNow()
     else if (prev.scanIntervalMin !== next.scanIntervalMin) this.schedule()
     if (langChanged) void this.sync.refresh()
-    if (prev.ssotPath !== next.ssotPath || prev.sync.watch !== next.sync.watch) {
+    // Nascondere o mostrare OpenCode cambia le destinazioni dell'archivio (engine.hasTarget).
+    if (prev.ssotPath !== next.ssotPath || prev.sync.watch !== next.sync.watch || hiddenChanged) {
       await this.sync.restartWatcher()
       void this.sync.refresh()
     }
@@ -583,6 +584,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
         return this.sync.planRemove(req.keys)
       case 'realign':
         return this.sync.planRealign()
+      case 'target':
+        return this.sync.planTarget(req.key, req.app, req.on)
       case 'uninstall':
         return this.sync.planUninstall(req.requests)
       case 'rules':
@@ -618,7 +621,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
       items.push({
         req: { key, sourcePath: s.dir, targets: r.targets, ...(r.offExcept?.length ? { offExcept: r.offExcept } : {}) },
         from: `${fetched?.source ?? ''}${s.rel !== '.' ? `/${s.rel}` : ''}`,
-        info: { key, title: s.name, verdict: r.verdict, reason: r.reason, risk, riskReasons: reasons, checked: r.verdict === 'recommended' && risk !== 'high' }
+        info: { key, title: s.name, verdict: r.verdict, reason: r.reason, risk, riskReasons: reasons, checked: startsChecked(r.verdict, risk) }
       })
     }
     const plan = await this.sync.planInstall(items)
@@ -912,6 +915,9 @@ const hostOf = (url?: string): string => {
     return url ?? ''
   }
 }
+
+/** Spuntata all'apertura della scheda: solo se è consigliata e il rischio non è alto. */
+export const startsChecked = (verdict: ScoutVerdict | undefined, risk: ScoutRisk): boolean => verdict === 'recommended' && risk !== 'high'
 
 /** Rischio di una skill scaricata: il peggiore fra controlli statici e SkillSpector, con i motivi principali. */
 export function skillRisk(s: ScoutSkill): { risk: ScoutRisk; reasons: string[] } {

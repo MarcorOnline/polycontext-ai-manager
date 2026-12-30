@@ -37,6 +37,20 @@ describe('modifiche puntuali: il resto del file non cambia', () => {
     expect(() => applyDocOps('{"a": 1}', 'json', [{ op: 'push', key: ['a'], value: 1 }])).toThrow(/non è una lista/)
   })
 
+  it('JSON: i commenti accanto alle voci restano con la loro voce', () => {
+    const doc = (...lines: string[]) => ['{', '  "a": {', ...lines.map((l) => `    ${l}`), '  }', '}', ''].join('\n')
+    const set = (text: string) => applyDocOps(text, 'json', [{ op: 'set', key: ['a', 'z'], value: 9 }])
+    const unset = (text: string, k: string) => applyDocOps(text, 'json', [{ op: 'unset', key: ['a', k] }])
+    expect(set(doc('// sopra', '"x": 1 // uno'))).toBe(doc('// sopra', '"x": 1, // uno', '"z": 9'))
+    expect(set(doc('"x": 1, // uno', '// coda'))).toBe(doc('"x": 1, // uno', '"z": 9,', '// coda'))
+    const three = doc('// prima', '"x": 1, // uno', '// seconda', '"y": 2, // due', '// terza', '"w": 3 // tre')
+    expect(unset(three, 'x')).toBe(doc('// prima', '// seconda', '"y": 2, // due', '// terza', '"w": 3 // tre'))
+    expect(unset(three, 'w')).toBe(doc('// prima', '"x": 1, // uno', '// seconda', '"y": 2 // due', '// terza'))
+    expect(unset(doc('// resta', '"x": 1'), 'x')).toBe(doc('// resta'))
+    expect(unset(doc('"x": 1'), 'x')).toBe('{\n  "a": {}\n}\n')
+    expect(unset('{"a":{"x":1,"y":2}}', 'y')).toBe('{"a":{"x":1}}')
+  })
+
   const TOML = ['# config', 'model = "gpt-5"', '', '[mcp_servers.github]', 'command = "npx"', 'args = [', '  "-y",', '  "gh",', ']', '', '# commento per projects', '[projects."C:\\\\x"]', 'trust_level = "trusted"', '', '[[skills.config]]', 'name = "a"', 'enabled = false', ''].join('\n')
 
   it('TOML: chiavi, tabelle nuove e tolte, liste su più righe; niente liste di tabelle né null', () => {

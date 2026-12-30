@@ -126,6 +126,12 @@ export function findOpenCode(env: NodeJS.ProcessEnv): string | undefined {
 }
 
 /**
+ * I file di configurazione nella cartella utente di OpenCode, in ordine di lettura: con lo stesso server in entrambi
+ * vale la voce di opencode.jsonc (verificato con OpenCode 2.5.1 il 30/12/2026).
+ */
+export const openCodeConfigFiles = (dir: string): [string, string] => [path.join(dir, 'opencode.json'), path.join(dir, 'opencode.jsonc')]
+
+/**
  * Unico punto che conosce i percorsi reali per sistema operativo.
  * Restituisce solo candidati esistenti (tranne le home "canoniche", sempre presenti).
  */
@@ -157,7 +163,7 @@ export interface ResolvedPaths {
     codex: string[]
   }
   /**
-   * Altri strumenti di coding installati (sola lettura): presenti solo se esiste la loro cartella.
+   * Altri strumenti di coding installati (sola lettura, tranne i server MCP dell'archivio in OpenCode): presenti solo se esiste la loro cartella.
    * Come CLAUDE_CONFIG_DIR, anche OPENCODE_CONFIG_DIR e COPILOT_HOME descrivono questo processo, non le app: si ignorano.
    */
   tools?: {

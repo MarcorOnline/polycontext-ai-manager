@@ -30,14 +30,14 @@ const manifestHeader = (): string =>
     `# PolyContext: elementi gestiti da questo archivio e dove vengono collegati.
 # Destinazioni skill: claude (~/.claude/skills), agents (~/.agents/skills: Codex e Orca·Codex), codex (~/.codex/skills).
 # Destinazioni istruzioni: codex-agents (~/.codex/AGENTS.md), claude-md (import in ~/.claude/CLAUDE.md).
-# Destinazioni MCP: mcp-claude (~/.claude.json, anche Orca·Claude), mcp-codex (~/.codex/config.toml, anche Orca·Codex).
+# Destinazioni MCP: mcp-claude (~/.claude.json, anche Orca·Claude), mcp-codex (~/.codex/config.toml, anche Orca·Codex), mcp-opencode (~/.config/opencode/opencode.json).
 # default: on (acceso ovunque, se manca) oppure off (acceso solo nei repo elencati in repos.<percorso>.on).
 # repos: eccezioni per repo. on accende un elemento spento di default, off spegne uno acceso.
 `,
     `# PolyContext: items managed by this library and where they are linked.
 # Skill targets: claude (~/.claude/skills), agents (~/.agents/skills: Codex and Orca·Codex), codex (~/.codex/skills).
 # Instructions targets: codex-agents (~/.codex/AGENTS.md), claude-md (import in ~/.claude/CLAUDE.md).
-# MCP targets: mcp-claude (~/.claude.json, also Orca·Claude), mcp-codex (~/.codex/config.toml, also Orca·Codex).
+# MCP targets: mcp-claude (~/.claude.json, also Orca·Claude), mcp-codex (~/.codex/config.toml, also Orca·Codex), mcp-opencode (~/.config/opencode/opencode.json).
 # default: on (on everywhere, if missing) or off (on only in the repos listed in repos.<path>.on).
 # repos: per-repo exceptions. on turns on an item that is off by default, off turns off one that is on.
 `

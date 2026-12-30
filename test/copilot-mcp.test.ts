@@ -109,6 +109,7 @@ beforeAll(async () => {
     propose: async (title, req, requested) => {
       const plan =
         req.kind === 'references' ? await engine.planReferences(req.repo, req.only, req.remove, req.target) :
+        req.kind === 'target' ? await engine.planTarget(req.key, req.app, req.on) :
         req.kind === 'scope' ? await engine.planScope(req.changes) : req.kind === 'adopt' ? await engine.planAdopt(req.requests) : req.kind === 'unmanage'
               ? await engine.planUnmanage(req.keys)
               : req.kind === 'uninstall'

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { actionText, actionVerb, applyLabel, checkGroup, checkHint, defaultChecks, riskyChecked } from '@shared/plans'
 import {
+  presentApps,
   BRIDGE_ROUTES,
   SYNC_TARGET_LABELS,
   type AdoptCandidate,
@@ -111,6 +112,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
   const [error, setError] = useState<string>()
   const [query, setQuery] = useState('')
   const [showIgnored, setShowIgnored] = useState(false)
+  const openCode = !!ctx.inventory && presentApps(ctx.inventory).includes('opencode')
 
   const reloadSide = useCallback(async () => {
     const [l, b] = await Promise.all([window.api.getSyncLog(), window.api.getBackups()])
@@ -316,7 +318,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                       <button
                         className="btn small ghost"
                         disabled={busy}
-                        title={tr("Toglie il server dall'archivio e da Claude, Codex e dai repo, con il backup", 'Removes the server from the library, Claude, Codex and the repos, with a backup')}
+                        title={tr("Toglie il server dall'archivio, da Claude, Codex, OpenCode e dai repo, con il backup", 'Removes the server from the library, Claude, Codex, OpenCode and the repos, with a backup')}
                         onClick={() => void openPlan(window.api.planRemove([i.key]))}
                       >
                         {tr('Rimuovi dalle app…', 'Remove from the apps…')}
@@ -376,8 +378,8 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
         </div>
         <p className="desc">
           {tr(
-            "Ogni elemento viene copiato nell'archivio e le cartelle delle app diventano collegamenti all'archivio. Per i server MCP l'archivio tiene la definizione e PolyContext scrive solo quella voce in ~/.claude.json e ~/.codex/config.toml; i token restano nelle variabili d'ambiente. Quello che viene sostituito va nel backup. Prima vedi l'elenco esatto delle operazioni.",
-            'Each item is copied into the library and the app folders become links to the library. For MCP servers the library keeps the definition and PolyContext writes only that entry in ~/.claude.json and ~/.codex/config.toml; tokens stay in environment variables. Anything replaced goes to the backup. You see the exact list of operations first.'
+            "Ogni elemento viene copiato nell'archivio e le cartelle delle app diventano collegamenti all'archivio. Per i server MCP l'archivio tiene la definizione e PolyContext scrive solo quella voce in ~/.claude.json, ~/.codex/config.toml e, se c'è, nella configurazione di OpenCode; i token restano nelle variabili d'ambiente. Quello che viene sostituito va nel backup. Prima vedi l'elenco esatto delle operazioni.",
+            'Each item is copied into the library and the app folders become links to the library. For MCP servers the library keeps the definition and PolyContext writes only that entry in ~/.claude.json, ~/.codex/config.toml and, if present, the OpenCode configuration; tokens stay in environment variables. Anything replaced goes to the backup. You see the exact list of operations first.'
           )}
         </p>
         <p className="desc">
@@ -471,7 +473,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                       ))}
                     </td>
                     <td>
-                      <TargetPicker kind={c.kind} value={d.targets} onChange={(targets) => upd(c.key, { targets })} />
+                      <TargetPicker kind={c.kind} openCode={openCode} value={d.targets} onChange={(targets) => upd(c.key, { targets })} />
                       {!!c.projects?.length && (
                         <label
                           className="row small"
@@ -482,8 +484,8 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                                   'No user link; in the projects a link to the library, excluded from git. The exceptions stay in the manifest'
                                 )
                               : tr(
-                                  "Niente voce utente in Claude, enabled = false in Codex; l'eccezione accesa resta nel manifest",
-                                  'No user entry in Claude, enabled = false in Codex; the on exception stays in the manifest'
+                                  "Niente voce utente in Claude, enabled = false in Codex; l'eccezione accesa resta nel manifest. OpenCode non applica le eccezioni: lì resta spento",
+                                  'No user entry in Claude, enabled = false in Codex; the on exception stays in the manifest. OpenCode does not apply exceptions: it stays off there'
                                 )
                           }
                         >
@@ -567,7 +569,7 @@ function dedupeReal<T extends { realPath: string; linked: boolean }>(copies: T[]
   return [...copies].sort((a, b) => Number(a.linked) - Number(b.linked))
 }
 
-function TargetPicker({ kind, value, onChange }: { kind: SyncItemKind; value: SyncTargetId[]; onChange: (v: SyncTargetId[]) => void }) {
+function TargetPicker({ kind, openCode, value, onChange }: { kind: SyncItemKind; openCode: boolean; value: SyncTargetId[]; onChange: (v: SyncTargetId[]) => void }) {
   const toggle = (t: SyncTargetId, on: boolean) => onChange(on ? [...value, t] : value.filter((x) => x !== t))
   if (kind === 'mcp') {
     return (
@@ -580,6 +582,12 @@ function TargetPicker({ kind, value, onChange }: { kind: SyncItemKind; value: Sy
           <input type="checkbox" checked={value.includes('mcp-codex')} onChange={(e) => toggle('mcp-codex', e.target.checked)} />
           {tr('Codex e Orca·Codex', 'Codex and Orca·Codex')}
         </label>
+        {openCode && (
+          <label className="row" title={tr('Segue solo il valore generale: le eccezioni per progetto qui non valgono', 'It only follows the general setting: per-project exceptions do not apply here')}>
+            <input type="checkbox" checked={value.includes('mcp-opencode')} onChange={(e) => toggle('mcp-opencode', e.target.checked)} />
+            OpenCode
+          </label>
+        )}
       </div>
     )
   }

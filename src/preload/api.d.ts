@@ -33,6 +33,7 @@ import type {
   SyncPlan,
   ScoutTools,
   SyncStatus,
+  TargetAppId,
   UninstallRequest
 } from '../shared/types'
 import type { ClaudeMcpReport } from '../shared/claudeMcp'
@@ -149,7 +150,7 @@ export interface PolyApi {
   getAdoptCandidates(): Promise<AdoptCandidate[]>
   planAdopt(reqs: AdoptRequest[]): Promise<SyncPlan>
   planShare(app: string, instanceId: string, repo?: string): Promise<SyncPlan>
-  planTarget(key: string, app: 'claude' | 'codex', on: boolean): Promise<SyncPlan>
+  planTarget(key: string, app: TargetAppId, on: boolean): Promise<SyncPlan>
   planReferences(repo: string, remove?: boolean, target?: BridgeTarget, only?: string[], sourceIds?: string[]): Promise<SyncPlan>
   planRealign(): Promise<SyncPlan>
   planUnmanage(keys: string[]): Promise<SyncPlan>

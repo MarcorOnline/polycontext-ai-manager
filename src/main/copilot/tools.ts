@@ -26,6 +26,7 @@ import type {
   SyncPlan,
   SyncStatus,
   SyncTargetId,
+  TargetAppId,
   TokenWeight
 } from '@shared/types'
 import { normalize, readJson, readText } from '../core/fsutil'
@@ -119,7 +120,7 @@ export class WithImages {
 export const FILE_LIMIT = 20_000
 
 const KINDS = ['skill', 'mcp', 'instructions', 'plugin'] as const
-const TARGETS = ['claude', 'agents', 'codex', 'codex-agents', 'claude-md', 'mcp-claude', 'mcp-codex'] as const
+const TARGETS = ['claude', 'agents', 'codex', 'codex-agents', 'claude-md', 'mcp-claude', 'mcp-codex', 'mcp-opencode'] as const
 
 const list = z.array(z.string().min(1)).min(1).max(40)
 const WHEN = z
@@ -434,7 +435,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
         "Elenca skill, server MCP (e connettori di claude.ai), istruzioni e plugin rilevati, con stato (ok, collegato, duplicato, divergente), app che li vedono, livello (macchina, utente, progetto) e peso in token. Filtri facoltativi; 'progetto' tiene solo gli elementi che stanno dentro quel progetto (per ciò che è acceso in un repo usa interruttori_progetto).",
       input: {
         tipo: z.enum(KINDS).optional(),
-        app: z.enum(APPS).optional().describe('claude, codex, orca-claude, orca-codex; opencode, cursor, copilot, antigravity se installati (in sola lettura: PolyContext non ci scrive)'),
+        app: z.enum(APPS).optional().describe('claude, codex, orca-claude, orca-codex; opencode, cursor, copilot, antigravity se installati (in sola lettura, tranne i server MCP dell\'archivio in OpenCode)'),
         progetto: z.string().optional().describe('percorso di un progetto, come in panoramica'),
         stato: z.enum(['ok', 'linked', 'duplicate', 'divergent']).optional().describe('duplicate e divergent senza le segnalazioni che l’utente ha scelto di ignorare'),
         ignorati: z.boolean().optional().describe('solo le segnalazioni ignorate dall’utente, con motivo e data'),
@@ -850,7 +851,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'proponi_interruttori',
       description:
-        "Prepara un piano per accendere o spegnere elementi: in un progetto (eccezione del repo) o come default per tutti. Vale per gli elementi gestiti dall'archivio (skill:, mcp:) e per plugin e skill fuori dall'archivio. Come il pulsante Applica della vista Progetti. Il piano compare nella chat in anteprima e lo applica l'utente.",
+        "Prepara un piano per accendere o spegnere elementi: in un progetto (eccezione del repo) o come default per tutti. Vale per gli elementi gestiti dall'archivio (skill:, mcp:) e per plugin e skill fuori dall'archivio. Per i server MCP OpenCode segue solo il default, non le eccezioni dei progetti. Come il pulsante Applica della vista Progetti. Il piano compare nella chat in anteprima e lo applica l'utente.",
       input: {
         ...planFields,
         modifiche: z
@@ -916,6 +917,20 @@ function baseTools(src: CopilotSource): CopilotTool[] {
       }
     },
     {
+      name: 'proponi_destinazione',
+      description:
+        "Prepara un piano per aggiungere o togliere un'app a un elemento già nell'archivio, come il cerchio della vista Elementi: skill verso claude o codex, server MCP verso claude, codex o opencode (file utente di OpenCode). Se nell'app c'è già una voce diversa il piano si rifiuta: va confrontata in Elementi → Archivio e backup. OpenCode segue solo il valore generale, senza eccezioni per progetto. Lo applica sempre l'utente.",
+      input: {
+        ...planFields,
+        chiave: z.string().describe('skill:<nome> o mcp:<nome> di un elemento gestito, come in stato_sincronizzazione'),
+        app: z.enum(['claude', 'codex', 'opencode']),
+        aggiungi: z.boolean().describe("true aggiunge l'app, false la toglie")
+      },
+      async run(a) {
+        return planReply(await propose(a, { kind: 'target', key: String(a.chiave), app: a.app as TargetAppId, on: a.aggiungi === true }))
+      }
+    },
+    {
       name: 'proponi_fine_gestione',
       description:
         "Prepara un piano per smettere di gestire elementi dell'archivio: ogni destinazione torna una copia normale, l'archivio non li sincronizza più. Non cancella l'elemento dalle app: per togliere un server MCP da tutte le app usa proponi_rimozione.",
@@ -927,7 +942,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'proponi_rimozione',
       description:
-        "Prepara un piano per togliere server MCP dell'archivio da tutte le app: il file dell'archivio e le eccezioni per repo, le voci utente in ~/.claude.json e ~/.codex/config.toml, le voci per progetto in ~/.claude.json e le eccezioni nei .codex/config.toml dei repo, tutto con il backup. Solo server MCP gestiti (chiavi mcp:<nome> di stato_sincronizzazione). Le copie nei profili di Orca e le definizioni locali diverse dall'archivio restano: il piano lo dice negli avvisi. Per smettere di sincronizzarlo lasciandolo nelle app usa proponi_fine_gestione; per non caricarlo in un repo basta spegnerlo (proponi_interruttori).",
+        "Prepara un piano per togliere server MCP dell'archivio da tutte le app: il file dell'archivio e le eccezioni per repo, le voci utente in ~/.claude.json, ~/.codex/config.toml e nella configurazione di OpenCode, le voci per progetto in ~/.claude.json e le eccezioni nei .codex/config.toml dei repo, tutto con il backup. Solo server MCP gestiti (chiavi mcp:<nome> di stato_sincronizzazione). Le copie nei profili di Orca e le definizioni locali diverse dall'archivio restano: il piano lo dice negli avvisi. Per smettere di sincronizzarlo lasciandolo nelle app usa proponi_fine_gestione; per non caricarlo in un repo basta spegnerlo (proponi_interruttori).",
       input: { ...planFields, chiavi: z.array(z.string()).min(1).max(20).describe('chiavi mcp:<nome> di server gestiti, come in stato_sincronizzazione') },
       async run(a) {
         return planReply(await propose(a, { kind: 'remove', keys: a.chiavi as string[] }))

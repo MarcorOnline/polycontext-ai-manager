@@ -1,0 +1,91 @@
+# Changelog
+
+What changes for people using PolyContext, newest first. Cosa cambia per chi usa PolyContext, dalla versione più recente.
+
+## Unreleased
+
+### English
+
+- MCP servers in Poly's library can now go to **OpenCode** too. Use the OpenCode circle in **Items**, or the checkbox when you add a server to the library. You see a preview first, and only that server's entry in your `opencode.json` or `opencode.jsonc` changes: comments and everything else stay.
+- OpenCode follows the general on/off setting only: per-project exceptions do not apply there, and the preview says so. Servers already in your library are not added to OpenCode on their own.
+- Automatic application never adds or changes an MCP server in your apps: those plans always wait for **Apply**. This includes turning a server on or off for every project in Codex and OpenCode.
+- When Poly edits a JSON settings file, comments next to an added or removed entry stay where they belong.
+- The name of the default suggestion rule is now translated in the English interface.
+
+### Italiano
+
+- I server MCP dell'archivio di Poly ora possono andare anche in **OpenCode**. Usa il cerchio di OpenCode in **Elementi**, o la casella quando porti un server nell'archivio. Prima vedi l'anteprima, e cambia solo la voce di quel server in `opencode.json` o `opencode.jsonc`: commenti e tutto il resto rimangono.
+- OpenCode segue solo il valore generale, acceso o spento: lì le eccezioni per progetto non valgono, e l'anteprima lo dice. I server già in archivio non vengono aggiunti a OpenCode da soli.
+- L'applicazione automatica non aggiunge né cambia mai un server MCP nelle app: quei piani aspettano sempre **Applica**. Vale anche quando accendi o spegni un server per tutti i progetti in Codex e OpenCode.
+- Quando Poly modifica un file di impostazioni JSON, i commenti accanto a una voce aggiunta o tolta restano al loro posto.
+- Il nome della regola predefinita dei suggerimenti ora è tradotto nell'interfaccia in inglese.
+
+## 0.29.0
+
+### English
+
+- **Run** under a command block in Poly's chat now runs it right after you confirm, shows the output with recognized secrets masked and sends it to Poly. It uses the folder Poly suggests, and **Stop** is available while it runs.
+- The separate **Console** tab is gone: the chat does the same job.
+- When there is more than one possible fix, Poly shows a card with the options. A chosen plan opens as a preview and still waits for **Apply**.
+- You can ignore a "diverged" or "duplicate" report, giving a reason. It comes back if the item changes, and **Show ignored** lets you restore it.
+- MCP servers with the same name in several files are no longer treated as loaded twice: context weight counts only the definition that wins.
+
+### Italiano
+
+- **Esegui** sotto un blocco di comandi nella chat di Poly lo lancia subito dopo la conferma, mostra l'uscita con i segreti riconosciuti mascherati e la manda a Poly. Usa la cartella proposta da Poly, e durante l'esecuzione c'è **Ferma**.
+- La scheda **Console** non c'è più: fa tutto la chat.
+- Quando gli interventi possibili sono più di uno, Poly mostra una scheda con le opzioni. Un piano scelto si apre in anteprima e aspetta comunque **Applica**.
+- Le segnalazioni «divergente» e «duplicato» si possono ignorare indicando un motivo. Tornano se l'elemento cambia, e da **Mostra ignorati** si ripristinano.
+- I server MCP con lo stesso nome in più file non risultano più caricati due volte: nel peso del contesto conta solo la definizione che prevale.
+
+## 0.28.0
+
+### English
+
+- New **Console** tab: run a PowerShell, cmd, Git Bash, zsh or Bash command, with a confirmation every time, recognized secrets masked, a time limit and a **Stop** button.
+- A `@synced` plugin with the same name as an active marketplace plugin is no longer shown as active or duplicate: it is marked as not loaded, because Claude Code loads the marketplace one.
+- **Run** in the chat now reports the right error code when the last PowerShell command fails, and keeps accented letters in cmd.
+
+### Italiano
+
+- Nuova scheda **Console**: esegue un comando PowerShell, cmd, Git Bash, zsh o Bash, con conferma ogni volta, segreti riconosciuti mascherati, tempo massimo e **Ferma**.
+- Un plugin `@synced` con lo stesso nome di un plugin marketplace attivo non risulta più attivo né duplicato: è segnato come non caricato, perché Claude Code carica quello del marketplace.
+- **Esegui** nella chat ora riporta il codice d'errore giusto quando fallisce l'ultimo comando PowerShell, e in cmd conserva le lettere accentate.
+
+## 0.27.0
+
+### English
+
+- **Probe → MCP servers** shows each server's real state in Claude Code (connected, to approve, to sign in, failing). If checking may start local servers, you are asked first.
+- **Sign in** opens the browser for a server that needs it, without using a terminal.
+- **Approve…** prepares a plan, with diff and backup, for the servers in a project's `.mcp.json`. It is never applied on its own.
+- A server that asks for an OAuth sign-in is reported as "needs sign-in, not measurable" instead of failing.
+- Searching your items also finds claude.ai connectors.
+
+### Italiano
+
+- **Sonda → Server MCP** mostra lo stato vero di ogni server in Claude Code (collegato, da approvare, da autenticare, in errore). Se la verifica può avviare server locali, prima te lo chiede.
+- **Accedi** apre il browser per il server che lo richiede, senza terminale.
+- **Approva…** prepara un piano, con diff e backup, per i server del `.mcp.json` di un progetto. Non si applica mai da solo.
+- Un server che chiede l'accesso OAuth risulta «richiede login, non misurabile» e non più in errore.
+- La ricerca fra gli elementi trova anche i connettori di claude.ai.
+
+## 0.26.0
+
+### English
+
+- MCP server weight is more accurate: what every session loads (names and instructions) is counted apart from the tool schemas, which Claude and Codex load only when needed.
+- Claude token estimates use a factor of 1.6 instead of 1.25.
+- Next to the estimate you see the context **measured** in your recent sessions, split by source.
+- When your agents keep looking for a command or Python package that is missing, the guide's bell offers to install it, from a fixed list and only when you click.
+
+### Italiano
+
+- Il peso dei server MCP è più preciso: ciò che ogni sessione carica (nomi e istruzioni) è contato a parte dagli schemi degli strumenti, che Claude e Codex caricano solo quando servono.
+- La stima dei token di Claude usa un fattore 1,6 al posto di 1,25.
+- Accanto alla stima vedi il contesto **misurato** nelle sessioni recenti, diviso per origine.
+- Se i tuoi agenti cercano spesso un comando o un pacchetto Python che manca, la campanella della guida propone di installarlo, da un elenco chiuso e solo su clic.
+
+## 0.25.0 and earlier
+
+See the [releases page](https://github.com/MarcorOnline/polycontext-ai-manager/releases). Vedi la [pagina delle release](https://github.com/MarcorOnline/polycontext-ai-manager/releases).

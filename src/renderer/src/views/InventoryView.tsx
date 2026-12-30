@@ -1,7 +1,7 @@
 import { NativeAction } from './NativeAction'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { tr } from '@shared/i18n'
-import { APP_LABELS, bridgeAvailable, presentApps, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location } from '@shared/types'
+import { APP_LABELS, bridgeAvailable, presentApps, targetApp, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location } from '@shared/types'
 import type { Ctx } from '../App'
 import { useInventoryPlan } from './useInventoryPlan'
 import { activeText, claudePluginState, claudePluginStates, entityCopies, entityWeight, fmtTokens, instanceWeight, instMap, isLoaded, KIND_LABEL, locMap, mcpSchemas, mcpUseCounts, mcpUseOf, reasonText, relTime, shadowText, skillUseCounts, STATUS_LABEL, toolSearchMode, usageName } from '../lib/model'
@@ -61,7 +61,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
     if (managedOnly && !item) return false
     if (kind && e.kind !== kind) return false
     if (status && (status === IGNORED ? !e.ignored : e.status !== status || e.ignored)) return false
-    if (app && !e.apps.includes(app) && !item?.destinations?.some(t => (t === 'claude' || t === 'mcp-claude' ? 'claude' : 'codex') === app)) return false
+    if (app && !e.apps.includes(app) && !item?.destinations?.some(t => targetApp(t) === app)) return false
     if (spreadOnly) {
       if (!isSpread(e, insts, locs)) return false
     } else if (level && !(item && level === 'user') && !levelsOf(e).has(level)) return false
@@ -195,7 +195,8 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
             const reach = enabled
               ? except.length ? tr(`Tutti tranne ${except.length}`, `All but ${except.length}`) : tr('Tutti', 'All')
               : except.length ? tr(`Solo ${except.length}`, `Only ${except.length}`) : tr('Nessuno', 'None')
-            const exceptText = except.length ? (enabled ? tr('Spento in: ', 'Off in: ') : tr('Acceso in: ', 'On in: ')) + except.join(', ') : ''
+            const exceptText = except.length ? (enabled ? tr('Spento in: ', 'Off in: ') : tr('Acceso in: ', 'On in: ')) + except.join(', ')
+              + (apps.includes('opencode') && item?.destinations?.includes('mcp-opencode') ? tr('. OpenCode non applica le eccezioni per progetto.', '. OpenCode does not apply per-project exceptions.') : '') : ''
             const present = presentIn(e, insts, locs)
             const scope = (on: boolean, app?: 'claude' | 'codex') => action.preview(() =>
               window.api.planScope((item || app ? [app] : (['claude', 'codex'] as const).filter(a => user.some(i => locs.get(i.locationId)?.consumers.includes(a))))
@@ -239,8 +240,8 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                     if (locked && a === 'claude' && !shadow) {
                       const msg = tr('Sorgente gestita su claude.ai', 'Source managed on claude.ai') + ' · ' + (active ? tr('attiva', 'active') : tr('spenta', 'off'))
                       cell = <span className={active ? 'check' : 'muted'} role="img" aria-label={label + msg} title={msg}><SetIcon icon="lock" /></span>
-                    } else if (item && (a === 'claude' || a === 'codex')) {
-                      const on = !!item.destinations?.some(t => (t === 'claude' || t === 'mcp-claude' ? 'claude' : 'codex') === a)
+                    } else if (item && (a === 'claude' || a === 'codex' || (a === 'opencode' && item.kind === 'mcp'))) {
+                      const on = !!item.destinations?.some(t => targetApp(t) === a)
                       cell = control(on, on ? tr('Rimuovi destinazione', 'Remove destination') : tr('Aggiungi destinazione', 'Add destination'),
                         () => action.preview(() => window.api.planTarget(item.key, a, !on)))
                     } else if (skills.length && (a === 'codex' || a === 'opencode') && bridgeAvailable(a, ctx.settings.hiddenTools)) {

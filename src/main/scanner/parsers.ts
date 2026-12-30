@@ -97,16 +97,18 @@ export function parseClaudeMcpMap(json: unknown, vars: Record<string, string> = 
 // ---------------- Codex: config.toml ----------------
 
 /**
- * OpenCode, `opencode.json(c)`: `mcp.<nome>` (forma 1, `enabled: false`) o `mcp.servers.<nome>` (forma 2, `disabled: true`).
+ * OpenCode, `opencode.json(c)`: `mcp.<nome>` (forma 1, `enabled: false`) o `mcp.servers.<nome>` (forma 2, `disabled: true`),
+ * anche insieme nello stesso file: con lo stesso nome vince la forma 2 (verificato con OpenCode 2.5.1 il 30/12/2026).
  * `type: local` con `command` array ed `environment`; `type: remote` con `url` e `headers`.
  */
 export function parseOpenCodeMcp(json: unknown): ParsedMcp[] {
   const mcp = json && typeof json === 'object' ? (json as Record<string, unknown>).mcp : undefined
   if (!mcp || typeof mcp !== 'object') return []
   const m = mcp as Record<string, unknown>
-  const map = (m.servers && typeof m.servers === 'object' ? m.servers : m) as Record<string, unknown>
+  const { servers, ...flat } = m
+  const nested = (servers && typeof servers === 'object' ? servers : {}) as Record<string, unknown>
   const out: ParsedMcp[] = []
-  for (const [name, v] of Object.entries(map)) {
+  for (const [name, v] of Object.entries({ ...flat, ...nested })) {
     if (!v || typeof v !== 'object') continue
     const e = v as Record<string, unknown>
     const cmd = Array.isArray(e.command) ? e.command.map(String) : typeof e.command === 'string' ? [e.command] : []
@@ -115,7 +117,7 @@ export function parseOpenCodeMcp(json: unknown): ParsedMcp[] {
     const def: McpServerDef = url && e.type !== 'local'
       ? { name, transport: 'http', url, headers: strRecord(e.headers) }
       : { name, transport: 'stdio', command: cmd[0], args: cmd.length > 1 ? cmd.slice(1) : undefined, env: strRecord(e.environment ?? e.env) }
-    const disabled = e.disabled === true || e.enabled === false
+    const disabled = name in nested ? e.disabled === true : e.enabled === false
     out.push({ name, def, enabled: !disabled, disabledReason: disabled ? tr('spento nella config di OpenCode', 'disabled in the OpenCode config') : undefined })
   }
   return out

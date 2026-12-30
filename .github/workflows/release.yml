@@ -64,6 +64,9 @@ jobs:
     needs: [version, windows, mac]
     runs-on: ubuntu-latest
     steps:
+      # Solo CHANGELOG.md (i file della radice ci sono sempre) e lo script che ne estrae la sezione.
+      - uses: actions/checkout@v7
+        with: { sparse-checkout: scripts }
       - uses: actions/download-artifact@v8
         with: { path: files, merge-multiple: true }
       - name: Pubblica la release
@@ -72,5 +75,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
+          # La sezione della versione sta sopra le note generate, che portano il link al confronto completo.
+          notes=()
+          if node scripts/release-notes.mjs "$TAG" > notes.md; then
+            notes=(--notes-file notes.md)
+          else
+            echo "::warning::CHANGELOG.md non ha la sezione ${TAG#v}: la release esce con le sole note generate."
+          fi
           gh release create "$TAG" files/* \
-            --target "$GITHUB_SHA" --title "PolyContext ${TAG#v}" --generate-notes --latest
+            --target "$GITHUB_SHA" --title "PolyContext ${TAG#v}" --generate-notes "${notes[@]}" --latest

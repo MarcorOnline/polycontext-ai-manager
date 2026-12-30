@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import {
+  TARGET_APP_NAMES,
   APP_LABELS,
   presentApps,
   CODEX_BUNDLED_KEY,
@@ -88,10 +89,10 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
               <p>{tip.reason}</p>
               <h4>{tr('Cosa cambia', 'What changes')}</h4>
               {tip.effects.map((effect) => {
-                const tokens = saved?.[effect.app] ?? 0
+                const tokens = effect.app === 'opencode' ? 0 : (saved?.[effect.app] ?? 0)
                 return (
                   <p key={effect.app}>
-                    <b>{effect.app === 'claude' ? 'Claude' : 'Codex'}</b> · {effect.ok
+                    <b>{TARGET_APP_NAMES[effect.app]}</b> · {effect.ok
                       ? tip.key === CODEX_BUNDLED_KEY ? tr('Le skill vengono disattivate', 'Bundled skills disabled')
                         : tip.action === 'on' ? tr('Elemento attivato', 'Item enabled') : tr('Elemento disattivato', 'Item disabled')
                       : effect.detail}
@@ -441,13 +442,13 @@ function SuggestionsPanel({ ctx, inv, repo, all, sugg, reload }: { ctx: Ctx; inv
                 <td className="small">
                   {s.reason}
                   <div className="muted">
-                    {tr('regola', 'rule')}: {s.rule}
+                    {tr('regola', 'rule')}: {rules.builtin ? tr('Skill mai usate', 'Skills never used') : s.rule}
                   </div>
                 </td>
                 <td className="small">
                   {s.effects.map((e) => (
                     <span key={e.app} className={`status ${e.ok ? 'ok' : 'warn'}`} title={e.detail}>
-                      {e.app === 'claude' ? 'Claude' : 'Codex'}:{' '}
+                      {TARGET_APP_NAMES[e.app]}:{' '}
                       {e.ok ? (s.action === 'on' ? tr('si accende', 'turns on') : tr('si spegne', 'turns off')) : tr('resta com’è', 'unchanged')}
                     </span>
                   ))}
@@ -1095,7 +1096,7 @@ function RepoSwitches({ repo }: { repo: string }) {
               <td className="small">
                 {i.apps.map((a) => (
                   <span key={a.app} className={`status ${APP_STATE[a.state].cls}`} title={a.detail}>
-                    {a.app === 'claude' ? 'Claude' : 'Codex'}: {i.kind === 'plugin' && a.state === 'ok' && a.detail ? a.detail : APP_STATE[a.state].label}
+                    {TARGET_APP_NAMES[a.app]}: {i.kind === 'plugin' && a.state === 'ok' && a.detail ? a.detail : APP_STATE[a.state].label}
                   </span>
                 ))}
                 {i.apps

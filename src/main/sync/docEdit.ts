@@ -2,7 +2,7 @@ import { parse as parseJsonc, parseTree, findNodeAtLocation, getNodeValue, type 
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
 import YAML from 'yaml'
 import { tr } from '@shared/i18n'
-import { HEADER, headerKeys } from './mcp'
+import { HEADER, headerKeys } from './tomlKeys'
 
 /**
  * Modifiche puntuali a file di configurazione (JSON, TOML, YAML, frontmatter di Markdown) che lasciano intatti
@@ -238,22 +238,38 @@ function jsonTree(text: string): JsonNode | undefined {
   return root
 }
 
+/** Dopo pos: la virgola, se c'è, saltando spazi e commenti (-1 se prima viene altro). */
+function commaAfter(text: string, pos: number): number {
+  const m = /^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*,/.exec(text.slice(pos))
+  return m ? pos + m[0].length - 1 : -1
+}
+
+/** Il resto della riga da pos, se ha solo un commento o niente: restituisce la posizione dell'a capo (-1 altrimenti). */
+function restOfLine(text: string, pos: number): number {
+  const m = /^[ \t]*(?:\/\/[^\r\n]*|\/\*(?:(?!\*\/)[^\r\n])*\*\/[ \t]*)?(?=\r?\n)/.exec(text.slice(pos))
+  return m ? pos + m[0].length : -1
+}
+
 /** Toglie il figlio i (proprietà o elemento) di un oggetto o di una lista, con la virgola e la riga che occupava. */
 function removeChild(text: string, parent: JsonNode, i: number): string {
   const kids = parent.children!
   const node = kids[i]
-  if (kids.length === 1) return text.slice(0, parent.offset + 1) + text.slice(parent.offset + parent.length - 1)
-  if (i < kids.length - 1) {
-    const next = kids[i + 1]
-    const ls = lineStart(text, node.offset)
-    // Su righe proprie: si tolgono le sue righe intere (i commenti delle righe dopo restano).
-    let after = node.offset + node.length
-    while (text[after] === ' ' || text[after] === '\t') after++
-    if (text[after] === ',') after++
-    while (text[after] === ' ' || text[after] === '\t') after++
-    if (!text.slice(ls, node.offset).trim() && (text[after] === '\n' || text[after] === '\r') && after < next.offset) return text.slice(0, ls) + text.slice(text.indexOf('\n', after) + 1)
-    return text.slice(0, node.offset) + text.slice(next.offset)
+  const start = parent.offset + 1
+  const close = parent.offset + parent.length - 1
+  const last = i === kids.length - 1
+  const comma = commaAfter(text, node.offset + node.length)
+  const ls = lineStart(text, node.offset)
+  const eol = restOfLine(text, comma < 0 ? node.offset + node.length : comma + 1)
+  // Su righe proprie: si tolgono solo le sue righe intere, i commenti attorno restano.
+  if (ls >= start && !text.slice(ls, node.offset).trim() && eol >= 0 && eol < (last ? close : kids[i + 1].offset)) {
+    const after = text.indexOf('\n', eol) + 1
+    if (kids.length === 1 && !(text.slice(start, ls) + text.slice(after, close)).trim()) return text.slice(0, start) + text.slice(close)
+    // Era l'ultimo, senza virgola finale: quella del precedente non serve più.
+    const drop = last && i > 0 && comma < 0 ? commaAfter(text, kids[i - 1].offset + kids[i - 1].length) : -1
+    return (drop < 0 ? text.slice(0, ls) : text.slice(0, drop) + text.slice(drop + 1, ls)) + text.slice(after)
   }
+  if (kids.length === 1) return text.slice(0, start) + text.slice(close)
+  if (!last) return text.slice(0, node.offset) + text.slice(kids[i + 1].offset)
   const prev = kids[i - 1]
   return text.slice(0, prev.offset + prev.length) + text.slice(node.offset + node.length)
 }
@@ -263,20 +279,33 @@ function appendChild(text: string, parent: JsonNode, render: (indent: string) =>
   const eol = eolOf(text)
   const unit = jsonUnit(text)
   const kids = parent.children ?? []
+  const start = parent.offset + 1
+  const close = parent.offset + parent.length - 1
   if (!kids.length) {
     const indent = indentAt(text, parent.offset)
     const inner = indent + unit
-    return text.slice(0, parent.offset + 1) + eol + inner + render(inner) + eol + indent + text.slice(parent.offset + parent.length - 1)
+    // Un oggetto vuoto può contenere commenti: restano, prima della voce nuova.
+    const kept = text.slice(start, close).trimEnd()
+    return text.slice(0, start) + kept + eol + inner + render(inner) + eol + indent + text.slice(close)
   }
   const first = kids[0]
   const last = kids[kids.length - 1]
-  const lead = text.slice(parent.offset + 1, first.offset)
+  const lead = text.slice(start, first.offset)
   const multiline = /\n/.test(lead)
   const indent = multiline ? indentAt(text, first.offset) : ''
+  const at = last.offset + last.length
+  if (multiline) {
+    // Dopo la riga dell'ultimo, così il commento che ha accanto resta suo. Una virgola finale resta finale.
+    const comma = commaAfter(text, at)
+    const end = restOfLine(text, comma < 0 ? at : comma + 1)
+    if (end >= 0 && end < close) {
+      const head = comma < 0 ? text.slice(0, at) + ',' + text.slice(at, end) : text.slice(0, end)
+      return head + eol + indent + render(indent) + (comma < 0 ? '' : ',') + text.slice(end)
+    }
+  }
   // Su una riga: lo spazio dopo la virgola come fra i primi due, o come nel resto (niente spazi: JSON compatto).
   const spaced = kids.length > 1 ? /,\s/.test(text.slice(first.offset + first.length, kids[1].offset)) : /\s/.test(text.slice(parent.offset, parent.offset + parent.length))
   const sep = multiline ? eol + indent : spaced ? ' ' : ''
-  const at = last.offset + last.length
   return text.slice(0, at) + ',' + sep + render(multiline ? indent : indentAt(text, first.offset)) + text.slice(at)
 }
 

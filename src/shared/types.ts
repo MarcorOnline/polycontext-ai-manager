@@ -10,7 +10,8 @@ export const BRIDGE_ROUTES = {
 export type BridgeTarget = keyof typeof BRIDGE_ROUTES
 export type AppId = 'claude' | 'codex' | 'orca-claude' | 'orca-codex' | ToolAppId
 /**
- * Strumenti aggiuntivi con home in sola lettura. Poly Bridge può collegare skill OpenCode di progetto.
+ * Strumenti aggiuntivi con home in sola lettura, tranne i server MCP dell'archivio in OpenCode (destinazione mcp-opencode).
+ * Poly Bridge può collegare skill OpenCode di progetto.
  * Compaiono solo se installati (cartella di configurazione presente).
  */
 export type ToolAppId = 'opencode' | 'cursor' | 'copilot' | 'antigravity'
@@ -324,7 +325,7 @@ export interface RulesInfo {
 }
 
 export interface SuggestionEffect {
-  app: 'claude' | 'codex'
+  app: TargetAppId
   /** false: in questa app l'elemento resta com'è (nessun interruttore per repo). */
   ok: boolean
   detail: string
@@ -523,7 +524,7 @@ export interface SyncSettings {
 export type SkillTargetId = 'claude' | 'agents' | 'codex'
 export type InstructionsTargetId = 'codex-agents' | 'claude-md'
 /** Server MCP: una voce dentro il file di configurazione dell'app, non un collegamento. */
-export type McpTargetId = 'mcp-claude' | 'mcp-codex'
+export type McpTargetId = 'mcp-claude' | 'mcp-codex' | 'mcp-opencode'
 export type SyncTargetId = SkillTargetId | InstructionsTargetId | McpTargetId
 
 export const SYNC_TARGET_LABELS: Record<SyncTargetId, string> = {
@@ -533,7 +534,8 @@ export const SYNC_TARGET_LABELS: Record<SyncTargetId, string> = {
   'codex-agents': 'Codex · ~/.codex/AGENTS.md',
   'claude-md': 'Claude · ~/.claude/CLAUDE.md (import)',
   'mcp-claude': 'Claude · ~/.claude.json',
-  'mcp-codex': 'Codex · ~/.codex/config.toml'
+  'mcp-codex': 'Codex · ~/.codex/config.toml',
+  'mcp-opencode': 'OpenCode · ~/.config/opencode'
 }
 
 export type LinkMode = 'junction' | 'symlink' | 'hardlink' | 'copy' | 'import'
@@ -862,8 +864,14 @@ export const CODEX_BUNDLED_KEY = 'codex:bundled-skills'
 
 export type ScopeAppId = 'claude' | 'codex'
 
+/** App con un server dell'archivio: OpenCode segue solo il valore generale, senza eccezioni per progetto. */
+export type TargetAppId = ScopeAppId | 'opencode'
+export const TARGET_APP_NAMES: Record<TargetAppId, string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' }
+/** L'app a cui porta una destinazione dell'archivio. */
+export const targetApp = (t: SyncTargetId): TargetAppId => t === 'mcp-opencode' ? 'opencode' : t === 'claude' || t === 'claude-md' || t === 'mcp-claude' ? 'claude' : 'codex'
+
 export interface RepoScopeApp {
-  app: ScopeAppId
+  app: TargetAppId
   /** ok: lo stato reale corrisponde; align: c'è da scrivere; unsupported: l'app non ha un interruttore; conflict: c'è qualcosa di non gestito. */
   state: 'ok' | 'align' | 'unsupported' | 'conflict'
   detail?: string
@@ -1055,6 +1063,8 @@ export type CopilotPlanRequest =
   | { kind: 'unmanage'; keys: string[] }
   | { kind: 'remove'; keys: string[] }
   | { kind: 'realign' }
+  /** Aggiunge o toglie un'app a un elemento già in archivio (il cerchio in Elementi). */
+  | { kind: 'target'; key: string; app: TargetAppId; on: boolean }
   | { kind: 'uninstall'; requests: UninstallRequest[] }
   | { kind: 'rules'; change: RulesChange }
   | { kind: 'install'; requests: InstallRequest[] }

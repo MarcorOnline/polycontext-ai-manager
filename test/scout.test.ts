@@ -10,7 +10,7 @@ import { checkSkill } from '../src/main/scout/checks'
 import { similarSkills } from '../src/main/scout/overlap'
 import { parseSource, Scout } from '../src/main/scout/scout'
 import { extractTarGz } from '../src/main/scout/tar'
-import { skillRisk } from '../src/main/service'
+import { skillRisk, startsChecked } from '../src/main/service'
 import { SyncEngine, type InstallItem } from '../src/main/sync/engine'
 import { inspect, pointsTo } from '../src/main/sync/fsops'
 import { loadManifest } from '../src/main/sync/store'
@@ -227,6 +227,7 @@ describe('somiglianze e rischio', () => {
 
   it('il rischio è il peggiore fra controlli statici e SkillSpector', () => {
     const base = { id: 'a:x', name: 'x', dir: '', rel: '.', files: 1, bytes: 1, scripts: [], weight: { openai: 1, claude: 1, claudeExact: false }, onDemandWeight: { openai: 1, claude: 1, claudeExact: false }, findings: [], risk: 'low' as const }
+    expect([startsChecked('recommended', 'medium'), startsChecked('recommended', 'high'), startsChecked('doubtful', 'low'), startsChecked(undefined, 'low')]).toEqual([true, false, false, false])
     expect(skillRisk(base)).toEqual({ risk: 'low', reasons: [] })
     const sp = skillRisk({ ...base, spector: { at: '', score: 72, band: 'HIGH', verdict: 'DO_NOT_INSTALL', llm: true, issues: [] } })
     expect(sp.risk).toBe('high')
@@ -270,7 +271,7 @@ describe('installazione', () => {
   })
   afterAll(() => engine?.dispose())
 
-  // Come il service: rischio dall'app, spunta di partenza solo per le consigliate senza rischio alto.
+  // Come il service: rischio e spunta di partenza li decide l'app.
   async function plan(reqs: { id: string; verdict: 'recommended' | 'doubtful' | 'discouraged'; offExcept?: string[] }[]) {
     const items: InstallItem[] = []
     for (const r of reqs) {
@@ -279,7 +280,7 @@ describe('installazione', () => {
       items.push({
         req: { key: `skill:${s.name}`, sourcePath: s.dir, targets: ['claude', 'agents'], ...(r.offExcept ? { offExcept: r.offExcept } : {}) },
         from: `github.com/acme/skills/${s.rel}`,
-        info: { key: `skill:${s.name}`, title: s.name, verdict: r.verdict, reason: 'perché', risk, riskReasons: reasons, checked: r.verdict === 'recommended' && risk !== 'high' }
+        info: { key: `skill:${s.name}`, title: s.name, verdict: r.verdict, reason: 'perché', risk, riskReasons: reasons, checked: startsChecked(r.verdict, risk) }
       })
     }
     return engine.planInstall(items)

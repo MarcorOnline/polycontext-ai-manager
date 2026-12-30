@@ -338,7 +338,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
           const tokens = (list: Package[]) => list.reduce((sum, p) => sum + (tokensFor(p.entries[0]?.weight, app)?.n ?? 0), 0).toLocaleString()
           return <section key={app} className={'inv-agent ' + app} aria-label={APP_LABELS[app]}>
             <header><h3>{label(app)}</h3>
-              {app !== 'claude' && app !== 'codex' && <i title={app === 'opencode' ? tr('Per collegare skill alla repo usa Poly Bridge', 'Use Poly Bridge to link skills in this repo') : tr('Sola lettura', 'Read-only')}><SetIcon icon="lock" /></i>}
+              {app !== 'claude' && app !== 'codex' && <i title={app === 'opencode' ? tr('Per collegare skill alla repo usa Poly Bridge. I server MCP dell’archivio si portano qui da Elementi.', 'Use Poly Bridge to link skills in this repo. Library MCP servers are added here from Items.') : tr('Sola lettura', 'Read-only')}><SetIcon icon="lock" /></i>}
               <span title={tr('Elementi nella colonna', 'Items in this column')}>{packages.length}</span>
             </header>
             <AgentBudget ctx={ctx} inv={inv} repo={repo} budget={budget} max={maxTokens} />

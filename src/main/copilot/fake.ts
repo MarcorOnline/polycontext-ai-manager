@@ -189,14 +189,14 @@ const fakeQuery = (addPlan?: AddPlan, askSetup?: AskSetup, addChoice?: AddChoice
       // Uno screenshot incollato: il finto risponde e basta, senza piano.
       const output = said.includes(OUTPUT_NOTE())
       if (output || (Array.isArray(content) && content.some((c) => c.type === 'image'))) {
-        yield { type: 'system', subtype: 'init', session_id: session, model: 'claude-opus-5-5' } as unknown as SDKMessage
+        yield { type: 'system', subtype: 'init', session_id: session, model: 'claude-opus-5-6' } as unknown as SDKMessage
         await wait(150)
         yield { type: 'assistant', uuid: 'i1', parent_tool_use_id: null, message: { id: 'mi', content: [{ type: 'text', text: output ? 'La cartella occupa circa **1,8 MiB**.' : IMAGE_ANSWER }] } } as unknown as SDKMessage
         yield { type: 'result', subtype: 'success' } as unknown as SDKMessage
         continue
       }
       if (/due versioni di pdf|two versions of pdf/i.test(said)) {
-        yield { type: 'system', subtype: 'init', session_id: session, model: 'claude-opus-5-5' } as unknown as SDKMessage
+        yield { type: 'system', subtype: 'init', session_id: session, model: 'claude-opus-5-6' } as unknown as SDKMessage
         await wait(150)
         yield { type: 'assistant', uuid: 'c1', parent_tool_use_id: null, message: { id: 'mc1', content: [{ type: 'tool_use', id: 'tool-c', name: 'mcp__polycontext__proponi_scelta', input: { domanda: CHOICE_QUESTION } }] } } as unknown as SDKMessage
         addChoice?.(CHOICE_QUESTION, CHOICE_OPTIONS)
@@ -220,7 +220,7 @@ const fakeQuery = (addPlan?: AddPlan, askSetup?: AskSetup, addChoice?: AddChoice
               : [PLAN_TITLE, PLAN_REQUEST, fakePlan, ANSWER, 'proponi_interruttori']
       if (scout) askSetup?.('skillspector')
       if (scout && /instagram\.com|tiktok\.com|youtu/.test(said)) askSetup?.('whisper')
-      yield { type: 'system', subtype: 'init', session_id: session, model: 'claude-opus-5-5' } as unknown as SDKMessage
+      yield { type: 'system', subtype: 'init', session_id: session, model: 'claude-opus-5-6' } as unknown as SDKMessage
       yield {
         type: 'assistant',
         uuid: 'a1',
@@ -256,9 +256,9 @@ const fakeQuery = (addPlan?: AddPlan, askSetup?: AskSetup, addChoice?: AddChoice
   return Object.assign(it, {
     initializationResult: async () => ({}),
     supportedModels: async () => [
-      { value: 'claude-opus-5-5', displayName: 'Opus 5.5', description: '', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { value: 'claude-opus-5-6', displayName: 'Opus 5.6', description: '', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
       { value: 'claude-fable-5-2', displayName: 'Fable 5.2', description: '', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
-      { value: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5', description: '', supportedEffortLevels: ['low', 'medium', 'high'] }
+      { value: 'claude-sonnet-5-6', displayName: 'Sonnet 5.6', description: '', supportedEffortLevels: ['low', 'medium', 'high'] }
     ],
     getContextUsage: async () => ({ totalTokens: 18_400, rawMaxTokens: 200_000, percentage: 9.2 }),
     interrupt: async () => undefined,

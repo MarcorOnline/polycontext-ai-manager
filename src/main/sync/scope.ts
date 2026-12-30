@@ -22,6 +22,7 @@ import type { Manifest } from './store'
  * - MCP spento di default, acceso nel repo: Claude projects.<repo>.mcpServers in ~/.claude.json,
  *   Codex enabled = true in .codex/config.toml del repo (che deve essere fidato);
  * - MCP acceso di default, spento nel repo: Claude disabledMcpServers, Codex enabled = false.
+ * OpenCode segue solo il valore generale: nei suoi file di progetto non si scrive.
  */
 
 type Json = Record<string, unknown>
@@ -32,6 +33,8 @@ export interface ScopeCtx {
   paths: ResolvedPaths
   /** Percorso abbreviato per i testi (~/…). */
   short: (p: string) => string
+  /** OpenCode è fra le destinazioni disponibili (installato e non nascosto). */
+  openCode?: boolean
   /** Definizioni MCP non ancora nell'archivio (adozione in corso): valgono al posto del file. */
   defs?: Map<string, McpDef>
   /** Copie di skill che lo stesso piano sposta nel backup (adozione in corso): contano come già tolte. */
@@ -113,9 +116,15 @@ export function isActive(m: Manifest, key: string, repo: string): boolean {
   return o ? o === 'on' : itemDefault(m, key) === 'on'
 }
 
-/** Definizione da scrivere nella configurazione utente: Codex spegne con enabled = false, Claude non la riceve affatto. */
+/** Definizione da scrivere nella configurazione utente: Codex spegne con enabled = false, OpenCode con disabled, Claude non la riceve affatto. */
 export function withDefault(def: McpDef, t: McpTargetId, dflt: ItemDefault | undefined): McpDef {
-  if (t !== 'mcp-codex' || !dflt) return def
+  if (t === 'mcp-claude' || !dflt) return def
+  if (t === 'mcp-opencode') {
+    const opencode = { ...(def.opencode ?? {}) }
+    delete opencode.disabled
+    if (dflt === 'off') opencode.disabled = true
+    return normalizeDef({ ...def, opencode })
+  }
   const codex = { ...(def.codex ?? {}) }
   delete codex.enabled
   if (dflt === 'off') codex.enabled = false
@@ -353,6 +362,15 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest):
       }
       apps.push(st)
     }
+    if (e.targets.includes('mcp-opencode') && c.openCode && ov && ov !== dflt)
+      apps.push({
+        app: 'opencode',
+        state: 'unsupported',
+        detail:
+          dflt === 'on'
+            ? tr('OpenCode non applica le eccezioni per progetto: qui resta acceso', 'OpenCode does not apply per-project exceptions: it stays on here')
+            : tr('OpenCode non applica le eccezioni per progetto: qui resta spento', 'OpenCode does not apply per-project exceptions: it stays off here')
+      })
     items.push({ key, kind: 'mcp', name, default: dflt, override: ov, active, apps })
   }
 

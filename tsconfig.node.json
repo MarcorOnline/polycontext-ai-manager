@@ -5,5 +5,6 @@
     "types": ["node"], "lib": ["ES2023"], "noEmit": true,
     "paths": { "@shared/*": ["./src/shared/*"] }
   },
-  "include": ["electron.vite.config.ts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*", "test/**/*", "scripts/**/*"]
+  "include": ["electron.vite.config.ts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*", "test/**/*", "scripts/**/*"],
+  "exclude": ["test/ui"]
 }
