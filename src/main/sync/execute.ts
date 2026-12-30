@@ -1,0 +1,413 @@
+// Esecuzione di una singola operazione di un piano: controllo che nulla sia cambiato dopo l'anteprima (isStale), backup e scrittura.
+// L'ordine delle operazioni, il manifest e il commit restano in engine.ts (executeRecord).
+import { applyHooks, hookRepo } from './bridgeHooks'
+import { applyReference, replaceReference } from './skillReferences'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import type { ItemDefault, LinkMode, McpTargetId, SyncAction, SyncItemKind, SyncTargetId } from '@shared/types'
+import { tr } from '@shared/i18n'
+import { exists, expandHome, isDir, readText } from '../core/fsutil'
+import { copyItem, fingerprint, inspect, isHardlinkOf, itemHash, linkDir, linkFile, move, pointsTo, removeLink, samePath } from './fsops'
+import {
+  defHash,
+  entryFp,
+  fromTarget,
+  literalSecrets,
+  mcpFile,
+  normalizeDef,
+  openCodeOnly,
+  readDef,
+  readEntry,
+  readJsonPath,
+  readTomlTable,
+  sameEntry,
+  toTarget,
+  viewFor,
+  viewHash,
+  writeDef,
+  writeEntry,
+  writeJsonPath,
+  writeTomlTable,
+  type McpDef
+} from './mcp'
+import { executeFileEdit, fileEditFp, restoreDocText, restoreDocValue } from './configEdit'
+import { setExcluded } from './repo'
+import { claudeInstallations } from './plugins'
+import { withDefault, type RepoEdit } from './scope'
+import { readSkillToggle, writeSkillToggle } from './userDefaults'
+import { BackupSession, MANIFEST_FILE, readBackup, type StateFile } from './store'
+import { INSTR_FILE, parseKey, targetPath, openCodeOnlyText, hasTarget, noOpenCode, importRef, type SyncEngineOptions, type Ctx } from './context'
+import { mcpSources } from './candidates'
+import { editFp, type Internal } from './plan'
+import { checkReferenceRepo } from './planBridge'
+import { sameInstall } from './planRemove'
+
+interface ExecEnv {
+  opts: Pick<SyncEngineOptions, 'userData' | 'runClaude'>
+  state: StateFile
+  backupsRoot: string
+}
+
+export async function isStale(c: Ctx, a: SyncAction, int: Internal): Promise<string | undefined> {
+  if (int.fileEdit) return (await fileEditFp(int.fileEdit)) !== int.fileEdit.fp ? tr('il file è cambiato dopo l’anteprima', 'the file changed after the preview') : undefined
+  if (int.uninstall) {
+    const now = await claudeInstallations(c.paths).catch(() => undefined)
+    if (!now) return tr('installed_plugins.json non è più leggibile', 'installed_plugins.json is no longer readable')
+    return now.some((i) => sameInstall(i, int.uninstall!.inst)) ? undefined : tr('il plugin non è più installato in quello scope', 'the plugin is no longer installed in that scope')
+  }
+  if (int.manifestFp !== undefined && (!samePath(a.path, path.join(c.root, MANIFEST_FILE)) || await fingerprint(a.path) !== int.manifestFp))
+    return tr('l’archivio è cambiato dopo l’anteprima', 'the library changed after the preview')
+  if (int.edit) return (await editFp(int.edit)) !== int.editFp ? tr('il valore è cambiato dopo l’anteprima', 'the value changed after the preview') : undefined
+  if (int.mcpSrc) {
+    const name = parseKey(a.itemKey).name
+    const src = (await mcpSources(c)).get(name)?.find((s) => s.copy.realPath === int.mcpSrc!.realPath)
+    if (!src || defHash(src.def) !== int.mcpSrc.hash) return tr('la definizione sorgente è cambiata dopo l’anteprima', 'the source definition changed after the preview')
+    return undefined
+  }
+  if (int.mcp) {
+    if (!hasTarget(c, int.mcp.t)) return noOpenCode(int.mcp.name)
+    if (int.mcp.t === 'mcp-opencode' && a.op !== 'restore' && !samePath(a.path, targetPath(c.paths, int.mcp.t, int.mcp.name)))
+      return tr('OpenCode ora usa un altro file per questo server', 'OpenCode now uses another file for this server')
+    const cur = await readEntry(int.mcp.t, a.path, int.mcp.name).catch(() => undefined)
+    return entryFp(cur) !== int.fp ? tr('la voce è cambiata dopo l’anteprima', 'the entry changed after the preview') : undefined
+  }
+  if (int.sourceFp !== undefined && int.source && (await fingerprint(int.source)) !== int.sourceFp) return tr('la sorgente è cambiata dopo l’anteprima', 'the source changed after the preview')
+  if (int.fp !== undefined && (await fingerprint(a.path)) !== int.fp) return tr('il percorso è cambiato dopo l’anteprima', 'the path changed after the preview')
+  return undefined
+}
+
+function ssotOf(c: Ctx, key: string): { kind: SyncItemKind; name: string; ssot: string } {
+  const { kind, name } = parseKey(key)
+  const ssot = kind === 'skill' ? path.join(c.root, 'skills', name) : path.join(c.root, c.manifest.instructions[name]?.file ?? INSTR_FILE)
+  return { kind, name, ssot }
+}
+
+async function recordTarget(state: StateFile, key: string, t: SyncTargetId, mode: LinkMode, ssot: string): Promise<void> {
+  const rec = (state.items[key] ??= { targets: {} })
+  const h = await itemHash(ssot)
+  rec.ssotHash = h
+  rec.targets[t] = { hash: mode === 'import' ? '' : h, mode }
+}
+
+async function linkTarget(state: StateFile, c: Ctx, key: string, t: SyncTargetId, p: string): Promise<void> {
+  const { kind, ssot } = ssotOf(c, key)
+  if ((await inspect(ssot)).kind === 'missing') throw new Error(tr("l'elemento non è nell'archivio", 'the item is not in the library'))
+  const mode = kind === 'skill' ? await linkDir(ssot, p) : await linkFile(ssot, p)
+  await recordTarget(state, key, t, mode, ssot)
+}
+
+export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal, session: BackupSession): Promise<void> {
+  if (int.restoreHooks) await checkReferenceRepo(c, hookRepo(a.path).repo)
+  if (int.reference?.hooks || int.restoreHooks) return applyHooks(env.opts.userData, int.reference?.hooks ?? int.restoreHooks!, session)
+  if (int.reference) return applyReference(env.opts.userData, int.reference, session)
+  if (int.restoreReference) {
+    await checkReferenceRepo(c, path.dirname(path.dirname(path.dirname(a.path))))
+    return replaceReference(env.opts.userData, a.path, int.restoreReference.expected, int.restoreReference.next, session)
+  }
+  if (a.op === 'edit') return executeFileEdit(int.fileEdit!, session)
+  if (a.op === 'scope') {
+    c.manifest = int.manifest!
+    return
+  }
+  if (a.op === 'repo' || a.op === 'trust' || a.op === 'user' || (a.op === 'restore' && int.edit)) return executeEdit(int.edit!, session)
+  if (a.itemKey.startsWith('mcp:') && a.op !== 'restore') return executeMcp(env.state, c, a, int, session)
+  if (a.op === 'uninstall') return executeUninstall(env.opts, c, int.uninstall!, session)
+  if (a.op === 'rules') {
+    if ((await inspect(a.path)).kind === 'missing') await session.keepAbsent(a.path)
+    else await session.stash(a.path)
+    await fs.mkdir(path.dirname(a.path), { recursive: true })
+    await fs.writeFile(a.path, int.rulesText!)
+    return
+  }
+  switch (a.op) {
+    case 'unlink': {
+      await session.stash(a.path)
+      const rec = env.state.items[a.itemKey]
+      if (rec && a.target) delete rec.targets[a.target]
+      return
+    }
+    case 'adopt': {
+      await session.stash(a.path)
+      await copyItem(int.source!, a.path)
+      env.state.items[a.itemKey] = { ssotHash: await itemHash(a.path), targets: {} }
+      return
+    }
+    case 'link':
+      return linkTarget(env.state, c, a.itemKey, a.target!, a.path)
+    case 'replace':
+    case 'push':
+      await session.stash(a.path)
+      return linkTarget(env.state, c, a.itemKey, a.target!, a.path)
+    case 'pull': {
+      const { ssot } = ssotOf(c, a.itemKey)
+      const tmp = `${ssot}.polycontext-new`
+      await fs.rm(tmp, { recursive: true, force: true })
+      await copyItem(a.path, tmp)
+      await session.stash(ssot)
+      await move(tmp, ssot)
+      await session.stash(a.path)
+      return linkTarget(env.state, c, a.itemKey, a.target!, a.path)
+    }
+    case 'stub': {
+      const { ssot } = ssotOf(c, a.itemKey)
+      const ref = importRef(c.paths.home, ssot)
+      const codexPath = targetPath(c.paths, 'codex-agents', 'global')
+      const old = int.replaceAll ? '' : ((await readText(a.path)) ?? '')
+      const managedCodex = c.manifest.instructions.global?.targets.includes('codex-agents') ?? true
+      // L'import di ~/.codex/AGENTS.md diventerebbe un doppione quando anche quel file è collegato all'archivio.
+      const kept = old.split(/\r?\n/).filter((l) => {
+        const m = /^\s*@(\S+)\s*$/.exec(l)
+        if (!m) return true
+        const abs = path.resolve(path.dirname(a.path), expandHome(m[1], c.paths.home))
+        return !(samePath(abs, ssot) || (managedCodex && samePath(abs, codexPath)))
+      })
+      const text = [ref, ...kept].join('\n').replace(/\n{3,}/g, '\n\n').replace(/\n*$/, '\n')
+      await session.stash(a.path)
+      await fs.mkdir(path.dirname(a.path), { recursive: true })
+      await fs.writeFile(a.path, text)
+      await recordTarget(env.state, a.itemKey, a.target!, 'import', ssot)
+      return
+    }
+    case 'retire':
+      await session.stash(a.path)
+      if (int.dropSkill) {
+        const k = `skill:${int.dropSkill}`
+        delete c.manifest.skills[int.dropSkill]
+        for (const r of Object.values(c.manifest.repos ?? {})) {
+          r.on = r.on?.filter((x) => x !== k)
+          r.off = r.off?.filter((x) => x !== k)
+        }
+        delete env.state.items[k]
+      }
+      return
+    case 'unmanage': {
+      const { kind, name, ssot } = ssotOf(c, a.itemKey)
+      const entry = kind === 'skill' ? c.manifest.skills[name] : c.manifest.instructions[name]
+      for (const t of entry?.targets ?? []) {
+        if (t === 'claude-md') continue
+        const p = targetPath(c.paths, t, name)
+        const o = await inspect(p)
+        if (o.kind === 'link' && (await pointsTo(p, ssot))) {
+          await removeLink(p)
+          await copyItem(ssot, p)
+        } else if (o.kind === 'file' && (await isHardlinkOf(p, ssot))) {
+          // Spezza l'hardlink: da qui in poi è un file indipendente.
+          const tmp = `${p}.polycontext-copy`
+          await fs.copyFile(ssot, tmp)
+          await fs.rm(p)
+          await fs.rename(tmp, p)
+        }
+      }
+      if (kind === 'skill') delete c.manifest.skills[name]
+      else delete c.manifest.instructions[name]
+      delete env.state.items[a.itemKey]
+      return
+    }
+    case 'restore': {
+      const b = await readBackup(env.backupsRoot, int.backupId!)
+      const e = b?.entries[int.entryIndex!]
+      if (!b || !e) throw new Error(tr('voce di backup non trovata', 'backup entry not found'))
+      if (e.kind === 'absent') {
+        if (path.basename(e.originalPath) === '.orphaned_at') await fs.rm(e.originalPath, { force: true })
+        else await session.stash(e.originalPath)
+        return
+      }
+      if (e.kind === 'mcp') {
+        const t = e.mcpTarget!
+        const name = e.mcpName!
+        await session.keepMcpEntry(e.originalPath, t, name, await readEntry(t, e.originalPath, name))
+        await writeEntry(t, e.originalPath, name, await backupMcpEntry(b.dir, e.stored))
+        const m = c.manifest.mcp[name]
+        if (m) {
+          m.targets = m.targets.filter((x) => x !== t)
+          if (!m.targets.length) delete c.manifest.mcp[name]
+        }
+        return
+      }
+      const occ = await inspect(e.originalPath)
+      if (occ.kind === 'link') await removeLink(e.originalPath)
+      else if (occ.kind !== 'missing') await session.stash(e.originalPath)
+      if (e.kind === 'link') {
+        const isDirTarget = await isDir(e.linkTarget ?? '')
+        await fs.mkdir(path.dirname(e.originalPath), { recursive: true })
+        await fs.symlink(e.linkTarget!, e.originalPath, isDirTarget ? (process.platform === 'win32' ? 'junction' : 'dir') : 'file')
+      } else {
+        await move(path.join(b.dir, e.stored!), e.originalPath)
+      }
+      // La destinazione ripristinata esce dalla gestione: altrimenti il riallineamento la ricollegherebbe subito.
+      for (const [name, s] of Object.entries(c.manifest.skills)) {
+        s.targets = s.targets.filter((t) => !samePath(targetPath(c.paths, t, name), e.originalPath))
+        if (!s.targets.length) delete c.manifest.skills[name]
+      }
+      for (const [name, s] of Object.entries(c.manifest.instructions)) {
+        s.targets = s.targets.filter((t) => !samePath(targetPath(c.paths, t, name), e.originalPath))
+        if (!s.targets.length) delete c.manifest.instructions[name]
+      }
+      return
+    }
+  }
+}
+
+/** Il comando di Claude Code, dopo aver messo nel backup quello che cambia. Poi si verifica che l'installazione non ci sia più. */
+async function executeUninstall(opts: ExecEnv['opts'], c: Ctx, u: NonNullable<Internal['uninstall']>, session: BackupSession): Promise<void> {
+  const run = opts.runClaude
+  if (!run) throw new Error(tr('Claude Code non è disponibile in questa app', 'Claude Code is not available in this app'))
+  for (const f of u.files) await session.keepCopy(f)
+  if (u.inst.installPath && (await isDir(u.inst.installPath))) {
+    const mark = path.join(u.inst.installPath, '.orphaned_at')
+    if (!(await exists(mark))) await session.keepAbsent(mark)
+  }
+  const r = await run(['plugin', 'uninstall', u.inst.id, '--scope', u.inst.scope, '--keep-data'], u.cwd)
+  const out = r.out.replace(/\s+/g, ' ').trim().slice(-600)
+  if (!r.ok) throw new Error(tr(`claude plugin uninstall non è riuscito${out ? `: ${out}` : ''}`, `claude plugin uninstall failed${out ? `: ${out}` : ''}`))
+  const left = await claudeInstallations(c.paths).catch(() => undefined)
+  if (left?.some((i) => sameInstall(i, u.inst))) throw new Error(tr(`il comando è terminato ma ${u.inst.id} risulta ancora installato${out ? `: ${out}` : ''}`, `the command finished but ${u.inst.id} still shows as installed${out ? `: ${out}` : ''}`))
+}
+
+export async function backupMcpEntry(dir: string, stored?: string): Promise<Record<string, unknown> | undefined> {
+  if (!stored) return undefined
+  const v = JSON.parse(await fs.readFile(path.join(dir, stored), 'utf8')) as Record<string, unknown> | null
+  return v ?? undefined
+}
+
+/** def è la versione dell'archivio; nella destinazione si scrive quella con il default applicato (Codex: enabled, OpenCode: disabled). */
+function recordMcp(state: StateFile, key: string, t: McpTargetId, def: McpDef, dflt?: ItemDefault): void {
+  const rec = (state.items[key] ??= { targets: {} })
+  rec.ssotHash = defHash(def)
+  rec.targets[t] = { hash: viewHash(withDefault(def, t, dflt), t), base: rec.ssotHash }
+}
+
+async function executeMcp(state: StateFile, c: Ctx, a: SyncAction, int: Internal, session: BackupSession): Promise<void> {
+  const { name } = parseKey(a.itemKey)
+  const ssot = mcpFile(c.root, name)
+  switch (a.op) {
+    case 'adopt': {
+      await session.stash(ssot)
+      await writeDef(ssot, int.mcpDef!)
+      state.items[a.itemKey] = { ssotHash: defHash(int.mcpDef!), targets: {} }
+      // Provvisorio, perché link e replace scrivano già con il default (Codex enabled = false); il manifest definitivo lo scrive applyRecord.
+      if (int.adoptDefault) c.manifest.mcp[name] = { targets: (int.targets ?? []) as McpTargetId[], default: int.adoptDefault }
+      return
+    }
+    case 'link':
+    case 'replace':
+    case 'push': {
+      const def = await readDef(ssot)
+      if (!def) throw new Error(tr("il server non è nell'archivio", 'the server is not in the library'))
+      const t = a.target as McpTargetId
+      const dflt = c.manifest.mcp[name]?.default
+      await session.keepMcpEntry(a.path, t, name, await readEntry(t, a.path, name))
+      await writeEntry(t, a.path, name, toTarget(t, withDefault(def, t, dflt)))
+      recordMcp(state, a.itemKey, t, def, dflt)
+      return
+    }
+    case 'unlink': {
+      // Spento di default: la voce utente di Claude va tolta (resta nel backup).
+      const t = a.target as McpTargetId
+      await session.keepMcpEntry(a.path, t, name, await readEntry(t, a.path, name))
+      await writeEntry(t, a.path, name, undefined)
+      const rec = state.items[a.itemKey]
+      if (rec) delete rec.targets[t]
+      return
+    }
+    case 'pull': {
+      const t = a.target as McpTargetId
+      const cur = await readEntry(t, a.path, name)
+      if (!cur) throw new Error(tr('la voce non esiste più', 'the entry no longer exists'))
+      if (t === 'mcp-opencode' && openCodeOnly(cur)) throw new Error(openCodeOnlyText())
+      const dflt = c.manifest.mcp[name]?.default
+      const incoming = fromTarget(t, cur)
+      // Con un default esplicito enabled e disabled li decide PolyContext, non fanno parte della definizione.
+      if (dflt && incoming.codex) delete incoming.codex.enabled
+      if (dflt && incoming.opencode) delete incoming.opencode.disabled
+      const secrets = literalSecrets(incoming)
+      if (secrets.length) throw new Error(tr(`contiene un segreto in chiaro (${secrets.join(', ')})`, `contains a plain-text secret (${secrets.join(', ')})`))
+      const old = await readDef(ssot)
+      const merged = normalizeDef({
+        ...viewFor(incoming, 'core'),
+        // Claude non ha cwd: modificando da Claude non lo si perde.
+        cwd: t === 'mcp-claude' ? old?.cwd : incoming.cwd,
+        claude: t === 'mcp-claude' ? incoming.claude : old?.claude,
+        codex: t === 'mcp-codex' ? incoming.codex : old?.codex,
+        opencode: t === 'mcp-opencode' ? incoming.opencode : old?.opencode
+      })
+      await session.stash(ssot)
+      await writeDef(ssot, merged)
+      recordMcp(state, a.itemKey, t, merged, dflt)
+      // Le altre app allineate alla versione precedente ricevono subito quella nuova (come fanno i link per le skill).
+      for (const other of c.manifest.mcp[name]?.targets ?? []) {
+        if (other === t || !hasTarget(c, other)) continue
+        const file = targetPath(c.paths, other, name)
+        if (dflt === 'off' && other === 'mcp-claude') continue
+        const e = await readEntry(other, file, name).catch(() => undefined)
+        if (old && e && !sameEntry(other, e, withDefault(old, other, dflt))) continue
+        await session.keepMcpEntry(file, other, name, e)
+        await writeEntry(other, file, name, toTarget(other, withDefault(merged, other, dflt)))
+        recordMcp(state, a.itemKey, other, merged, dflt)
+      }
+      return
+    }
+    case 'unmanage':
+      delete c.manifest.mcp[name]
+      delete state.items[a.itemKey]
+      return
+    case 'remove': {
+      if ((await inspect(ssot)).kind !== 'missing') await session.stash(ssot)
+      delete c.manifest.mcp[name]
+      for (const r of Object.values(c.manifest.repos ?? {})) {
+        r.on = r.on?.filter((x) => x !== a.itemKey)
+        r.off = r.off?.filter((x) => x !== a.itemKey)
+      }
+      delete state.items[a.itemKey]
+      return
+    }
+    default:
+      throw new Error(tr(`operazione ${a.op} non prevista per un server MCP`, `operation ${a.op} not supported for an MCP server`))
+  }
+}
+
+// ---------------- Modifiche puntuali (interruttori per repo) ----------------
+
+async function executeEdit(e: RepoEdit, session: BackupSession): Promise<void> {
+  switch (e.kind) {
+    case 'link': {
+      const mode = await linkDir(e.ssot, e.path)
+      if (mode === 'copy') {
+        await fs.rm(e.path, { recursive: true, force: true })
+        throw new Error(tr('impossibile creare il collegamento (junction o symlink) in questa cartella', 'unable to create the link (junction or symlink) in this folder'))
+      }
+      if (e.exclude) await setExcluded(e.exclude, true)
+      return
+    }
+    case 'unlink':
+      if ((await inspect(e.path)).kind !== 'link') throw new Error(tr('non è più un collegamento', 'it is no longer a link'))
+      await session.stash(e.path)
+      if (e.exclude) await setExcluded(e.exclude, false)
+      return
+    case 'json':
+      await session.keepValue(e.file, 'json', e.keyPath, await readJsonPath(e.file, e.keyPath))
+      await writeJsonPath(e.file, e.keyPath, e.value)
+      if (e.exclude) await setExcluded(e.exclude, true)
+      return
+    case 'jsonList': {
+      const cur = await readJsonPath(e.file, e.keyPath)
+      const list = Array.isArray(cur) ? cur.map(String) : []
+      await session.keepValue(e.file, 'json', e.keyPath, cur)
+      await writeJsonPath(e.file, e.keyPath, e.add ? [...new Set([...list, e.item])] : list.filter((x) => x !== e.item))
+      return
+    }
+    case 'toml':
+      await session.keepValue(e.file, 'toml', e.keys, await readTomlTable(e.file, e.keys))
+      await writeTomlTable(e.file, e.keys, e.value)
+      if (e.exclude) await setExcluded(e.exclude, true)
+      return
+    case 'skillToggle':
+      await session.keepValue(e.file, 'toml-skill', ['skills', 'config', e.name], await readSkillToggle(e.file, e.name))
+      await writeSkillToggle(e.file, e.name, e.enabled)
+      return
+    case 'doc':
+      return restoreDocValue(e.file, e.key, e.value, session, e.repo)
+    case 'text':
+      return restoreDocText(e.file, e.text, session, e.repo, e.mode)
+  }
+}

@@ -291,7 +291,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     if ((scanChanged || langChanged || (!prev.onboarded && next.onboarded)) && next.onboarded) void this.scanNow()
     else if (prev.scanIntervalMin !== next.scanIntervalMin) this.schedule()
     if (langChanged) void this.sync.refresh()
-    // Nascondere o mostrare OpenCode cambia le destinazioni dell'archivio (engine.hasTarget).
+    // Nascondere o mostrare OpenCode cambia le destinazioni dell'archivio (sync/context.ts › hasTarget).
     if (prev.ssotPath !== next.ssotPath || prev.sync.watch !== next.sync.watch || hiddenChanged) {
       await this.sync.restartWatcher()
       void this.sync.refresh()
