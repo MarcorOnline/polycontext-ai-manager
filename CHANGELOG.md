@@ -12,6 +12,9 @@ What changes for people using PolyContext, newest first. Cosa cambia per chi usa
 - In **Agents**, the Orca columns now tell apart the library items linked by Poly from those active via Orca, for example “0 of 1 linked · 1 active via Orca”. Before, a server that was on could look off.
 - When you ask Poly for the items of a project, the list now includes the MCP servers that Claude keeps for that project in `.claude.json`.
 - When you check the status of MCP servers in Claude, those turned off with `/mcp` now show as “disabled in the project”.
+- **Poly Bridge** now suggests first the skills that really need it: those synced from claude.ai or Codex, those of plugins made for one agent only and those written in the repo. Plugins also available for the other agent and your own skills outside the library sit in two closed groups, with advice on the better route.
+- If a plugin already active in the destination contains a skill but leaves it off, for example because your organization distributes a reduced version of a package, Poly Bridge says so and no longer suggests it. You can still ask Poly to link it by name.
+- When a plugin is turned off in a repo, **Poly Bridge** can now link skills with the same names from the other agent: choose them in **Items** or ask Poly by name. Before, the plugin blocked them even when off.
 
 ### Italiano
 
@@ -21,6 +24,9 @@ What changes for people using PolyContext, newest first. Cosa cambia per chi usa
 - In **Agenti** le colonne di Orca ora distinguono gli elementi dell'archivio collegati da Poly da quelli attivi tramite Orca, per esempio «0 collegati su 1 · 1 attivo tramite Orca». Prima un server acceso poteva sembrare spento.
 - Quando chiedi a Poly gli elementi di un progetto, l'elenco ora comprende i server MCP che Claude tiene per quel progetto in `.claude.json`.
 - Quando verifichi lo stato dei server MCP in Claude, quelli spenti con `/mcp` ora risultano «spento nel progetto».
+- **Poly Bridge** ora propone per prime le skill che ne hanno davvero bisogno: quelle sincronizzate da claude.ai o da Codex, quelle dei plugin fatti per un solo agente e quelle scritte nella repo. I plugin disponibili anche per l'altro agente e le tue skill fuori dall'archivio stanno in due gruppi chiusi, con il consiglio sulla strada migliore.
+- Se un plugin già attivo nella destinazione contiene una skill ma non la attiva, per esempio perché la tua organizzazione distribuisce una versione ridotta di un pacchetto, Poly Bridge lo dice e non la propone più. Puoi comunque chiedere a Poly di collegarla per nome.
+- Quando un plugin è spento in una repo, **Poly Bridge** ora può collegare le skill con gli stessi nomi dall'altro agente: sceglile in **Elementi** o chiedile a Poly per nome. Prima il plugin le bloccava anche da spento.
 
 ## 0.30.0
 

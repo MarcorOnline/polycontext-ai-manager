@@ -275,6 +275,8 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
       const app = c.locations.get(i.locationId)!.consumers[0]
       return !source || i.referenceStale || c.instances.some(other => {
         if (other === i || other.kind !== 'skill' || other.name.toLowerCase() !== i.name.toLowerCase()) return false
+        // Un plugin spento in questa repo non carica la sua copia: il riferimento la sostituisce.
+        if (other.source?.startsWith('plugin:') && !active.has(other.id)) return false
         const loc = c.locations.get(other.locationId)!
         return (!loc.project || loc.project === project.path) && loc.consumers.includes(app)
       })

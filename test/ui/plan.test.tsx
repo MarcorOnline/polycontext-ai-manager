@@ -64,6 +64,21 @@ describe('anteprima di un piano', () => {
     expect(onApply.mock.calls).toEqual([[['sicura', 'rischiosa']]])
   })
 
+  it('Poly Bridge tiene chiusi e senza spunta i gruppi con una strada migliore', async () => {
+    const onApply = await open(plan({
+      kind: 'scope', referenceRepo: '/repos/a', referenceTarget: 'claude',
+      actions: [action('synced'), action('plugin')],
+      items: [{ key: 'synced', title: 'skill-synced', checked: true }, { key: 'plugin', title: 'skill-plugin', group: 'plugin', checked: false }]
+    }))
+    const group = document.querySelector<HTMLDetailsElement>('.plan-group')!
+    expect(group.open).toBe(false)
+    expect(group.textContent).toContain('Plugin disponibili anche per Claude')
+    expect(group.textContent).toContain('skill-plugin')
+    expect(group.textContent).not.toContain('skill-synced')
+    await click(button('Applica 1 operazione'))
+    expect(onApply.mock.calls).toEqual([[['synced']]])
+  })
+
   it.each([
     ['vuoto', plan()],
     ['con soli avvisi', plan({ warnings: ['cartella protetta'] })]

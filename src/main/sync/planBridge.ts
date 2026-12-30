@@ -45,7 +45,7 @@ export async function planReferences(env: BridgeEnv, repo: string, only?: string
   rec.plan.referenceRepo = repo
   rec.plan.referenceTarget = target
   rec.plan.warnings.push(...warnings)
-  rec.plan.items = changes.map(({ name, next, reason, hooks }): PlanItemInfo => hooks ? {
+  rec.plan.items = changes.map(({ name, next, reason, group, hooks }): PlanItemInfo => hooks ? {
     key: 'bridge:hooks', title: hooks.next ? tr('Adatta hook · ', 'Adapt hooks · ') + name : tr('Rimuovi gli hook di Poly Bridge', 'Remove Poly Bridge hooks'),
     risk: hooks.next ? 'high' : undefined, checked: false,
     reason: tr('Tutto il progetto · ', 'Entire project · ') + hookRepo(hooks.target).file +
@@ -53,10 +53,11 @@ export async function planReferences(env: BridgeEnv, repo: string, only?: string
     riskReasons: hooks.adapters.map(v => v.event + (v.allowed ? ' (' + v.allowed.join('|') + ')' : v.matcher ? ' (' + v.matcher + ')' : '') + ' · ' + v.script + ' · ' + v.timeout + ' s')
   } : ({
     reason,
+    ...(group ? { group } : {}),
     ...(next ? { verb: tr('Collega', 'Link') } : {}),
     key: 'skill:' + name, title: next ? name + ' · ' + next.label : tr('Scollega ', 'Unlink ') + name,
     checked: next?.recommended ?? true
-  })).sort((a, b) => Number(b.key === 'bridge:hooks') - Number(a.key === 'bridge:hooks') || Number(b.checked) - Number(a.checked) || a.title.localeCompare(b.title))
+  })).sort((a, b) => Number(b.key === 'bridge:hooks') - Number(a.key === 'bridge:hooks') || Number(b.checked) - Number(a.checked) || (a.group ?? '').localeCompare(b.group ?? '') || a.title.localeCompare(b.title))
   for (const ref of changes) {
     const { name, target, next, hooks } = ref
     if (hooks) {
