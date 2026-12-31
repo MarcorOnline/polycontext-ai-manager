@@ -1,7 +1,7 @@
 import { NativeAction } from './NativeAction'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { tr } from '@shared/i18n'
-import { APP_LABELS, bridgeAvailable, BRIDGE_ROUTES, presentApps, type BridgeTarget, type SyncStatus, type AppId, type Inventory, type ProjectInfo, type SyncPlan } from '@shared/types'
+import { APP_LABELS, bridgeAvailable, BRIDGE_ROUTES, isMcpToolApp, presentApps, type BridgeTarget, type SyncStatus, type AppId, type Inventory, type ProjectInfo, type SyncPlan } from '@shared/types'
 import { installedFrom, inventorySets, syncedWarnings, type Package } from '@shared/inventorySets'
 import { AskButton } from '../copilot/AskButton'
 import { askDoubleLoaded } from '../copilot/prompts'
@@ -388,7 +388,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
           const tokens = (list: Package[]) => list.reduce((sum, p) => sum + (tokensFor(p.entries[0]?.weight, app)?.n ?? 0), 0).toLocaleString()
           return <section key={app} className={'inv-agent ' + app} aria-label={APP_LABELS[app]}>
             <header><h3>{label(app)}</h3>
-              {app !== 'claude' && app !== 'codex' && <i title={app === 'opencode' ? tr('Sola lettura. Le skill dell’archivio arrivano qui da sole, i server MCP si aggiungono da Elementi.', 'Read-only. Library skills reach it on their own, MCP servers are added from Items.') : tr('Sola lettura', 'Read-only')}><SetIcon icon="lock" /></i>}
+              {app !== 'claude' && app !== 'codex' && <i title={isMcpToolApp(app) ? tr('Sola lettura. Le skill dell’archivio arrivano qui da sole, i server MCP si aggiungono da Elementi.', 'Read-only. Library skills reach it on their own, MCP servers are added from Items.') : tr('Sola lettura', 'Read-only')}><SetIcon icon="lock" /></i>}
               <span title={tr('Elementi nella colonna', 'Items in this column')}>{packages.length}</span>
             </header>
             <AgentBudget ctx={ctx} inv={inv} repo={repo} budget={budget} max={maxTokens} />

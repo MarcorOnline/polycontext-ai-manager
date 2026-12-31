@@ -1,29 +1,34 @@
 // Piani degli interruttori: default di un elemento, eccezioni per progetto (planScope) e destinazioni (planTarget).
 import path from 'node:path'
 import type { McpTargetId, ScopeChange, ScopeValue, SyncPlan, SyncTargetId, TargetAppId } from '@shared/types'
-import { CODEX_BUNDLED_KEY, TARGET_APP_NAMES, targetApp } from '@shared/types'
+import { CODEX_BUNDLED_KEY, isMcpToolApp, isToolTarget, TARGET_APP_NAMES, targetApp } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { isDir } from '../core/fsutil'
 import { fingerprint, inspect, pointsTo, samePath } from './fsops'
-import { entryFp, literalSecrets, mcpFile, readDef, readEntry, sameEntry, unsupported } from './mcp'
+import { entryFp, hasSse, literalSecrets, mcpFile, readDef, readEntry, sameEntry, unsupported } from './mcp'
 import { gitLayout } from './repo'
 import { claudeSettingEdits, pickString, skillText } from './claudeSettings'
 import { installedPlugins, pluginEdits } from './plugins'
-import { analyzeRepo, claudeProjectsWith, claudeResidues, codexTrust, itemDefault, overrideOf, repoRulesKey, splitKey, withDefault } from './scope'
+import { analyzeRepo, claudeProjectsWith, claudeResidues, codexTrust, itemDefault, overrideOf, removedWhenOff, repoRulesKey, splitKey, withDefault, type ScopeCtx } from './scope'
 import { orcaMcp, orcaPlanWarnings } from './orcaMcp'
+import { suspendedMirrors, type Mirror } from './mirror'
 import { bundledSkillsEdits, orcaWarnings, pluginDefaultEdits, readSkillToggle, userSkillEdits, type OrcaNote } from './userDefaults'
 import { MANIFEST_FILE, type Manifest } from './store'
-import { targetPath, codexAlternative, tilde, hasTarget, noOpenCode, shadowWarning, ctx, scopeCtx, type Ctx } from './context'
+import { targetPath, codexAlternative, tilde, hasTarget, isMcpTarget, noTarget, offDetail, shadowWarning, ctx, scopeCtx, type Ctx } from './context'
 import { newPlan, push, pushEdit, type Internal, type PlanRecord, type PlanEnv } from './plan'
 
-export async function planTarget(env: PlanEnv, key: string, app: TargetAppId, on: boolean): Promise<SyncPlan> {
+/** I piani degli interruttori conoscono i mirroring fermi: lì non si creano collegamenti. */
+type ScopeEnv = PlanEnv & { mirrors?: Map<string, Mirror> }
+const pausedText = (name: string, m?: Mirror) => tr(`${name}: mirroring fermo, i collegamenti tornano quando riparte. ${m?.problem ?? ''}`, `${name}: mirroring paused, the links come back when it resumes. ${m?.problem ?? ''}`).trim()
+
+export async function planTarget(env: ScopeEnv, key: string, app: TargetAppId, on: boolean): Promise<SyncPlan> {
   const c = await ctx(env.opts)
   const next = structuredClone(c.manifest)
   const { kind, name } = splitKey(key)
   const table = kind === 'skill' ? next.skills : next.mcp
   const invalid = tr('Destinazione non valida o cambiata. Ripeti la scansione.', 'Invalid or changed destination. Scan again.')
   if (!Object.hasOwn(table, name) || !name || name.startsWith('.') || /[\\/:]/.test(name) ||
-      !(['claude', 'codex'].includes(app) || (app === 'opencode' && kind === 'mcp')) || typeof on !== 'boolean') throw new Error(invalid)
+      !(['claude', 'codex'].includes(app) || (isMcpToolApp(app) && kind === 'mcp')) || typeof on !== 'boolean') throw new Error(invalid)
   const entry = table[name]
   if (kind === 'skill' && next.skills[name].mirror?.from === app) throw new Error(tr('È l’agente che distribuisce la skill: lì c’è già l’originale.', 'This is the agent that distributes the skill: the original is already there.'))
   const targets: SyncTargetId[] = entry.targets
@@ -31,10 +36,11 @@ export async function planTarget(env: PlanEnv, key: string, app: TargetAppId, on
   const t = kind === 'mcp' ? `mcp-${app}` as const
     : app === 'claude' ? 'claude' : shared ? 'agents' : 'codex'
   if (targets.includes(t) === on) throw new Error(invalid)
-  if (!hasTarget(c, t)) throw new Error(noOpenCode(name))
+  if (!hasTarget(c, t)) throw new Error(noTarget(name, t))
   if (on) targets.push(t)
   else targets.splice(targets.indexOf(t), 1)
   const rec = newPlan(env.plans, 'scope')
+  const suspended = suspendedMirrors(env.mirrors)
   rec.plan.targetChange = true
   if (t === 'agents') {
     if (on) delete next.skills[name].sharedCodex
@@ -53,32 +59,36 @@ export async function planTarget(env: PlanEnv, key: string, app: TargetAppId, on
     { manifest: next, manifestFp: await fingerprint(manifest), source, sourceFp: await fingerprint(source) })
   const op = on ? 'link' : 'unlink'
   const action = { op, itemKey: key, target: t, path: file, detail: tilde(file, c.paths.home), auto: false, backup: !on } as const
-  if (t === 'mcp-claude' || t === 'mcp-codex' || t === 'mcp-opencode') {
+  if (isMcpTarget(t)) {
     const def = await readDef(source)
     if (!def || literalSecrets(def).length || (on && t === 'mcp-codex' && def.transport === 'sse')) throw new Error(invalid)
-    if (on && t === 'mcp-opencode' && def.transport === 'sse') throw new Error(unsupported(def, t)[0])
+    if (on && def.transport === 'sse' && !hasSse(t)) throw new Error(unsupported(def, t)[0])
     const cur = await readEntry(t, file, name)
-    // Una voce di OpenCode già uguale si registra soltanto: spesso il server c'era prima che OpenCode fosse una destinazione.
-    if (cur && ((on && t !== 'mcp-opencode') || !sameEntry(t, cur, withDefault(def, t, entry.default)))) throw new Error(conflict)
+    // Una voce già uguale in uno strumento aggiuntivo si registra soltanto: spesso il server c'era prima che lo strumento fosse una destinazione.
+    if (cur && ((on && !isToolTarget(t)) || !sameEntry(t, cur, withDefault(def, t, entry.default)))) throw new Error(conflict)
     if (on) rec.plan.warnings.push(...unsupported(def, t))
     else if (cur) rec.plan.warnings.push(...shadowWarning(c, t, name))
-    if (on ? !cur && (t !== 'mcp-claude' || entry.default !== 'off') : !!cur)
-      push(rec, action, { mcp: { t, name }, fp: entryFp(cur) })
+    // Spento per tutti in un'app senza interruttore: la voce che c'è si toglie qui, non al riallineamento successivo.
+    const off = on && entry.default === 'off' && removedWhenOff(t)
+    if (off ? !!cur : on !== !!cur)
+      push(rec, off ? { ...action, op: 'unlink', detail: offDetail(t, name, tilde(file, c.paths.home)), backup: true } : action, { mcp: { t, name }, fp: entryFp(cur) })
   } else {
     const dest = await inspect(file)
     if (dest.kind !== 'missing' && (on || dest.kind !== 'link' || !await pointsTo(file, source))) throw new Error(conflict)
     const alt = codexAlternative([t])
     if (on && alt && (await inspect(targetPath(c.paths, alt, name))).kind !== 'missing') throw new Error(conflict)
-    if (on ? entry.default !== 'off' : dest.kind !== 'missing')
+    const paused = on && suspended.has(name)
+    if (paused) rec.plan.warnings.push(pausedText(name, env.mirrors?.get(name)))
+    if (on ? entry.default !== 'off' && !paused : dest.kind !== 'missing')
       push(rec, action, { fp: await fingerprint(file) })
   }
   // Ricalcola solo questa destinazione. Alla rimozione ritira le eccezioni locali, conservando le regole.
   const scoped: Manifest = { version: 1, skills: {}, mcp: {}, instructions: {}, repos: on ? next.repos : {} }
-  if (t === 'mcp-claude' || t === 'mcp-codex' || t === 'mcp-opencode') scoped.mcp[name] = { targets: [t], default: entry.default }
-  else scoped.skills[name] = { targets: [t], default: entry.default }
+  if (isMcpTarget(t)) scoped.mcp[name] = { targets: [t], default: entry.default }
+  else scoped.skills[name] = { ...next.skills[name], targets: [t] }
   for (const repo of Object.keys(next.repos)) {
     if (!overrideOf(next, key, repo)) continue
-    const { edits, status } = await analyzeRepo(scopeCtx(c, scoped), repo, c.manifest)
+    const { edits, status } = await analyzeRepo({ ...scopeCtx(c, scoped), suspended }, repo, c.manifest)
     for (const e of edits) {
       if (e.op === 'trust' && !(on && t === 'mcp-codex' && (entry.default ?? 'on') !== overrideOf(next, key, repo))) continue
       await pushEdit(c, rec, e)
@@ -93,11 +103,12 @@ export async function planTarget(env: PlanEnv, key: string, app: TargetAppId, on
  * Interruttori: cambia il default di un elemento o l'eccezione di un repo.
  * Il piano contiene la modifica del manifest e tutte le scritture che ne derivano (globali e nei repo).
  */
-export async function planScope(env: PlanEnv, changes: ScopeChange[]): Promise<SyncPlan> {
+export async function planScope(env: ScopeEnv, changes: ScopeChange[]): Promise<SyncPlan> {
   const c = await ctx(env.opts)
   const rec = newPlan(env.plans, 'scope')
   const home = c.paths.home
   const prev = c.manifest
+  const suspended = suspendedMirrors(env.mirrors)
   const next = structuredClone(prev) as Manifest
   next.repos ??= {}
   const touched: string[] = []
@@ -231,7 +242,7 @@ export async function planScope(env: PlanEnv, changes: ScopeChange[]): Promise<S
       if (now === 'off' && o.kind === 'link' && (await pointsTo(p, ssot)))
         push(rec, { op: 'unlink', itemKey: `skill:${name}`, target: t, path: p, detail: tr(`Togli il collegamento globale ${short}: ${name} si accende solo nei repo scelti`, `Remove the global link ${short}: ${name} turns on only in the chosen repos`), auto: false, backup: false }, { fp: await fingerprint(p) })
       else if (now === 'off' && o.kind !== 'missing') rec.plan.warnings.push(tr(`${short} non è un collegamento all'archivio: resta com'è`, `${short} is not a link to the library: it stays as it is`))
-      else if (now === 'on' && o.kind === 'missing')
+      else if (now === 'on' && o.kind === 'missing' && !suspended.has(name))
         push(rec, { op: 'link', itemKey: `skill:${name}`, target: t, path: p, detail: tr(`Ricrea ${short} collegato all'archivio: ${name} torna accesa ovunque`, `Recreate ${short} linked to the library: ${name} is on everywhere again`), auto: false, backup: false }, { fp: 'missing' })
     }
   }
@@ -241,26 +252,28 @@ export async function planScope(env: PlanEnv, changes: ScopeChange[]): Promise<S
     if (was === now) continue
     for (const t of e.targets) {
       if (!hasTarget(c, t)) {
-        rec.plan.warnings.push(noOpenCode(name))
+        rec.plan.warnings.push(noTarget(name, t))
         continue
       }
       const p = targetPath(c.paths, t, name)
       const cur = await readEntry(t, p, name).catch(() => undefined)
       const int: Internal = { fp: entryFp(cur), mcp: { t, name } }
       const short = tilde(p, home)
-      if (t === 'mcp-claude') {
-        if (now === 'off' && cur) push(rec, { op: 'unlink', itemKey: `mcp:${name}`, target: t, path: p, detail: tr(`Togli ${name} dai server utente di Claude (${short}): resta solo nei progetti che lo accendono`, `Remove ${name} from Claude's user servers (${short}): it stays only in the projects that turn it on`), auto: false, backup: true }, int)
-        if (now === 'on' && !cur) push(rec, { op: 'link', itemKey: `mcp:${name}`, target: t, path: p, detail: tr(`Aggiungi ${name} ai server utente di Claude (${short})`, `Add ${name} to Claude's user servers (${short})`), auto: false, backup: false }, int)
+      const appName = TARGET_APP_NAMES[targetApp(t)]
+      if (removedWhenOff(t)) {
+        if (now === 'off' && cur) push(rec, { op: 'unlink', itemKey: `mcp:${name}`, target: t, path: p, detail: offDetail(t, name, short), auto: false, backup: true }, int)
+        if (now === 'on' && !cur) push(rec, { op: 'link', itemKey: `mcp:${name}`, target: t, path: p, detail: tr(`Aggiungi ${name} ai server utente di ${appName} (${short})`, `Add ${name} to ${appName}'s user servers (${short})`), auto: false, backup: false }, int)
       } else {
-        const app = TARGET_APP_NAMES[targetApp(t)]
         const how = t === 'mcp-codex' ? 'enabled = false' : 'disabled'
-        push(rec, { op: 'push', itemKey: `mcp:${name}`, target: t, path: p, detail: now === 'off' ? tr(`Spegni ${name} per ${app} a livello utente (${how} in ${short})`, `Turn off ${name} for ${app} at the user level (${how} in ${short})`) : tr(`Accendi ${name} per ${app} a livello utente (${short})`, `Turn on ${name} for ${app} at the user level (${short})`), auto: false, backup: true }, int)
+        push(rec, { op: 'push', itemKey: `mcp:${name}`, target: t, path: p, detail: now === 'off' ? tr(`Spegni ${name} per ${appName} a livello utente (${how} in ${short})`, `Turn off ${name} for ${appName} at the user level (${how} in ${short})`) : tr(`Accendi ${name} per ${appName} a livello utente (${short})`, `Turn on ${name} for ${appName} at the user level (${short})`), auto: false, backup: true }, int)
       }
     }
   }
 
   // Repo: ricevono le scritture degli elementi cambiati qui, nel default o con un'eccezione. Il resto lo sistema il riallineamento.
-  const sc = scopeCtx(c, next)
+  const sc: ScopeCtx = { ...scopeCtx(c, next), suspended }
+  for (const name of new Set(changes.filter((ch) => ch.key.startsWith('skill:') && ch.value !== 'off').map((ch) => ch.key.slice(6))))
+    if (suspended.has(name)) rec.plan.warnings.push(pausedText(name, env.mirrors?.get(name)))
   const defaults = [...Object.keys(next.skills).map((n) => `skill:${n}`), ...Object.keys(next.mcp).map((n) => `mcp:${n}`)].filter((k) => itemDefault(prev, k) !== itemDefault(next, k))
   const exceptions = (r: string) => [...new Set(changes.map((ch) => ch.key).concat(defaults))].filter((k) => /^(skill|mcp):/.test(k) && overrideOf(prev, k, r) !== overrideOf(next, k, r))
   const covered: string[] = []

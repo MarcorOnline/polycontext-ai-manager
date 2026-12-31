@@ -10,7 +10,7 @@ export const BRIDGE_ROUTES = {
 export type BridgeTarget = keyof typeof BRIDGE_ROUTES
 export type AppId = 'claude' | 'codex' | 'orca-claude' | 'orca-codex' | ToolAppId
 /**
- * Strumenti aggiuntivi con home in sola lettura, tranne i server MCP dell'archivio in OpenCode (destinazione mcp-opencode).
+ * Strumenti aggiuntivi con home in sola lettura, tranne i server MCP dell'archivio (TOOL_TARGETS).
  * Poly Bridge può collegare skill OpenCode di progetto.
  * Compaiono solo se installati (cartella di configurazione presente).
  */
@@ -526,7 +526,17 @@ export interface SyncSettings {
 export type SkillTargetId = 'claude' | 'agents' | 'codex'
 export type InstructionsTargetId = 'codex-agents' | 'claude-md'
 /** Server MCP: una voce dentro il file di configurazione dell'app, non un collegamento. */
-export type McpTargetId = 'mcp-claude' | 'mcp-codex' | 'mcp-opencode'
+export type McpTargetId = 'mcp-claude' | 'mcp-codex' | McpToolTargetId
+/**
+ * Server MCP negli strumenti aggiuntivi: la destinazione esiste solo se lo strumento è installato e non nascosto,
+ * segue solo il valore generale (niente eccezioni per progetto) e riguarda solo il file utente.
+ */
+export const TOOL_TARGETS = { 'mcp-opencode': 'opencode', 'mcp-cursor': 'cursor', 'mcp-copilot': 'copilot' } as const satisfies Record<string, ToolAppId>
+export type McpToolTargetId = keyof typeof TOOL_TARGETS
+/** Gli strumenti aggiuntivi in cui l'archivio può scrivere i server MCP. */
+export type McpToolAppId = (typeof TOOL_TARGETS)[McpToolTargetId]
+export const isToolTarget = (t: string): t is McpToolTargetId => Object.hasOwn(TOOL_TARGETS, t)
+export const isMcpToolApp = (a: string): a is McpToolAppId => (Object.values(TOOL_TARGETS) as string[]).includes(a)
 export type SyncTargetId = SkillTargetId | InstructionsTargetId | McpTargetId
 
 export const SYNC_TARGET_LABELS: Record<SyncTargetId, string> = {
@@ -537,7 +547,9 @@ export const SYNC_TARGET_LABELS: Record<SyncTargetId, string> = {
   'claude-md': 'Claude · ~/.claude/CLAUDE.md (import)',
   'mcp-claude': 'Claude · ~/.claude.json',
   'mcp-codex': 'Codex · ~/.codex/config.toml',
-  'mcp-opencode': 'OpenCode · ~/.config/opencode'
+  'mcp-opencode': 'OpenCode · ~/.config/opencode',
+  'mcp-cursor': 'Cursor · ~/.cursor/mcp.json',
+  'mcp-copilot': 'GitHub Copilot · ~/.copilot/mcp-config.json'
 }
 
 export type LinkMode = 'junction' | 'symlink' | 'hardlink' | 'copy' | 'import'
@@ -594,6 +606,8 @@ export interface MirrorStatus extends MirrorSource {
   stale?: boolean
   /** Perché il mirroring è fermo. */
   problem?: string
+  /** Al posto del riferimento c'è una skill scritta da altri (un installatore, attraverso il collegamento): si sceglie quale tenere. */
+  rewritten?: boolean
 }
 
 export interface ManagedItemStatus {
@@ -923,11 +937,11 @@ export const CODEX_BUNDLED_KEY = 'codex:bundled-skills'
 
 export type ScopeAppId = 'claude' | 'codex'
 
-/** App con un server dell'archivio: OpenCode segue solo il valore generale, senza eccezioni per progetto. */
-export type TargetAppId = ScopeAppId | 'opencode'
-export const TARGET_APP_NAMES: Record<TargetAppId, string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' }
+/** App con un server dell'archivio: gli strumenti aggiuntivi seguono solo il valore generale, senza eccezioni per progetto. */
+export type TargetAppId = ScopeAppId | McpToolAppId
+export const TARGET_APP_NAMES: Record<TargetAppId, string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', cursor: 'Cursor', copilot: 'GitHub Copilot' }
 /** L'app a cui porta una destinazione dell'archivio. */
-export const targetApp = (t: SyncTargetId): TargetAppId => t === 'mcp-opencode' ? 'opencode' : t === 'claude' || t === 'claude-md' || t === 'mcp-claude' ? 'claude' : 'codex'
+export const targetApp = (t: SyncTargetId): TargetAppId => isToolTarget(t) ? TOOL_TARGETS[t] : t === 'claude' || t === 'claude-md' || t === 'mcp-claude' ? 'claude' : 'codex'
 
 export interface RepoScopeApp {
   app: TargetAppId

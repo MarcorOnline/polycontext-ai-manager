@@ -244,6 +244,34 @@ describe('altri strumenti di coding, in sola lettura', () => {
     expect(selected.every(i => i.loc.level === 'project')).toBe(true)
   })
 
+  it('Copilot CLI: enabled: false non spegne, disabled e disabledMcpServers sì, anche per il .mcp.json condiviso', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
+    const copilot = path.join(home, '.copilot')
+    const repo = path.join(home, 'repo')
+    const servers = (m: Record<string, object>) => JSON.stringify({ mcpServers: Object.fromEntries(Object.entries(m).map(([n, e]) => [n, { command: 'node', args: [n], ...e }])) })
+    await write(path.join(copilot, 'mcp-config.json'), servers({ acceso: { enabled: false }, spento: { disabled: true }, ovunque: {} }))
+    // Il file ammette i commenti.
+    await write(path.join(copilot, 'settings.json'), '{\n  // spenti ovunque\n  "disabledMcpServers": ["ovunque", 7]\n}')
+    await write(path.join(repo, '.mcp.json'), servers({ comune: {}, locale: {} }))
+    await fs.mkdir(path.join(repo, '.git'))
+    const inventory = async () => (await scan({ roots: [repo], excludeDirs: [], maxDepth: 0 }, fakePaths(home, { copilot }))).inventory
+    const state = (inv: Awaited<ReturnType<typeof inventory>>, app: 'copilot' | 'claude') =>
+      Object.fromEntries(inv.instances.filter((i) => i.kind === 'mcp' && inv.locations.find((l) => l.id === i.locationId)!.consumers.includes(app)).map((i) => [i.name, i.enabled]))
+
+    let inv = await inventory()
+    expect(state(inv, 'copilot')).toEqual({ acceso: true, spento: false, ovunque: false, comune: true, locale: true })
+    // Nessuna differenza fra i client: il file condiviso resta una posizione sola.
+    expect(inv.locations.filter((l) => l.path === path.join(repo, '.mcp.json'))).toHaveLength(1)
+
+    await write(path.join(repo, '.github', 'copilot', 'settings.json'), JSON.stringify({ disabledMcpServers: ['locale'] }))
+    inv = await inventory()
+    expect(state(inv, 'copilot')).toEqual({ acceso: true, spento: false, ovunque: false, comune: true, locale: false })
+    // Lo spegnimento di Copilot non tocca Claude, che legge lo stesso file.
+    expect(state(inv, 'claude')).toEqual({ comune: true, locale: true })
+    expect(inv.projects[0].overrides).toContainEqual({ apps: ['copilot'], kind: 'mcp', name: 'locale', value: 'off', file: path.join(repo, '.github', 'copilot', 'settings.json') })
+    expect(appBudget(inv, new Map(), 'copilot', repo).items.map((i) => i.inst.name).sort()).toEqual(['acceso', 'comune'])
+  })
+
   it('Antigravity sceglie una copia per nome nelle cinque cartelle e preferisce il server utente', async () => {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-tools-'))
     const antigravity = path.join(home, '.gemini')

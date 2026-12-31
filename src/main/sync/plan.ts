@@ -31,6 +31,8 @@ export interface Internal {
   replaceAll?: boolean
   group?: string
   backupId?: string
+  /** Ripristino di un collegamento in un progetto: se la cartella non c'è più, non si ricrea. */
+  project?: string
   entryIndex?: number
   /** Voce MCP: fp è l'impronta della voce, non del file (che Claude riscrive di continuo). */
   mcp?: { t: McpTargetId; name: string }

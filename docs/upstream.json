@@ -130,6 +130,16 @@
           "test/orcaSim.ts",
           "docs/INTERRUTTORI.md (Orca e i server MCP)"
         ]
+      },
+      {
+        "path": "src/shared/worktree/creation/create-preparation.ts",
+        "sha": "0ca9cf837c3d4aea0f431b209aeffa67960d7190",
+        "taken": true,
+        "why": "Il nome della cartella in cui Orca prepara i worktree prima di spostarli: lì PolyContext non scrive.",
+        "ours": [
+          "src/main/sync/repo.ts",
+          "docs/INTERRUTTORI.md (worktree in .orca-preparing)"
+        ]
       }
     ]
   }

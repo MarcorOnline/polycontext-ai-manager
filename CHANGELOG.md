@@ -2,6 +2,38 @@
 
 What changes for people using PolyContext, newest first. Cosa cambia per chi usa PolyContext, dalla versione più recente.
 
+## Unreleased
+
+### English
+
+- **Library MCP servers also reach Cursor and GitHub Copilot CLI**, if installed. In **Items**, managed MCP servers have a circle for each of them. New servers you bring into the library have these destinations already selected when nothing is lost in translation. Each change goes through a preview and a backup, and touches only that server’s entry.
+- Like OpenCode, Cursor and Copilot only follow the general setting. Turning a server off for everyone removes its entry, and turning it on again puts it back.
+- A server that only exists in Cursor or Copilot can now be brought into the library.
+- PolyContext now reads the MCP servers turned off in the GitHub Copilot settings, for all projects or a single one.
+- Settings: hiding several tools in a row no longer loses a choice. Number fields show the value actually saved, and leaving one empty no longer saves zero.
+- **Probe → Skills**: the “Choice not saved” warning goes away once a choice is saved.
+- **Mirroring, safer with your files.** Removing a mirrored skill from the library shows a preview first when it would change a project’s Claude settings. Realign no longer offers to move a Codex skill of yours that has the same name. If an installer writes its own skill over Poly’s reference, Poly keeps it and asks which one you want.
+- In **Items**, the dot of a plugin no longer ends the mirroring of a skill with the same name from another plugin.
+- Restoring a backup brings mirroring back as it was, including for a single project. It no longer drops other skills from the library.
+- Poly no longer recreates the folder of a project you deleted or renamed, and leaves alone the worktrees Orca is still preparing.
+- “Stop managing” a skill that is on in some projects only now leaves a normal copy there, instead of a link to the library.
+- One skill with an unsupported name no longer stops a whole plugin from being mirrored, and you can untick any skill in the preview. Poly also leaves out skills when Claude and Codex share the same skills folder.
+
+### Italiano
+
+- **I server MCP dell’archivio arrivano anche a Cursor e GitHub Copilot CLI**, se installati. In **Elementi** i server MCP in archivio hanno un cerchio per ognuno. Per i server nuovi che porti in archivio queste destinazioni sono già spuntate, quando la traduzione non perde niente. Ogni modifica passa da anteprima e backup e tocca solo la voce di quel server.
+- Come OpenCode, Cursor e Copilot seguono solo il valore generale. Spegnere un server per tutti toglie la sua voce, riaccenderlo la rimette.
+- Un server che c’è solo in Cursor o in Copilot ora si può portare in archivio.
+- PolyContext legge i server MCP spenti nelle impostazioni di GitHub Copilot, per tutti i progetti o per uno solo.
+- Impostazioni: nascondere più strumenti di seguito non perde più una scelta. I campi numerici mostrano il valore salvato davvero, e lasciarne uno vuoto non salva più zero.
+- **Sonda → Skill**: l’avviso «Scelta non salvata» sparisce quando una scelta viene salvata.
+- **Mirroring più attento ai tuoi file.** Togliere dall’archivio una skill in mirroring passa dall’anteprima se cambia le impostazioni di Claude di un progetto. Riallinea non propone più di spostare una tua skill di Codex con lo stesso nome. Se un installatore scrive una sua skill al posto del riferimento di Poly, Poly la tiene e ti chiede quale vuoi.
+- In **Elementi** il pallino di un plugin non termina più il mirroring di una skill omonima di un altro plugin.
+- Ripristinare un backup rimette il mirroring com’era, anche per un solo progetto. Non fa più uscire altre skill dall’archivio.
+- Poly non ricrea più la cartella di un progetto cancellato o rinominato, e non tocca i worktree che Orca sta ancora preparando.
+- «Smetti di gestire» una skill accesa solo in alcuni progetti ora lascia lì una copia normale, non un collegamento all’archivio.
+- Una skill con un nome non supportato non blocca più il mirroring di tutto il plugin, e nell’anteprima puoi togliere la spunta a qualsiasi skill. Poly lascia fuori le skill anche quando Claude e Codex usano la stessa cartella.
+
 ## 0.31.0
 
 ### English

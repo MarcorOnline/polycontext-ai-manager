@@ -4,8 +4,9 @@ import path from 'node:path'
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
 import YAML from 'yaml'
 import { tr } from '@shared/i18n'
-import type { McpTargetId } from '@shared/types'
+import { TARGET_APP_NAMES, targetApp, type McpTargetId, type McpToolAppId, type TargetAppId } from '@shared/types'
 import { editServer, readServers } from './openCodeFile'
+import { editMcpServer, readMcpServers } from './serversFile'
 import { HEADER, headerKeys } from './tomlKeys'
 
 /**
@@ -32,9 +33,14 @@ export interface McpDef {
   codex?: Record<string, unknown>
   /** Campi che solo OpenCode capisce (es. timeout, protocol), nella forma mcp.servers. */
   opencode?: Record<string, unknown>
+  /** Campi che solo Cursor capisce. */
+  cursor?: Record<string, unknown>
+  /** Campi che solo GitHub Copilot capisce (es. tools, timeout). */
+  copilot?: Record<string, unknown>
 }
 
 type Json = Record<string, unknown>
+const EXTRAS: TargetAppId[] = ['claude', 'codex', 'opencode', 'cursor', 'copilot']
 
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 const strMap = (v: unknown): Record<string, string> | undefined => {
@@ -65,9 +71,7 @@ export function normalizeDef(d: McpDef): McpDef {
   put('url', d.url)
   put('headers', d.headers)
   put('bearerTokenEnvVar', d.bearerTokenEnvVar)
-  put('claude', d.claude)
-  put('codex', d.codex)
-  put('opencode', d.opencode)
+  for (const k of EXTRAS) put(k, d[k])
   return out as unknown as McpDef
 }
 
@@ -87,12 +91,15 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex').slice(0,
 /** Parte della definizione che conta per una destinazione: gli extra dell'altra app non la riguardano. */
 export function viewFor(d: McpDef, t: McpTargetId | 'core'): McpDef {
   const n = normalizeDef(d)
-  const { claude, codex, opencode, ...core } = n
+  const core = { ...n }
+  for (const k of EXTRAS) delete core[k]
   if (t === 'core') return core
-  if (t === 'mcp-claude') return normalizeDef({ ...core, cwd: undefined, claude })
-  if (t === 'mcp-opencode') return normalizeDef({ ...core, opencode })
-  return normalizeDef({ ...core, codex })
+  const app = targetApp(t)
+  return normalizeDef({ ...core, ...(t === 'mcp-claude' ? { cwd: undefined } : {}), [app]: n[app] })
 }
+
+/** Gli extra di ciascuna app, cioè i campi della definizione che le altre non capiscono. */
+export const extrasOf = (d: McpDef | undefined): Partial<Pick<McpDef, TargetAppId>> => Object.fromEntries(EXTRAS.flatMap((k) => (d?.[k] ? [[k, d[k]]] : [])))
 
 export const defHash = (d: McpDef): string => sha(canonical(normalizeDef(d)))
 export const viewHash = (d: McpDef, t: McpTargetId | 'core'): string => sha(canonical(viewFor(d, t)))
@@ -242,12 +249,72 @@ export function openCodeOnly(e: Json): boolean {
   return canonical(toOpenCode(d)) !== canonical(full) || coreTexts(d).some((s) => OPENCODE_REF.test(s))
 }
 
+// ---------------- Cursor (~/.cursor/mcp.json) e GitHub Copilot (~/.copilot/mcp-config.json), mcpServers.<nome> ----------------
+
+/**
+ * La forma di Claude con in più cwd. Verificato il 31/12/2026 con Cursor CLI 2026.12.23 e Copilot CLI 1.0.129:
+ * - Cursor espande ${env:NOME} (e ${NOME}), passa ai server solo le variabili di sistema e quelle in `env`, e non ha un interruttore nel file;
+ * - Copilot espande ${NOME} (e $NOME) e vuole `tools`, che per default è ["*"].
+ */
+type ServersApp = 'cursor' | 'copilot'
+const SERVER_CORE = new Set(['type', 'command', 'args', 'cwd', 'env', 'url', 'headers'])
+const isCore = ([k]: [string, unknown]) => SERVER_CORE.has(k)
+
+const fromServers = (app: ServersApp) => (e: Json): McpDef => {
+  const all = Object.entries(e)
+  const core = Object.fromEntries(all.filter(isCore))
+  const { cwd, ...rest } = (app === 'cursor' ? mapText(core, (s) => s.replace(/\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, '${$1}')) : core) as Json
+  const d = fromClaude(rest)
+  if (d.transport === 'stdio' && cwd !== undefined) d.cwd = String(cwd)
+  return normalizeDef({ ...d, [app]: Object.fromEntries(all.filter((x) => !isCore(x) && !(app === 'copilot' && x[0] === 'tools' && canonical(x[1]) === '["*"]'))) })
+}
+
+const toServers = (app: ServersApp) => (d: McpDef): Json => {
+  const e = noEmpty(toClaude({ ...d, claude: undefined }))
+  if (d.transport === 'stdio' && d.cwd) e.cwd = d.cwd
+  if (app === 'copilot') return { ...e, tools: ['*'], ...(d.copilot ?? {}) }
+  if (d.transport !== 'sse') delete e.type
+  return { ...(mapText(e, (s) => s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, '${env:$1}')) as Json), ...(d.cursor ?? {}) }
+}
+export const [fromCursor, toCursor, fromCopilot, toCopilot] = [fromServers('cursor'), toServers('cursor'), fromServers('copilot'), toServers('copilot')]
+
+const noEmpty = (e: Json): Json => Object.fromEntries(Object.entries(e).filter(([, v]) => v !== undefined && !(Array.isArray(v) && !v.length) && !(isObj(v) && !Object.keys(v).length)))
+
+/** Quello che solo quell'app espande: per le altre è testo, o il nome di un'altra variabile. */
+const OWN_REF: Record<ServersApp, RegExp> = { cursor: /\$\{(env:|userHome\}|workspaceFolder|pathSeparator\}|\/\})/, copilot: /\$[A-Za-z_]/ }
+
+/** Il tipo di una voce come lo scriviamo noi: Cursor lo lascia implicito tranne per SSE, Copilot lo ha sempre. */
+function plainType(app: ServersApp, e: Json): unknown {
+  const copilot = app === 'copilot'
+  if (e.command !== undefined) return e.type === undefined || e.type === 'stdio' || (copilot && e.type === 'local') ? (copilot ? 'stdio' : undefined) : e.type
+  if (e.type === 'sse') return 'sse'
+  return !copilot ? undefined : e.type === undefined || e.type === 'streamable-http' ? 'http' : e.type
+}
+
+function serversOnly(app: ServersApp, e: Json): boolean {
+  const d = fromServers(app)(e)
+  const plain = noEmpty({ ...e, type: plainType(app, e), ...(app === 'copilot' ? { tools: e.tools ?? ['*'] } : {}) })
+  // In Cursor ${NOME} e ${env:NOME} sono la stessa cosa.
+  const refs = app === 'cursor' ? mapText(plain, (s) => s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, '${env:$1}')) : plain
+  return (e.command !== undefined && e.url !== undefined) || canonical(noEmpty(toServers(app)(d))) !== canonical(refs) || coreTexts(d).some((s) => OWN_REF[app].test(s))
+}
+
+/** Una voce che non si può portare nell'archivio senza cambiarne il senso per le altre app. */
+export const onlyThere = (t: McpTargetId, e: Json): boolean => (t === 'mcp-opencode' ? openCodeOnly(e) : t === 'mcp-cursor' ? serversOnly('cursor', e) : t === 'mcp-copilot' ? serversOnly('copilot', e) : false)
+
 /** Una voce dice già quello che dice la definizione, per quella destinazione. */
 export function sameEntry(t: McpTargetId, e: Json, d: McpDef): boolean {
   if (viewHash(fromTarget(t, e), t) !== viewHash(d, t)) return false
-  // ${X} scritto in opencode.json sembra uguale al riferimento dell'archivio, ma OpenCode non lo espande.
-  return t !== 'mcp-opencode' || !openCodeOnly(e) || canonical(e) === canonical(toTarget(t, d))
+  // Per esempio ${X} scritto in opencode.json sembra uguale al riferimento dell'archivio, ma OpenCode non lo espande.
+  return !onlyThere(t, e) || canonical(e) === canonical(toTarget(t, d))
 }
+
+/** Le app che accettano il trasporto SSE. */
+export const hasSse = (t: McpTargetId): boolean => t === 'mcp-claude' || t === 'mcp-cursor' || t === 'mcp-copilot'
+
+/** I campi di Claude senza cui il server non si autentica: negli altri strumenti non passano. */
+const claudeOnlyFields = (d: McpDef, app: McpToolAppId): string[] =>
+  ['headersHelper', 'oauth'].filter((k) => d.claude?.[k] !== undefined && d[app]?.[k] === undefined).map((k) => tr(`il campo ${k} di Claude non passa a ${TARGET_APP_NAMES[app]}`, `Claude's ${k} field does not carry over to ${TARGET_APP_NAMES[app]}`))
 
 /** Motivi per cui una definizione non si traduce fedelmente in una destinazione. */
 export function unsupported(d: McpDef, t: McpTargetId): string[] {
@@ -261,7 +328,15 @@ export function unsupported(d: McpDef, t: McpTargetId): string[] {
     if (d.transport === 'sse') out.push(tr('OpenCode non supporta il trasporto SSE', 'OpenCode does not support the SSE transport'))
     if (coreTexts(d).some((s) => /\$\{/.test(s.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, '')))) out.push(tr('OpenCode espande solo {env:NOME}: ${VAR:-valore} e simili resterebbero testo', 'OpenCode only expands {env:NAME}: ${VAR:-value} and similar would stay as text'))
     if (coreTexts(d).some((s) => OPENCODE_REF.test(s))) out.push(tr('OpenCode espanderebbe {env:…} o {file:…}, che per le altre app sono testo', 'OpenCode would expand {env:…} or {file:…}, which are plain text for the other apps'))
-    for (const k of ['headersHelper', 'oauth']) if (d.claude?.[k] !== undefined && d.opencode?.[k] === undefined) out.push(tr(`il campo ${k} di Claude non passa a OpenCode`, `Claude's ${k} field does not carry over to OpenCode`))
+    out.push(...claudeOnlyFields(d, 'opencode'))
+  } else if (t === 'mcp-cursor') {
+    if (coreTexts(d).some((s) => OWN_REF.cursor.test(s))) out.push(tr('Cursor espanderebbe ${env:…}, ${userHome} e simili, che per le altre app sono testo', 'Cursor would expand ${env:…}, ${userHome} and similar, which are plain text for the other apps'))
+    if (d.cwd) out.push(tr("L'editor di Cursor può ignorare la cartella di lavoro (cwd): la usa la CLI", "Cursor's editor may ignore the working folder (cwd): the CLI uses it"))
+    out.push(...claudeOnlyFields(d, 'cursor'))
+  } else if (t === 'mcp-copilot') {
+    if (d.url && !/^https?:\/\/[^/?#$]+([/?#]|$)/i.test(d.url)) out.push(tr("Copilot salta un server con una variabile nell'host o nella porta dell'URL", 'Copilot skips a server with a variable in the host or port of the URL'))
+    if (coreTexts(d).some((s) => OWN_REF.copilot.test(s))) out.push(tr('Copilot espanderebbe anche $NOME, che per le altre app è testo', 'Copilot would also expand $NAME, which is plain text for the other apps'))
+    out.push(...claudeOnlyFields(d, 'copilot'))
   } else if (d.cwd) {
     out.push(tr('Claude non ha una cartella di lavoro (cwd) per i server MCP', 'Claude has no working folder (cwd) for MCP servers'))
   }
@@ -283,9 +358,7 @@ export function literalSecrets(d: McpDef): string[] {
       else walk(v, `${where}.${k}`)
     }
   }
-  walk(d.claude, 'claude')
-  walk(d.codex, 'codex')
-  walk(d.opencode, 'opencode')
+  for (const k of EXTRAS) walk(d[k], k)
   return out
 }
 
@@ -294,10 +367,10 @@ export function literalSecrets(d: McpDef): string[] {
 const defHeader = (): string =>
   tr(
     `# Server MCP gestito da PolyContext. Nessun segreto qui: solo nomi di variabili d'ambiente.
-# claude: / codex: / opencode: contengono i campi che solo quell'app capisce.
+# claude: / codex: / opencode: / cursor: / copilot: contengono i campi che solo quell'app capisce.
 `,
     `# MCP server managed by PolyContext. No secrets here: only environment variable names.
-# claude: / codex: / opencode: hold the fields that only that app understands.
+# claude: / codex: / opencode: / cursor: / copilot: hold the fields that only that app understands.
 `
   )
 
@@ -355,21 +428,14 @@ export async function readCodexServers(file: string): Promise<Record<string, Jso
   return isObj(t.mcp_servers) ? (t.mcp_servers as Record<string, Json>) : {}
 }
 
-export async function readOpenCodeServers(file: string): Promise<Record<string, Json> | undefined> {
-  let raw: string
-  try {
-    raw = await fs.readFile(file, 'utf8')
-  } catch {
-    return undefined
-  }
-  return readServers(raw)
+/** I server di un file JSON con commenti; undefined se il file non c'è. */
+const readWith = (parse: (raw: string) => Record<string, Json>) => async (file: string): Promise<Record<string, Json> | undefined> => {
+  const raw = await fs.readFile(file, 'utf8').catch(() => undefined)
+  return raw === undefined ? undefined : parse(raw)
 }
+export const readOpenCodeServers = readWith(readServers)
 
-export async function readEntry(t: McpTargetId, file: string, name: string): Promise<Json | undefined> {
-  if (t === 'mcp-claude') return (await readClaudeServers(file))?.user[name]
-  if (t === 'mcp-opencode') return (await readOpenCodeServers(file))?.[name]
-  return (await readCodexServers(file))?.[name]
-}
+export const readEntry = async (t: McpTargetId, file: string, name: string): Promise<Json | undefined> => (await FORMATS[t].read(file))?.[name]
 
 // ---------------- Scrittura mirata di una sola voce ----------------
 
@@ -431,15 +497,11 @@ export function writeClaudeEntry(file: string, name: string, entry: Json | undef
   })
 }
 
-/** Imposta (o toglie) un server in opencode.json: commenti, ordine e forma del file restano com'erano. */
-export async function writeOpenCodeEntry(file: string, name: string, entry: Json | undefined): Promise<void> {
+/** Imposta (o toglie) un server nel file di uno strumento aggiuntivo: commenti, ordine e forma del file restano com'erano. */
+const writeWith = (edit: (raw: string, name: string, entry: Json | undefined) => string) => async (file: string, name: string, entry: Json | undefined): Promise<void> => {
   // Un file collegato (dotfiles) si aggiorna dove sta davvero, senza sostituire il collegamento.
   const real = await fs.realpath(file).catch(() => file)
-  return rewrite(real, (raw) => editServer(raw, name, entry))
-}
-
-export function replaceCodexBlock(raw: string, name: string, entry: Json | undefined): string {
-  return replaceTomlTable(raw, ['mcp_servers', name], entry)
+  return rewrite(real, (raw) => edit(raw, name, entry))
 }
 
 /**
@@ -575,13 +637,28 @@ export function writeJsonPath(file: string, keyPath: string[], value: unknown): 
   })
 }
 
-export function writeEntry(t: McpTargetId, file: string, name: string, entry: Json | undefined): Promise<void> {
-  if (t === 'mcp-opencode') return writeOpenCodeEntry(file, name, entry)
-  return t === 'mcp-claude' ? writeClaudeEntry(file, name, entry) : writeCodexEntry(file, name, entry)
+// ---------------- Una destinazione, il suo file e la sua forma ----------------
+
+interface Format {
+  /** I server utente del file; undefined se il file non c'è. */
+  read: (file: string) => Promise<Record<string, Json> | undefined>
+  write: (file: string, name: string, entry: Json | undefined) => Promise<void>
+  from: (e: Json) => McpDef
+  to: (d: McpDef) => Json
 }
 
-export const fromTarget = (t: McpTargetId, e: Json): McpDef => (t === 'mcp-claude' ? fromClaude(e) : t === 'mcp-opencode' ? fromOpenCode(e) : fromCodex(e))
-export const toTarget = (t: McpTargetId, d: McpDef): Json => (t === 'mcp-claude' ? toClaude(d) : t === 'mcp-opencode' ? toOpenCode(d) : toCodex(d))
+const FORMATS: Record<McpTargetId, Format> = {
+  'mcp-claude': { read: async (f) => (await readClaudeServers(f))?.user, write: writeClaudeEntry, from: fromClaude, to: toClaude },
+  'mcp-codex': { read: readCodexServers, write: writeCodexEntry, from: fromCodex, to: toCodex },
+  'mcp-opencode': { read: readOpenCodeServers, write: writeWith(editServer), from: fromOpenCode, to: toOpenCode },
+  'mcp-cursor': { read: readWith(readMcpServers), write: writeWith(editMcpServer), from: fromCursor, to: toCursor },
+  'mcp-copilot': { read: readWith(readMcpServers), write: writeWith(editMcpServer), from: fromCopilot, to: toCopilot }
+}
+
+export const readTargetServers = (t: McpTargetId, file: string): Promise<Record<string, Json> | undefined> => FORMATS[t].read(file)
+export const writeEntry = (t: McpTargetId, file: string, name: string, entry: Json | undefined): Promise<void> => FORMATS[t].write(file, name, entry)
+export const fromTarget = (t: McpTargetId, e: Json): McpDef => FORMATS[t].from(e)
+export const toTarget = (t: McpTargetId, d: McpDef): Json => FORMATS[t].to(d)
 
 /** Server interni di Codex (installati con l'app, es. node_repl): non si sincronizzano. */
 export function isCodexInternal(e: Json, codexHome: string): boolean {

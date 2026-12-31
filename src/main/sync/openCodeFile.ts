@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { tr } from '@shared/i18n'
 import { openCodeConfigFiles } from '../paths/resolver'
 import { applyDocOps, canon, DocEditError, parseDoc, type DocOp } from './docEdit'
+import { entryOps } from './serversFile'
 
 /**
  * I server MCP nel file utente di OpenCode. Verificato con OpenCode 2.5.1 il 30/12/2026:
@@ -60,16 +61,6 @@ export function readServers(raw: string): Record<string, Json> {
   for (const [k, v] of Object.entries(flat)) out[k] = normalizeFlat(v as Json)
   for (const [k, v] of Object.entries(nested)) out[k] = normalizeNested(v as Json)
   return out
-}
-
-/** Le modifiche chiave per chiave da una voce all'altra: i commenti dentro la voce restano. */
-function entryOps(at: string[], cur: Json | undefined, next: Json): DocOp[] {
-  if (!cur) return [{ op: 'set', key: at, value: next }]
-  const ops: DocOp[] = Object.keys(cur)
-    .filter((k) => !(k in next))
-    .map((k) => ({ op: 'unset', key: [...at, k] }))
-  for (const [k, value] of Object.entries(next)) if (canon(cur[k]) !== canon(value)) ops.push({ op: 'set', key: [...at, k], value })
-  return ops
 }
 
 /**

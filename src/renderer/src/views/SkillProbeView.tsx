@@ -40,7 +40,7 @@ export function SkillProbeView({ ctx }: { ctx: Ctx }) {
   function choose(patch: Partial<Settings['skillProbe']>) {
     const next = { ...view, ...patch }
     setView(next)
-    void ctx.saveSettings({ skillProbe: next }).catch(() => setUnsaved(tr('Scelta non salvata: vale fino alla chiusura della scheda.', 'Choice not saved: it lasts until you leave this tab.')))
+    void ctx.saveSettings({ skillProbe: next }).then(() => setUnsaved(''), () => setUnsaved(tr('Scelta non salvata: vale fino alla chiusura della scheda.', 'Choice not saved: it lasts until you leave this tab.')))
   }
 
   function run(jobs: Job[]) {

@@ -291,12 +291,13 @@ export class AppService extends EventEmitter<ServiceEvents> {
     if ((scanChanged || langChanged || (!prev.onboarded && next.onboarded)) && next.onboarded) void this.scanNow()
     else if (prev.scanIntervalMin !== next.scanIntervalMin) this.schedule()
     if (langChanged) void this.sync.refresh()
-    // Nascondere o mostrare OpenCode cambia le destinazioni dell'archivio (sync/context.ts › hasTarget).
+    // Nascondere o mostrare uno strumento cambia le destinazioni dell'archivio (sync/context.ts › hasTarget).
     if (prev.ssotPath !== next.ssotPath || prev.sync.watch !== next.sync.watch || hiddenChanged) {
       await this.sync.restartWatcher()
       void this.sync.refresh()
     }
-    return next
+    // Durante le attese può essere arrivata un'altra modifica: si risponde con lo stato attuale, non con quello di questa.
+    return this.settings.get()
   }
 
   // ---------------- Uso delle skill (cronologie delle chat, sola lettura) ----------------

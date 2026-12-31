@@ -60,7 +60,8 @@ export interface Ctx {
   probes: Probes
   /** Uso delle skill negli ultimi 30 giorni; undefined finché non è pronto. */
   usage?: SkillUsage
-  saveSettings: (p: Partial<Settings>) => Promise<void>
+  /** Restituisce le impostazioni salvate davvero: il main può correggere un valore fuori dai limiti. */
+  saveSettings: (p: Partial<Settings>) => Promise<Settings>
   profile: (hashes: string[], force: boolean) => void
   goto: (t: Tab, filter?: string) => void
   filter?: string
@@ -133,7 +134,11 @@ export function App() {
     return () => offs.forEach((f) => f())
   }, [])
 
-  const saveSettings = useCallback(async (p: Partial<Settings>) => setSettings(await window.api.updateSettings(p)), [])
+  const saveSettings = useCallback(async (p: Partial<Settings>) => {
+    const next = await window.api.updateSettings(p)
+    setSettings(next)
+    return next
+  }, [])
   const profile = useCallback((hashes: string[], force: boolean) => {
     setRunning((prev) => new Set([...prev, ...hashes]))
     return window.api.profileMcp(hashes, force)

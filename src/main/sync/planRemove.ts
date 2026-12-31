@@ -6,8 +6,10 @@ import { exists, isDir } from '../core/fsutil'
 import { fingerprint, inspect, pointsTo, samePath } from './fsops'
 import { entryFp, mcpFile, readDef, readEntry } from './mcp'
 import { claudeInstallations, installedPlugins, installedPluginsFile, scopeSettingsFile, type ClaudeInstallation } from './plugins'
-import { analyzeRepo, mcpRemovalEdits, overrideOf } from './scope'
-import { SKILL_TARGETS, MCP_TARGETS, INSTR_FILE, parseKey, targetPath, tilde, hasTarget, noOpenCode, whereList, shadowWarning, ctx, scopeCtx, type Ctx } from './context'
+import { gitLayout, repoSkillDir } from './repo'
+import { analyzeRepo, isUserFile, mcpRemovalEdits, overrideOf } from './scope'
+import { SKILL_TARGETS, MCP_TARGETS, INSTR_FILE, parseKey, targetPath, tilde, hasTarget, noTarget, whereList, shadowWarning, ctx, scopeCtx, type Ctx } from './context'
+import { isMirrored } from './mirror'
 import { newPlan, push, pushEdit, type PlanEnv } from './plan'
 
 const scopeLabel = (s: ClaudeInstallation['scope']): string =>
@@ -28,13 +30,32 @@ export async function mirrorLinks(c: Ctx, name: string): Promise<string[]> {
   return out
 }
 
+/** I collegamenti di una skill dell'archivio nei progetti che la accendono, worktree compresi. */
+export async function projectLinks(c: Ctx, name: string): Promise<string[]> {
+  const ssot = path.join(c.root, 'skills', name)
+  const out: string[] = []
+  for (const [repo, rules] of Object.entries(c.manifest.repos)) {
+    if (!rules.on?.includes(`skill:${name}`)) continue
+    for (const dir of (await gitLayout(repo)).dirs)
+      for (const app of ['claude', 'codex'] as const) {
+        const d = await repoSkillDir(dir, app)
+        const p = 'dir' in d ? path.join(d.dir, name) : undefined
+        if (!p || isUserFile(c.paths, p) || out.some((x) => samePath(x, p))) continue
+        if ((await inspect(p)).kind === 'link' && (await pointsTo(p, ssot))) out.push(p)
+      }
+  }
+  return out
+}
+
 export async function planUnmanage(env: PlanEnv, keys: string[]): Promise<SyncPlan> {
   const c = await ctx(env.opts)
   const rec = newPlan(env.plans, 'unmanage')
-  if (keys.length && keys.every((k) => k.startsWith('skill:') && c.manifest.skills[k.slice(6)]?.mirror)) rec.plan.mirror = true
+  const mirrored = new Set<string>()
+  for (const k of keys) if (k.startsWith('skill:') && (await isMirrored(c, k.slice(6)))) mirrored.add(k)
+  if (keys.length && keys.every((k) => mirrored.has(k))) rec.plan.mirror = true
   for (const key of keys) {
     const { kind, name } = parseKey(key)
-    const mirror = kind === 'skill' && c.manifest.skills[name]?.mirror
+    const mirror = mirrored.has(key) && c.manifest.skills[name].mirror
     if (mirror) {
       const agent = mirror.from === 'claude' ? 'Claude' : 'Codex'
       const links = (await mirrorLinks(c, name)).map((p) => tilde(p, c.paths.home)).join(', ')
@@ -42,7 +63,11 @@ export async function planUnmanage(env: PlanEnv, keys: string[]): Promise<SyncPl
         detail: tr(`Togli ${name} dall'archivio${links ? ` e da ${links}` : ''}: il mirroring finisce, la skill resta in ${agent}`, `Remove ${name} from the library${links ? ` and from ${links}` : ''}: mirroring ends, the skill stays in ${agent}`) })
       const { targets } = c.manifest.skills[name]
       const off = scopeCtx(c, { version: 1, skills: { [name]: { targets, default: 'off' } }, mcp: {}, instructions: {}, repos: {} })
-      for (const repo of Object.keys(c.manifest.repos)) if (overrideOf(c.manifest, key, repo)) for (const e of (await analyzeRepo(off, repo, c.manifest, new Set([key]))).edits) await pushEdit(c, rec, e)
+      for (const repo of Object.keys(c.manifest.repos)) if (overrideOf(c.manifest, key, repo)) for (const e of (await analyzeRepo(off, repo, c.manifest, new Set([key]))).edits) {
+        // Senza anteprima si tolgono solo i collegamenti di Poly: le impostazioni di un progetto si mostrano prima.
+        if (e.edit.kind !== 'unlink') delete rec.plan.mirror
+        await pushEdit(c, rec, e)
+      }
       continue
     }
     if (kind === 'mcp') {
@@ -61,7 +86,9 @@ export async function planUnmanage(env: PlanEnv, keys: string[]): Promise<SyncPl
     }
     const entry = kind === 'skill' ? c.manifest.skills[name] : c.manifest.instructions[name]
     if (!entry) continue
-    const where = whereList(c, entry.targets, name)
+    // Una skill accesa solo in alcuni progetti ha lì i suoi collegamenti, non a livello utente.
+    const off = kind === 'skill' && c.manifest.skills[name].default === 'off'
+    const where = off ? (await projectLinks(c, name)).map((p) => tilde(p, c.paths.home)).join(', ') || tr('nessuno', 'none') : whereList(c, entry.targets, name)
     push(rec, {
       op: 'unmanage',
       itemKey: key,
@@ -121,7 +148,7 @@ export async function planRemove(env: PlanEnv, keys: string[]): Promise<SyncPlan
     )
     for (const t of MCP_TARGETS) {
       if (!hasTarget(c, t)) {
-        if (m.targets.includes(t)) rec.plan.warnings.push(noOpenCode(name))
+        if (m.targets.includes(t)) rec.plan.warnings.push(noTarget(name, t))
         continue
       }
       const file = targetPath(c.paths, t, name)

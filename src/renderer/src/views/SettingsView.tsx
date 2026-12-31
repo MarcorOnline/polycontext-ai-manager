@@ -29,11 +29,31 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
   }, [])
 
   const save = async (patch: Partial<Settings>, msg = tr('Salvato', 'Saved')) => {
-    await ctx.saveSettings(patch)
+    const next = await ctx.saveSettings(patch)
     setSaved(msg)
     setTimeout(() => setSaved(undefined), 1800)
+    return next
   }
-  const num = (k: keyof Settings) => (e: React.ChangeEvent<HTMLInputElement>) => void save({ [k]: Number(e.target.value) } as Partial<Settings>)
+  /** Campi che si salvano uscendo: dopo il salvataggio mostrano il valore in uso, che il main può aver corretto. */
+  const field = (k: 'maxDepth' | 'scanIntervalMin' | 'autostartDelaySec' | 'mcpTimeoutSec' | 'claudeEstimateFactor' | 'ssotPath') => ({
+    defaultValue: s[k],
+    onBlur: async (e: React.FocusEvent<HTMLInputElement>) => {
+      const el = e.currentTarget
+      const text = el.value.trim()
+      // Un percorso vuoto torna a quello predefinito, un numero vuoto non dice niente.
+      const same = text === String(s[k]) || (!text && k !== 'ssotPath')
+      const next = same ? s : await save({ [k]: k === 'ssotPath' ? text : Number(text) })
+      el.value = String(next[k])
+    }
+  })
+  // La risposta del main può aspettare una scansione: i clic successivi partono dalla scelta già fatta, non da quella salvata.
+  const [hidden, setHidden] = useState(s.hiddenTools)
+  useEffect(() => setHidden(s.hiddenTools), [s.hiddenTools])
+  const showTool = (t: Settings['hiddenTools'][number], on: boolean) => {
+    const hiddenTools = on ? hidden.filter((x) => x !== t) : [...hidden, t]
+    setHidden(hiddenTools)
+    save({ hiddenTools }).catch(() => setHidden(s.hiddenTools))
+  }
 
   const probes = {
     opencode: { key: 'openCodeProbe', warning: tr(
@@ -135,7 +155,7 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
         <div className="form">
           <label>
             {tr('Profondità massima', 'Max depth')}
-            <input type="number" min={1} max={12} defaultValue={s.maxDepth} onBlur={num('maxDepth')} />
+            <input type="number" min={1} max={12} {...field('maxDepth')} />
           </label>
           <label className="wide">
             {tr('Cartelle escluse (separate da virgola)', 'Excluded folders (comma-separated)')}
@@ -167,7 +187,7 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
         </p>
         <div className="form tool-choices">
           {TOOL_CHOICES.map((t) => {
-            const visible = !s.hiddenTools.includes(t)
+            const visible = !hidden.includes(t)
             const extra = t !== 'orca' && t !== 'claude' && t !== 'codex'
             const name = extra ? APP_LABELS[t] : t === 'orca' ? 'Orca' : t === 'claude' ? 'Claude' : 'Codex'
             const probe = extra && visible && probes[t]
@@ -177,7 +197,7 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
                   <input
                     type="checkbox"
                     checked={visible}
-                    onChange={(e) => void save({ hiddenTools: e.target.checked ? s.hiddenTools.filter((x) => x !== t) : [...s.hiddenTools, t] })}
+                    onChange={(e) => showTool(t, e.target.checked)}
                   />
                   {name}
                   {extra && !ctx.info.installedTools.includes(t) && <span className="muted small">{tr('non rilevato su questo computer', 'not detected on this computer')}</span>}
@@ -194,7 +214,7 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
             )
           })}
         </div>
-        {s.hiddenTools.some(t => t === 'opencode' || t === 'claude' || t === 'codex') && (
+        {hidden.some(t => t === 'opencode' || t === 'claude' || t === 'codex') && (
           <p className="muted small">
             {tr(
               'Le skill in mirroring, i collegamenti e gli hook che Poly Bridge ha già creato restano attivi. Per toglierli, mostra di nuovo gli strumenti coinvolti e usa Agenti.',
@@ -232,7 +252,7 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
         <div className="form">
           <label>
             {tr('Ri-scansione ogni (minuti)', 'Rescan every (minutes)')}
-            <input type="number" min={5} max={1440} defaultValue={s.scanIntervalMin} onBlur={num('scanIntervalMin')} />
+            <input type="number" min={5} max={1440} {...field('scanIntervalMin')} />
           </label>
           <label className="check">
             <input type="checkbox" checked={s.autostart} onChange={(e) => void save({ autostart: e.target.checked })} />
@@ -240,7 +260,7 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
           </label>
           <label>
             {tr('Ritardo dopo l’accesso (secondi)', 'Delay after login (seconds)')}
-            <input type="number" min={0} max={1800} defaultValue={s.autostartDelaySec} onBlur={num('autostartDelaySec')} />
+            <input type="number" min={0} max={1800} {...field('autostartDelaySec')} />
           </label>
           <label className="check">
             <input type="checkbox" checked={s.mascot} onChange={(e) => void save({ mascot: e.target.checked })} />
@@ -262,11 +282,11 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
         <div className="form">
           <label>
             {tr('Timeout per server (secondi)', 'Timeout per server (seconds)')}
-            <input type="number" min={2} max={60} defaultValue={s.mcpTimeoutSec} onBlur={num('mcpTimeoutSec')} />
+            <input type="number" min={2} max={60} {...field('mcpTimeoutSec')} />
           </label>
           <label>
             {tr('Fattore stima Claude', 'Claude estimate factor')}
-            <input type="number" step={0.05} min={1} max={2} defaultValue={s.claudeEstimateFactor} onBlur={num('claudeEstimateFactor')} />
+            <input type="number" step={0.05} min={1} max={2} {...field('claudeEstimateFactor')} />
           </label>
         </div>
         <p className="muted small">
@@ -381,7 +401,7 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
         <div className="form">
           <label className="wide">
             {tr('Repository centrale (Single Source of Truth)', 'Central repository (single source of truth)')}
-            <input defaultValue={s.ssotPath} onBlur={(e) => void save({ ssotPath: e.target.value.trim() })} />
+            <input {...field('ssotPath')} />
           </label>
         </div>
         <p className="muted small">{tr('L’archivio delle skill, istruzioni e server MCP gestiti. Ogni scrittura passa da un piano con anteprima e backup.', 'The library of managed skills, instructions and MCP servers. Every write goes through a plan with preview and backup.')}</p>

@@ -101,7 +101,7 @@ button.dist-dot:hover, .default-switch:hover { background: color-mix(in srgb, va
 .inv-pop [role=option] { cursor: pointer; padding: 7px 9px; border-radius: 5px; overflow-wrap: anywhere; }
 .inv-pop [role=option]:hover { background: var(--panel-2); }
 .inv-pop [aria-selected=true] { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
-.inv-pop .small, .inv-hint, .inv-foot, .inv-empty { color: var(--ink-soft); }
+.inv-pop .small, .inv-foot, .inv-empty { color: var(--ink-soft); }
 .inv-search { position: relative; }
 .inv-search input { padding-left: 31px; width: clamp(172px, 22cqw, 290px); }
 .inv-search svg { position: absolute; left: 9px; top: 9px; color: var(--ink-soft); }

@@ -4,9 +4,12 @@ import {
   presentApps,
   BRIDGE_ROUTES,
   SYNC_TARGET_LABELS,
+  TARGET_APP_NAMES,
+  TOOL_TARGETS,
   type AdoptCandidate,
   type AdoptRequest,
   type BackupInfo,
+  type McpToolTargetId,
   type PlanItemInfo,
   type ScoutRisk,
   type ScoutVerdict,
@@ -116,7 +119,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
   const [error, setError] = useState<string>()
   const [query, setQuery] = useState('')
   const [showIgnored, setShowIgnored] = useState(false)
-  const openCode = !!ctx.inventory && presentApps(ctx.inventory).includes('opencode')
+  const tools = (Object.keys(TOOL_TARGETS) as McpToolTargetId[]).filter((t) => ctx.inventory && presentApps(ctx.inventory).includes(TOOL_TARGETS[t]))
 
   const reloadSide = useCallback(async () => {
     const [l, b] = await Promise.all([window.api.getSyncLog(), window.api.getBackups()])
@@ -327,7 +330,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                       <button
                         className="btn small ghost"
                         disabled={busy}
-                        title={tr("Toglie il server dall'archivio, da Claude, Codex, OpenCode e dai repo, con il backup", 'Removes the server from the library, Claude, Codex, OpenCode and the repos, with a backup')}
+                        title={tr("Toglie il server dall'archivio, dalle app in cui l'archivio lo scrive e dai repo, con il backup", 'Removes the server from the library, the apps the library writes it to and the repos, with a backup')}
                         onClick={() => void openPlan(window.api.planRemove([i.key]))}
                       >
                         {tr('Rimuovi dalle app…', 'Remove from the apps…')}
@@ -387,8 +390,8 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
         </div>
         <p className="desc">
           {tr(
-            "Ogni elemento viene copiato nell'archivio e le cartelle delle app diventano collegamenti all'archivio. Per i server MCP l'archivio tiene la definizione e PolyContext scrive solo quella voce in ~/.claude.json, ~/.codex/config.toml e, se c'è, nella configurazione di OpenCode; i token restano nelle variabili d'ambiente. Quello che viene sostituito va nel backup. Prima vedi l'elenco esatto delle operazioni.",
-            'Each item is copied into the library and the app folders become links to the library. For MCP servers the library keeps the definition and PolyContext writes only that entry in ~/.claude.json, ~/.codex/config.toml and, if present, the OpenCode configuration; tokens stay in environment variables. Anything replaced goes to the backup. You see the exact list of operations first.'
+            "Ogni elemento viene copiato nell'archivio e le cartelle delle app diventano collegamenti all'archivio. Per i server MCP l'archivio tiene la definizione e PolyContext scrive solo quella voce in ~/.claude.json, ~/.codex/config.toml e, se ci sono, nelle configurazioni degli altri strumenti; i token restano nelle variabili d'ambiente. Quello che viene sostituito va nel backup. Prima vedi l'elenco esatto delle operazioni.",
+            'Each item is copied into the library and the app folders become links to the library. For MCP servers the library keeps the definition and PolyContext writes only that entry in ~/.claude.json, ~/.codex/config.toml and, if present, the configuration of the other tools; tokens stay in environment variables. Anything replaced goes to the backup. You see the exact list of operations first.'
           )}
         </p>
         <p className="desc">
@@ -482,7 +485,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                       ))}
                     </td>
                     <td>
-                      <TargetPicker kind={c.kind} openCode={openCode} value={d.targets} onChange={(targets) => upd(c.key, { targets })} />
+                      <TargetPicker kind={c.kind} tools={tools} value={d.targets} onChange={(targets) => upd(c.key, { targets })} />
                       {!!c.projects?.length && (
                         <label
                           className="row small"
@@ -493,8 +496,8 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                                   'No user link; in the projects a link to the library, excluded from git. The exceptions stay in the manifest'
                                 )
                               : tr(
-                                  "Niente voce utente in Claude, enabled = false in Codex; l'eccezione accesa resta nel manifest. OpenCode non applica le eccezioni: lì resta spento",
-                                  'No user entry in Claude, enabled = false in Codex; the on exception stays in the manifest. OpenCode does not apply exceptions: it stays off there'
+                                  "Niente voce utente in Claude, enabled = false in Codex; l'eccezione accesa resta nel manifest. Gli altri strumenti non applicano le eccezioni: lì resta spento",
+                                  'No user entry in Claude, enabled = false in Codex; the on exception stays in the manifest. The other tools do not apply exceptions: it stays off there'
                                 )
                           }
                         >
@@ -578,7 +581,7 @@ function dedupeReal<T extends { realPath: string; linked: boolean }>(copies: T[]
   return [...copies].sort((a, b) => Number(a.linked) - Number(b.linked))
 }
 
-function TargetPicker({ kind, openCode, value, onChange }: { kind: SyncItemKind; openCode: boolean; value: SyncTargetId[]; onChange: (v: SyncTargetId[]) => void }) {
+function TargetPicker({ kind, tools, value, onChange }: { kind: SyncItemKind; tools: McpToolTargetId[]; value: SyncTargetId[]; onChange: (v: SyncTargetId[]) => void }) {
   const toggle = (t: SyncTargetId, on: boolean) => onChange(on ? [...value, t] : value.filter((x) => x !== t))
   if (kind === 'mcp') {
     return (
@@ -591,12 +594,12 @@ function TargetPicker({ kind, openCode, value, onChange }: { kind: SyncItemKind;
           <input type="checkbox" checked={value.includes('mcp-codex')} onChange={(e) => toggle('mcp-codex', e.target.checked)} />
           {tr('Codex e Orca·Codex', 'Codex and Orca·Codex')}
         </label>
-        {openCode && (
-          <label className="row" title={tr('Segue solo il valore generale: le eccezioni per progetto qui non valgono', 'It only follows the general setting: per-project exceptions do not apply here')}>
-            <input type="checkbox" checked={value.includes('mcp-opencode')} onChange={(e) => toggle('mcp-opencode', e.target.checked)} />
-            OpenCode
+        {tools.map((t) => (
+          <label key={t} className="row" title={tr('Segue solo il valore generale: le eccezioni per progetto qui non valgono', 'It only follows the general setting: per-project exceptions do not apply here')}>
+            <input type="checkbox" checked={value.includes(t)} onChange={(e) => toggle(t, e.target.checked)} />
+            {TARGET_APP_NAMES[TOOL_TARGETS[t]]}
           </label>
-        )}
+        ))}
       </div>
     )
   }

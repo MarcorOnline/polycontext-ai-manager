@@ -4,15 +4,16 @@ import path from 'node:path'
 import type { Rule, RulesChange, SyncPlan, EditOp } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { exists, expandHome, isDir, normalize } from '../core/fsutil'
-import { fingerprint, inspect } from './fsops'
+import { fingerprint, inspect, samePath } from './fsops'
 import { entryFp, readEntry } from './mcp'
 import { editRules, loadRules, parseRules, RULES_FILE, rulesYaml } from '../rules/rules'
 import { ConfigPathError, configScope, type RepoAccess } from './configFiles'
 import { describeOps, planFileEdit, type FileEdit } from './configEdit'
 import { DocEditError } from './docEdit'
-import type { RepoEdit } from './scope'
-import { readBackup } from './store'
-import { tilde, hasTarget, noOpenCode, ctx } from './context'
+import { projectOf } from './repo'
+import { isUserFile, type RepoEdit } from './scope'
+import { readBackup, type SavedMirror } from './store'
+import { tilde, hasTarget, noTarget, targetPath, ctx, type Ctx } from './context'
 import { newPlan, push, editFp, type PlanEnv } from './plan'
 import { backupMcpEntry } from './execute'
 
@@ -125,6 +126,18 @@ export async function planEdit(env: PlanEnv, ops: EditOp[], access?: RepoAccess)
   return rec.plan
 }
 
+/** Con la cartella di una skill in mirroring tornano la voce dell'archivio, i collegamenti a livello utente e le eccezioni. */
+function mirrorBack(c: Ctx, name: string, { entry, on, off }: SavedMirror): string {
+  const short = (p: string) => tilde(p, c.paths.home)
+  const links = entry.default === 'off' ? [] : entry.targets.map((t) => short(targetPath(c.paths, t, name)))
+  return [
+    tr('. Riparte il mirroring', '. Mirroring starts again'),
+    links.length && tr(`collegamento in ${links.join(', ')}`, `link in ${links.join(', ')}`),
+    on.length && tr(`accesa in ${on.map(short).join(', ')}`, `on in ${on.map(short).join(', ')}`),
+    off.length && tr(`spenta in ${off.map(short).join(', ')}`, `off in ${off.map(short).join(', ')}`)
+  ].filter(Boolean).join(', ')
+}
+
 export async function planRestore(env: RestoreEnv, backupId: string): Promise<SyncPlan> {
   const b = await readBackup(env.backupsRoot, backupId)
   const rec = newPlan(env.plans, 'restore')
@@ -133,7 +146,9 @@ export async function planRestore(env: RestoreEnv, backupId: string): Promise<Sy
     return rec.plan
   }
   const home = (await env.opts.getPaths()).home
-  for (const [i, e] of b.entries.entries()) {
+  // I collegamenti per ultimi: prima deve tornare la cartella a cui puntano.
+  const entries = [...b.entries.entries()].sort(([, x], [, y]) => Number(x.kind === 'link') - Number(y.kind === 'link'))
+  for (const [i, e] of entries) {
     if (e.bridgeHooks) {
       const { previous, next } = e.bridgeHooks
       if (previous) rec.plan.items = [{ key: 'bridge:hooks', title: tr('Ripristina gli hook di Poly Bridge', 'Restore Poly Bridge hooks'), checked: false, risk: 'high' }]
@@ -222,7 +237,7 @@ export async function planRestore(env: RestoreEnv, backupId: string): Promise<Sy
     if (e.kind === 'mcp') {
       const t = e.mcpTarget!
       if (!hasTarget({ opts: env.opts, paths: await env.opts.getPaths() }, t)) {
-        rec.plan.warnings.push(noOpenCode(e.mcpName!))
+        rec.plan.warnings.push(noTarget(e.mcpName!, t))
         continue
       }
       const prev = await backupMcpEntry(b.dir, e.stored)
@@ -244,6 +259,18 @@ export async function planRestore(env: RestoreEnv, backupId: string): Promise<Sy
       )
       continue
     }
+    const lib = await ctx(env.opts)
+    const project = e.kind === 'link' && samePath(path.dirname(e.linkTarget ?? ''), path.join(lib.root, 'skills')) && !isUserFile(lib.paths, e.originalPath) ? projectOf(e.originalPath) : undefined
+    if (project && !(await isDir(project))) {
+      rec.plan.warnings.push(tr(`${tilde(project, home)} non c’è più: il suo collegamento ${path.basename(e.originalPath)} non torna`, `${tilde(project, home)} no longer exists: its link ${path.basename(e.originalPath)} does not come back`))
+      continue
+    }
+    if (e.skill && lib.manifest.skills[path.basename(e.originalPath)]) {
+      const name = path.basename(e.originalPath)
+      rec.plan.warnings.push(tr(`${name}: in archivio c’è già una skill con questo nome. Toglila dall’archivio, poi ripristina il mirroring`, `${name}: the library already has a skill with this name. Remove it from the library, then restore the mirroring`))
+      continue
+    }
+    const mirror = e.skill ? mirrorBack(lib, path.basename(e.originalPath), e.skill) : ''
     const occ = await inspect(e.originalPath)
     const what = e.kind === 'link' ? tr(`il link verso ${tilde(e.linkTarget ?? '?', home)}`, `the link to ${tilde(e.linkTarget ?? '?', home)}`) : e.kind === 'dir' ? tr('la cartella', 'the folder') : tr('il file', 'the file')
     push(
@@ -253,11 +280,11 @@ export async function planRestore(env: RestoreEnv, backupId: string): Promise<Sy
         op: 'restore',
         itemKey: '',
         path: e.originalPath,
-        detail: tr(`Rimetti in ${tilde(e.originalPath, home)} ${what}${occ.kind !== 'missing' ? ' (ciò che c’è ora va in un nuovo backup)' : ''}`, `Put ${what} back in ${tilde(e.originalPath, home)}${occ.kind !== 'missing' ? ' (what’s there now goes to a new backup)' : ''}`),
+        detail: tr(`Rimetti in ${tilde(e.originalPath, home)} ${what}${occ.kind !== 'missing' ? ' (ciò che c’è ora va in un nuovo backup)' : ''}${mirror}`, `Put ${what} back in ${tilde(e.originalPath, home)}${occ.kind !== 'missing' ? ' (what’s there now goes to a new backup)' : ''}${mirror}`),
         auto: false,
         backup: occ.kind !== 'missing' && occ.kind !== 'link'
       },
-      { backupId: b.id, entryIndex: i, fp: await fingerprint(e.originalPath) }
+      { backupId: b.id, entryIndex: i, fp: await fingerprint(e.originalPath), project }
     )
   }
   return rec.plan

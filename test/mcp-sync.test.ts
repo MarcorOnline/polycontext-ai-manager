@@ -8,7 +8,7 @@ import type { Settings } from '../src/shared/types'
 import { DEFAULT_SETTINGS } from '../src/main/core/settings'
 import type { ResolvedPaths } from '../src/main/paths/resolver'
 import { SyncEngine } from '../src/main/sync/engine'
-import { fromClaude, fromCodex, replaceCodexBlock, toClaude, toCodex, viewHash } from '../src/main/sync/mcp'
+import { fromClaude, fromCodex, replaceTomlTable, toClaude, toCodex, viewHash } from '../src/main/sync/mcp'
 import { loadManifest } from '../src/main/sync/store'
 
 // Home finta: nessun file reale viene letto o scritto.
@@ -99,7 +99,7 @@ describe('formati MCP', () => {
   })
 
   it('la modifica del TOML tocca solo il blocco del server e conserva i commenti', () => {
-    const out = replaceCodexBlock(CODEX_TOML, 'oms', { url: 'https://new/mcp', bearer_token_env_var: 'OMS_TOKEN' })
+    const out = replaceTomlTable(CODEX_TOML, ['mcp_servers', 'oms'], { url: 'https://new/mcp', bearer_token_env_var: 'OMS_TOKEN' })
     expect(out).toContain('# configurazione personale')
     expect(out).toContain('# server del gestionale')
     expect(out).toContain('[mcp_servers.redesign]')
@@ -111,7 +111,7 @@ describe('formati MCP', () => {
 
   it('rifiuta di modificare forme TOML che non sa gestire in sicurezza', () => {
     const odd = '[mcp_servers]\nfoo.command = "x"\n'
-    expect(() => replaceCodexBlock(odd, 'foo', { command: 'y' })).toThrow(/a mano/)
+    expect(() => replaceTomlTable(odd, ['mcp_servers', 'foo'], { command: 'y' })).toThrow(/a mano/)
   })
 })
 
@@ -175,7 +175,7 @@ describe('sincronizzazione MCP', () => {
   it('archivio e Codex modificati entrambi: Claude si aggiorna, Codex aspetta la scelta', async () => {
     const def = YAML.parse(await fs.readFile(archived('oms'), 'utf8'))
     await fs.writeFile(archived('oms'), YAML.stringify({ ...def, url: 'https://archivio/mcp' }))
-    await fs.writeFile(codexToml(), replaceCodexBlock(await fs.readFile(codexToml(), 'utf8'), 'oms', { url: 'https://codex/mcp', bearer_token_env_var: 'OMS_TOKEN', tool_timeout_sec: 120 }))
+    await fs.writeFile(codexToml(), replaceTomlTable(await fs.readFile(codexToml(), 'utf8'), ['mcp_servers', 'oms'], { url: 'https://codex/mcp', bearer_token_env_var: 'OMS_TOKEN', tool_timeout_sec: 120 }))
     const st = await engine.verifyAndHeal('watcher')
     const item = st.items.find((i) => i.key === 'mcp:oms')!
     expect(item.targets.map((t) => t.state)).toEqual(['ok', 'conflict'])

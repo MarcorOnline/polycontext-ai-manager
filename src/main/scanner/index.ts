@@ -312,6 +312,15 @@ type ToolDirs = NonNullable<ResolvedPaths['tools']>
 
 const parseCursorMcp = (json: unknown) => parseMcpServersFile(json, { ignoreDisabled: true })
 
+/** `disabledMcpServers` delle impostazioni di Copilot CLI: quelle utente valgono ovunque, quelle in .github/copilot del progetto solo lì (verificato con la CLI 1.0.129 il 31/12/2026). */
+async function copilotOff(file: string): Promise<Set<string>> {
+  const list = ((await readJsonc(file)) as { disabledMcpServers?: unknown } | undefined)?.disabledMcpServers
+  return new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [])
+}
+const markCopilotOff = (list: ReturnType<typeof parseMcpServersFile>, off: Set<string>) =>
+  list.map((m) => (off.has(m.name) ? { ...m, enabled: false, disabledReason: tr('spento nelle impostazioni di Copilot', 'disabled in the Copilot settings') } : m))
+const parseCopilotMcp = (json: unknown) => parseMcpServersFile(json, { ignoreEnabled: true })
+
 /** Nome della cartella di un progetto in ~/.cursor/projects: il percorso con ogni gruppo di caratteri non alfanumerici diventato "-" (verificato con la CLI il 12/12/2026). */
 export function cursorProjectSlug(dir: string): string {
   return dir.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
@@ -347,7 +356,8 @@ async function scanTools(c: Collector, T: ToolDirs): Promise<void> {
     const d = T.copilot
     await c.instructions(path.join(d, 'copilot-instructions.md'), own('copilot', 'base', `GitHub Copilot · ${shortHome(d)}`, d))
     await c.skillsDir(path.join(d, 'skills'), own('copilot', 'skills', 'GitHub Copilot · skills/', path.join(d, 'skills')))
-    await mcpFile('copilot', path.join(d, 'mcp-config.json'), 'GitHub Copilot · mcp-config.json', parseMcpServersFile)
+    const off = await copilotOff(path.join(d, 'settings.json'))
+    await mcpFile('copilot', path.join(d, 'mcp-config.json'), 'GitHub Copilot · mcp-config.json', (json) => markCopilotOff(parseCopilotMcp(json), off))
   }
   if (T.antigravity) {
     const d = T.antigravity
@@ -659,13 +669,19 @@ async function scanProject(
   // spengono gli stessi server, altrimenti una per ogni profilo.
   const mcpJson = path.join(dir, '.mcp.json')
   const hasMcpJson = await exists(mcpJson)
+  const copilotRepoFile = path.join(dir, '.github', 'copilot', 'settings.json')
+  const copilotRepoOff = T.copilot ? await copilotOff(copilotRepoFile) : new Set<string>()
+  const copilotAllOff = T.copilot ? new Set([...copilotRepoOff, ...(await copilotOff(path.join(T.copilot, 'settings.json')))]) : copilotRepoOff
   if (hasMcpJson) {
     const parsed = parseClaudeMcpMap(await readJson(mcpJson), { CLAUDE_PROJECT_DIR: dir })
     const seenBy = async (s: StateFile) => markOff(parsed, await claudeMcpOff(dir, s, findClaudeProject(s.state, dir), true))
     const main = await seenBy(claudeFile)
     const orca = await Promise.all(orcaStates.map(async (s) => ({ account: s.account!, mcp: await seenBy(s) })))
     const same = orca.every((o) => o.mcp.every((m, i) => m.enabled === main[i].enabled))
-    c.mcp(main, loc('mcp-json', '.mcp.json', mcpJson, [...(same ? claudeApps : (['claude'] as const)), ...tools('copilot')]))
+    // Copilot legge lo stesso file: una posizione sua solo se ne spegne qualcuno.
+    const copilotOwn = parsed.some((m) => copilotAllOff.has(m.name))
+    c.mcp(main, loc('mcp-json', '.mcp.json', mcpJson, [...(same ? claudeApps : (['claude'] as const)), ...(copilotOwn ? [] : tools('copilot'))]))
+    if (copilotOwn) c.mcp(markCopilotOff(parsed, copilotAllOff), loc('mcp-json:copilot', '.mcp.json · GitHub Copilot', mcpJson, ['copilot']))
     if (!same) for (const { account, mcp } of orca) {
       const id = account.slice(0, 8)
       c.mcp(mcp, loc(`mcp-json:orca-claude:${account}`, tr(`.mcp.json · Orca · Claude (profilo ${id})`, `.mcp.json · Orca · Claude (profile ${id})`), mcpJson, ['orca-claude'], account))
@@ -693,7 +709,7 @@ async function scanProject(
   await toolMcp('cursor', '.cursor/mcp.json', 'cursor-mcp', (json) =>
     parseCursorMcp(json).map((m) => (cursorOff.has(m.name) ? { ...m, enabled: false, disabledReason: tr('spento per il progetto in Cursor', 'disabled for the project in Cursor') } : m))
   )
-  if (!hasMcpJson) await toolMcp('copilot', '.github/mcp.json', 'github-mcp', parseMcpServersFile)
+  if (!hasMcpJson) await toolMcp('copilot', '.github/mcp.json', 'github-mcp', (json) => markCopilotOff(parseCopilotMcp(json), copilotAllOff))
   await toolMcp('antigravity', '.agents/mcp_config.json', 'antigravity-mcp', parseMcpServersFile)
   // MCP di progetto (Codex): .codex/config.toml, letto solo se il progetto è trusted
   const codexToml = path.join(dir, '.codex', 'config.toml')
@@ -717,7 +733,8 @@ async function scanProject(
     locationIds: [...new Set(locIds)].filter((id) => c.instances.some((i) => i.locationId === id)),
     overrides: [
       ...(await projectOverrides(dir, claudeFile.state, orcaStates, trusted.has(key))),
-      ...[...cursorOff].map((name): ProjectOverride => ({ apps: ['cursor'], kind: 'mcp', name, value: 'off', file: cursorOffFile }))
+      ...[...cursorOff].map((name): ProjectOverride => ({ apps: ['cursor'], kind: 'mcp', name, value: 'off', file: cursorOffFile })),
+      ...[...copilotRepoOff].map((name): ProjectOverride => ({ apps: ['copilot'], kind: 'mcp', name, value: 'off', file: copilotRepoFile }))
     ]
   }
 }

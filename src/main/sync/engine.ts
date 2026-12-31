@@ -29,21 +29,22 @@ import type {
   UninstallRequest,
   EditOp
 } from '@shared/types'
+import { TOOL_TARGETS } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { exists, isDir } from '../core/fsutil'
-import { inspect, probeFileLinkMode, samePath } from './fsops'
+import { fingerprint, inspect, probeFileLinkMode, samePath } from './fsops'
 import type { RepoAccess } from './configFiles'
 import { analyzeRepo, repoRulesKey } from './scope'
 import { BackupSession, commitAll, ensureArchive, listBackups, saveManifest, StateFile, SyncLog } from './store'
-import { SKILL_TARGETS, INSTR_FILE, parseKey, targetPath, tilde, hasTarget, ctx, scopeCtx, type SyncEngineOptions } from './context'
+import { SKILL_TARGETS, TOOL_TARGET_IDS, INSTR_FILE, parseKey, targetPath, tilde, hasTarget, ctx, scopeCtx, type SyncEngineOptions } from './context'
 import { installerChecks, checkSkill, checkInstructions, checkMcp, recordClean } from './status'
 import { orcaMcp, orcaNote } from './orcaMcp'
 import { computeCandidates } from './candidates'
 import { autoApplyBlock, type PlanRecord } from './plan'
 import { referenceChanges, planReferences } from './planBridge'
 import { planShare, planAdopt, planInstall, type InstallItem } from './planAdopt'
-import { buildRealign, suspendedMirrors } from './planRealign'
-import { mirrorItem, readMirrors, type Mirror } from './mirror'
+import { buildRealign } from './planRealign'
+import { mirrorItem, readMirrors, suspendedMirrors, type Mirror } from './mirror'
 import { planTarget, planScope } from './planScope'
 import { planUnmanage, planRemove, planUninstall } from './planRemove'
 import { planRules, planEdit, planRestore } from './planFiles'
@@ -173,7 +174,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   /** Stato degli interruttori di un progetto qualsiasi (anche senza eccezioni registrate). */
   repoScope(repo: string): Promise<RepoScopeStatus> {
     return this.exclusive(async () => {
-      const sc = scopeCtx(await ctx(this.opts))
+      const sc = { ...scopeCtx(await ctx(this.opts)), suspended: suspendedMirrors(this.mirrors) }
       const { status } = await analyzeRepo(sc, repo)
       status.notes.push(...repoNotes(await orcaMcp(sc, { want: (_key, dir) => !!dir && samePath(dir, status.repo) }), status.repo))
       return status
@@ -297,8 +298,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         throw new Error(tr('Sorgente, destinazione o plugin cambiati. Ripeti l’anteprima.', 'Source, target or plugins changed. Preview again.'))
     }
     if (rec.libraryRoot) {
-      const adoption = rec.plan.actions.find(a => a.op === 'adopt')
-      if (!adoption || !ids.has(adoption.id) || !samePath(rec.libraryRoot, c.root) || (await inspect(adoption.path)).kind !== 'missing')
+      // Contano solo le skill scelte: togliere la spunta a una non ferma le altre.
+      const adoptions = rec.plan.actions.filter(a => a.op === 'adopt' && ids.has(a.id))
+      const changed = await Promise.all(adoptions.map(async a => (await fingerprint(a.path)) !== (rec.internals.get(a.id)?.fp ?? 'missing')))
+      if (!adoptions.length || !samePath(rec.libraryRoot, c.root) || changed.some(Boolean))
         throw new Error(tr('Verifica l’archivio e conferma l’adozione con una nuova anteprima.', 'Check the library and confirm adoption with a new preview.'))
     }
     const label = {
@@ -563,7 +566,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     for (const dir of dirs) if (await isDir(dir)) add(dir, true, (f) => /(^|[\\/])(SKILL\.md|[^\\/]+\.json|[^\\/.]+)$/.test(f) && !/(^|[\\/])(\.git|node_modules)([\\/]|$)/.test(f))
     add(paths.codex.home, false, (f) => f === 'AGENTS.md' || f === 'config.toml')
     add(paths.claude.home, false, (f) => f === 'CLAUDE.md')
-    if (hasTarget({ opts: this.opts, paths }, 'mcp-opencode')) add(paths.tools!.opencode!, false, (f) => /^opencode\.jsonc?$/.test(f))
+    for (const t of TOOL_TARGET_IDS)
+      if (hasTarget({ opts: this.opts, paths }, t)) add(paths.tools![TOOL_TARGETS[t]]!, false, (f) => (t === 'mcp-opencode' ? /^opencode\.jsonc?$/.test(f) : f === path.basename(targetPath(paths, t, 'x'))))
     add(path.dirname(paths.claude.stateJson), false, (f) => f === path.basename(paths.claude.stateJson))
   }
 

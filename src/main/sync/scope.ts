@@ -1,8 +1,9 @@
 import path from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { tr } from '@shared/i18n'
-import type { ItemDefault, McpTargetId, RepoScopeApp, RepoScopeItem, RepoScopeStatus } from '@shared/types'
-import { exists, normalize, readText } from '../core/fsutil'
+import type { ItemDefault, McpTargetId, McpToolTargetId, RepoScopeApp, RepoScopeItem, RepoScopeStatus } from '@shared/types'
+import { TARGET_APP_NAMES, TOOL_TARGETS } from '@shared/types'
+import { exists, isDir, normalize, readText } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
 import type { ResolvedPaths } from '../paths/resolver'
 import { claudeFiles, claudeSettingEdits, claudeSettingValues, deniedMcp, outsideSkillItems, pickString, skillText } from './claudeSettings'
@@ -24,7 +25,7 @@ import type { Manifest } from './store'
  *   Codex enabled = true in .codex/config.toml del repo (che deve essere fidato);
  * - MCP acceso di default, spento nel repo: Claude disabledMcpServers, Codex enabled = false. Con Orca anche deniedMcpServers
  *   in .claude/settings.local.json, perché Orca non copia disabledMcpServers nei suoi profili (orcaMcp.ts).
- * OpenCode segue solo il valore generale: nei suoi file di progetto non si scrive.
+ * Gli strumenti aggiuntivi (TOOL_TARGETS) seguono solo il valore generale: nei loro file di progetto non si scrive.
  */
 
 type Json = Record<string, unknown>
@@ -35,8 +36,8 @@ export interface ScopeCtx {
   paths: ResolvedPaths
   /** Percorso abbreviato per i testi (~/…). */
   short: (p: string) => string
-  /** OpenCode è fra le destinazioni disponibili (installato e non nascosto). */
-  openCode?: boolean
+  /** Le destinazioni disponibili negli strumenti aggiuntivi (installati e non nascosti). */
+  tools?: McpToolTargetId[]
   /** false: Orca è fra gli strumenti nascosti, le sue copie non contano. */
   orca?: boolean
   /** Definizioni MCP non ancora nell'archivio (adozione in corso): valgono al posto del file. */
@@ -124,9 +125,18 @@ export function isActive(m: Manifest, key: string, repo: string): boolean {
   return o ? o === 'on' : itemDefault(m, key) === 'on'
 }
 
-/** Definizione da scrivere nella configurazione utente: Codex spegne con enabled = false, OpenCode con disabled, Claude non la riceve affatto. */
+/** Le app senza un interruttore documentato nel file utente: un server spento per tutti lì non si scrive. */
+export const removedWhenOff = (t: McpTargetId): boolean => t === 'mcp-claude' || t === 'mcp-cursor' || t === 'mcp-copilot'
+
+/** Definizione da scrivere nella configurazione utente: Codex spegne con enabled = false, OpenCode con disabled, le altre non la ricevono affatto (removedWhenOff). */
 export function withDefault(def: McpDef, t: McpTargetId, dflt: ItemDefault | undefined): McpDef {
-  if (t === 'mcp-claude' || !dflt) return def
+  if (!dflt) return def
+  if (t === 'mcp-copilot') {
+    // Copilot ha `disabled` nella voce, non documentato: non lo scriviamo, ma acceso per tutti deve toglierlo.
+    const { disabled: _off, ...copilot } = def.copilot ?? {}
+    return normalizeDef({ ...def, copilot })
+  }
+  if (removedWhenOff(t)) return def
   if (t === 'mcp-opencode') {
     const opencode = { ...(def.opencode ?? {}) }
     delete opencode.disabled
@@ -166,10 +176,14 @@ export const isCodexTrusted = async (configFile: string, dir: string): Promise<b
 
 /** only: chiavi da considerare (skill:…, mcp:…), per i piani che cambiano solo quelle. Senza, tutti gli elementi e i plugin. */
 export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest, only?: Set<string>): Promise<{ status: RepoScopeStatus; edits: PlannedEdit[] }> {
-  const layout = await gitLayout(repoIn)
-  const repo = layout.project
+  const found = await gitLayout(repoIn)
+  const repo = found.project
   const m = c.manifest
   const notes: string[] = []
+  // Un progetto cancellato, rinominato o su un disco scollegato non si ricrea: le sue eccezioni restano, senza scritture.
+  const layout: GitLayout = { ...found, dirs: (await Promise.all(found.dirs.map(async (d) => ((await isDir(d)) ? [d] : [])))).flat() }
+  if (!layout.dirs.length)
+    return { status: { repo, isGit: false, worktrees: [], items: [], notes: [tr(`${c.short(repo)} non c’è più: qui PolyContext non scrive niente`, `${c.short(repo)} no longer exists: PolyContext writes nothing here`)] }, edits: [] }
   const edits: PlannedEdit[] = []
   const items: RepoScopeItem[] = []
   const planned = new Set<string>()
@@ -206,8 +220,12 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest, 
         }
         const p = path.join(d.dir, name)
         const o = c.retiring?.some((x) => samePath(x, p)) ? ({ kind: 'missing' } as const) : await inspect(p)
-        const ours = o.kind === 'link' && !o.broken && (await pointsTo(p, ssot))
-        if (wantLink && !ours) {
+        // Anche verso una skill cancellata dall'archivio: il collegamento l'ha creato Poly.
+        const ours = o.kind === 'link' && (samePath(o.target, ssot) || (!o.broken && (await pointsTo(p, ssot))))
+        const twin = wantLink && e.mirror ? await repoSkillDir(dir, app === 'claude' ? 'codex' : 'claude') : undefined
+        const shared = !!twin && 'dir' in twin && samePath(twin.dir, d.dir)
+        if (shared) Object.assign(st, { state: 'conflict', detail: tr(`${c.short(d.dir)} è la stessa cartella per Claude e Codex: il riferimento finirebbe accanto all’originale`, `${c.short(d.dir)} is the same folder for Claude and Codex: the reference would sit next to the original`) })
+        if (wantLink && !shared && !ours) {
           // Un collegamento al posto di una cartella versionata: git lo attraverserebbe e vedrebbe la versione dell'archivio come modifica.
           if (o.kind === 'missing' && (await isTracked(p))) {
             Object.assign(st, { state: 'conflict', detail: tr(`${c.short(p)} è ancora versionata in git: committa la rimozione, poi il riallineamento crea il collegamento`, `${c.short(p)} is still tracked in git: commit the removal, then realignment creates the link`) })
@@ -227,8 +245,8 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest, 
           planned.add(norm(p))
           const ex = excludeRef(layout, dir, p)
           edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'link', path: p, ssot, exclude: ex }, detail: tr(`Collega ${c.short(p)} alla skill ${name} dell'archivio${ex ? ', escluso da git' : ''}`, `Link ${c.short(p)} to the ${name} skill in the library${ex ? ', excluded from git' : ''}`) })
-        } else if (!wantLink && ours) {
-          st.state = 'align'
+        } else if ((!wantLink || shared) && ours) {
+          if (!shared) st.state = 'align'
           if (planned.has(norm(p))) continue
           planned.add(norm(p))
           edits.push({ op: 'repo', itemKey: key, auto: true, edit: { kind: 'unlink', path: p, ssot, exclude: excludeRef(layout, dir, p) }, detail: active && c.suspended?.has(name) ? tr(`Togli il collegamento ${c.short(p)}: il mirroring di ${name} è fermo`, `Remove the link ${c.short(p)}: the mirroring of ${name} is paused`) : tr(`Togli il collegamento ${c.short(p)}: qui la skill ${name} è spenta`, `Remove the link ${c.short(p)}: the ${name} skill is off here`) })
@@ -382,15 +400,20 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest, 
       }
       apps.push(st)
     }
-    if (e.targets.includes('mcp-opencode') && c.openCode && ov && ov !== dflt)
-      apps.push({
-        app: 'opencode',
-        state: 'unsupported',
-        detail:
-          dflt === 'on'
-            ? tr('OpenCode non applica le eccezioni per progetto: qui resta acceso', 'OpenCode does not apply per-project exceptions: it stays on here')
-            : tr('OpenCode non applica le eccezioni per progetto: qui resta spento', 'OpenCode does not apply per-project exceptions: it stays off here')
-      })
+    if (ov && ov !== dflt)
+      for (const t of c.tools ?? []) {
+        if (!e.targets.includes(t)) continue
+        const app = TOOL_TARGETS[t]
+        const who = TARGET_APP_NAMES[app]
+        apps.push({
+          app,
+          state: 'unsupported',
+          detail:
+            dflt === 'on'
+              ? tr(`${who} non applica le eccezioni per progetto: qui resta acceso`, `${who} does not apply per-project exceptions: it stays on here`)
+              : tr(`${who} non applica le eccezioni per progetto: qui resta spento`, `${who} does not apply per-project exceptions: it stays off here`)
+        })
+      }
     items.push({ key, kind: 'mcp', name, default: dflt, override: ov, active, apps })
   }
 
@@ -421,7 +444,7 @@ export async function analyzeRepo(c: ScopeCtx, repoIn: string, prev?: Manifest, 
     notes.push(...t.notes)
   }
 
-  return { status: { repo, isGit: layout.isGit, worktrees: layout.dirs.slice(1), codexTrusted, items, notes: [...new Set(notes)] }, edits }
+  return { status: { repo, isGit: layout.isGit, worktrees: layout.dirs.filter((d) => !samePath(d, repo)), codexTrusted, items, notes: [...new Set(notes)] }, edits }
 }
 
 /** Fiducia di Codex per il repo: senza, .codex/config.toml del repo viene ignorato in silenzio. */

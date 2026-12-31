@@ -45,10 +45,10 @@ const mirrored: SyncStatus['items'][number] = {
   mirror: { from: 'claude', source: 'plugin:officina@negozio', label: 'officina', path: '/finto/a', note: 'hook del plugin esclusi' }
 }
 
-async function open(view: 'Agenti' | 'Elementi', items: SyncStatus['items'] = []) {
+async function open(view: 'Agenti' | 'Elementi', items: SyncStatus['items'] = [], inv = inventory()) {
   const { api } = fakeApi()
   api.getSettings.mockResolvedValue(settings())
-  api.getInventory.mockResolvedValue(inventory())
+  api.getInventory.mockResolvedValue(inv)
   api.getSyncStatus.mockResolvedValue({ ssotPath: '/finto/polycontext', ssotExists: true, git: true, watching: false, items, fileLinkMode: 'symlink', busy: false, repos: [] })
   api.applyPlan.mockResolvedValue({ applied: 2, skipped: [], failed: [], committed: true })
   await mount(<App />)
@@ -163,5 +163,18 @@ describe('mirroring', () => {
     expect(api.applyPlan).toHaveBeenCalledTimes(2)
     expect(buttons(/^bozze · Claude/)).toHaveLength(0)
     expect(text(document.querySelector('main')!)).toContain('in mirroring da officina')
+  })
+
+  it('il pallino di un plugin non toglie il mirroring di una skill omonima di un altro', async () => {
+    const inv = inventory()
+    const plugin = (id: string, name: string) => ({ ...skill(id, name + '@synced', { synced: true }), kind: 'plugin' as const })
+    inv.instances = [
+      ...['officina', 'bottega'].flatMap((p) => [plugin('p-' + p, p), skill('s-' + p, 'bozze', { source: `plugin:${p}@synced`, synced: true })])
+    ]
+    inv.entities = ['officina', 'bottega'].map((p) => ({ key: `plugin:${p}@synced`, kind: 'plugin' as const, name: `${p}@synced`, status: 'ok' as const, apps: ['claude' as const], instanceIds: ['p-' + p] }))
+    const api = await open('Elementi', [{ ...mirrored, mirror: { ...mirrored.mirror!, source: 'plugin:officina@synced' } }], inv)
+    expect(buttons(/^bottega@synced · Codex.*Togli dall’archivio/)).toHaveLength(0)
+    await click(button(/^officina@synced · Codex.*Togli dall’archivio/))
+    expect(api.planUnmanage).toHaveBeenCalledWith(['skill:bozze'])
   })
 })

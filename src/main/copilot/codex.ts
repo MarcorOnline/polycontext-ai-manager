@@ -92,7 +92,7 @@ const generation = (m: CodexModelInfo) => {
 }
 
 /**
- * I modelli di Codex per l'assistente, come bestModels per Claude: solo quelli dell'ultima generazione (gpt-6.2-*),
+ * I modelli di Codex per l'assistente, come bestModels per Claude: solo quelli dell'ultima generazione,
  * il predefinito per primo; ragionamento ristretto ai livelli comuni ai due motori. Senza numeri di versione restano tutti.
  */
 export function bestCodexModels(list: CodexModelInfo[]): CopilotModel[] {

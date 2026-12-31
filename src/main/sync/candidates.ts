@@ -4,7 +4,8 @@ import { nativeMatcher } from '../core/native'
 import { referenceRoot } from './skillReferences'
 import fsSync, { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { AdoptCandidate, AdoptCopy, McpTargetId, SyncTargetId } from '@shared/types'
+import type { AdoptCandidate, AdoptCopy, McpTargetId, McpToolAppId, SyncTargetId } from '@shared/types'
+import { isMcpToolApp, isToolTarget, TOOL_TARGETS } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { isDir, normalize, readText } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
@@ -12,13 +13,13 @@ import { originText, skillOrigin } from '../scanner/origin'
 import { openCodeConfigFiles } from '../paths/resolver'
 import { parseFrontmatter } from '../scanner/parsers'
 import { dirHash, fileHash, inspect, samePath } from './fsops'
-import { fromTarget, isCodexInternal, literalSecrets, openCodeOnly, readClaudeServers, readCodexServers, readOpenCodeServers, unsupported, viewHash, type McpDef } from './mcp'
+import { fromTarget, hasSse, isCodexInternal, literalSecrets, onlyThere, readClaudeServers, readCodexServers, readOpenCodeServers, readTargetServers, unsupported, viewHash, type McpDef } from './mcp'
 import { isBlueprints } from '@shared/inventorySets'
 import { isUserFile } from './scope'
-import { SKILL_TARGETS, INSTR_TARGETS, MCP_TARGETS, NOT_A_PROJECT, targetPath, openCodeOnlyText, tilde, hasTarget, ctx, type Ctx, type CtxOptions } from './context'
+import { SKILL_TARGETS, INSTR_TARGETS, MCP_TARGETS, NOT_A_PROJECT, targetPath, onlyThereText, tilde, hasTarget, ctx, type Ctx, type CtxOptions } from './context'
 
 const SKIP_SKILL_DIRS = new Set(['synced', '.system', '.trash', '.staging'])
-type McpSourceKind = 'claude' | 'codex' | 'opencode' | 'project' | 'orca' | 'mcpjson'
+type McpSourceKind = 'claude' | 'codex' | McpToolAppId | 'project' | 'orca' | 'mcpjson'
 
 export interface McpSource {
   copy: AdoptCopy
@@ -26,7 +27,7 @@ export interface McpSource {
   kind: McpSourceKind
   /** kind project: la cartella del progetto in ~/.claude.json; kind mcpjson: il progetto del .mcp.json. */
   project?: string
-  /** Voce di OpenCode che non si può portare nell'archivio senza cambiarne il senso (openCodeOnly). */
+  /** Voce di uno strumento aggiuntivo che non si può portare nell'archivio senza cambiarne il senso (onlyThere). */
   lossy?: boolean
 }
 
@@ -287,8 +288,17 @@ export async function mcpSources(c: Ctx): Promise<Map<string, McpSource[]>> {
       for (const [n, e] of Object.entries(servers ?? {})) {
         if (!samePath(targetPath(c.paths, 'mcp-opencode', n), f)) continue
         const def = fromTarget('mcp-opencode', e)
-        add(n, { copy: copy(f, `mcp.${n}`, m, def, 'mcp-opencode'), def, kind: 'opencode', lossy: openCodeOnly(e) })
+        add(n, { copy: copy(f, `mcp.${n}`, m, def, 'mcp-opencode'), def, kind: 'opencode', lossy: onlyThere('mcp-opencode', e) })
       }
+    }
+  }
+  for (const t of ['mcp-cursor', 'mcp-copilot'] as const) {
+    if (!hasTarget(c, t)) continue
+    const f = targetPath(c.paths, t, '')
+    const m = await mtime(f)
+    for (const [n, e] of Object.entries((await readTargetServers(t, f).catch(() => undefined)) ?? {})) {
+      const def = fromTarget(t, e)
+      add(n, { copy: copy(f, `mcpServers.${n}`, m, def, t), def, kind: TOOL_TARGETS[t], lossy: onlyThere(t, e) })
     }
   }
   // .mcp.json dei progetti (spesso versionati): restano fuori la home, l'archivio, le cartelle di backup
@@ -325,9 +335,9 @@ export async function mcpSources(c: Ctx): Promise<Map<string, McpSource[]>> {
   return byName
 }
 
-/** Le destinazioni proposte per un server: Codex non ha SSE, OpenCode solo se c'è e se il server si traduce fedelmente. */
+/** Le destinazioni proposte per un server: Codex non ha SSE, gli strumenti aggiuntivi solo se ci sono e se il server si traduce fedelmente. */
 export function faithfulTargets(c: Ctx, def: McpDef): McpTargetId[] {
-  return MCP_TARGETS.filter((t) => (t === 'mcp-opencode' ? hasTarget(c, t) && !unsupported(def, t).length : !(t === 'mcp-codex' && def.transport === 'sse')))
+  return MCP_TARGETS.filter((t) => (isToolTarget(t) ? hasTarget(c, t) && !unsupported(def, t).length : hasSse(t) || def.transport !== 'sse'))
 }
 
 async function mcpCandidates(c: Ctx): Promise<AdoptCandidate[]> {
@@ -339,9 +349,9 @@ async function mcpCandidates(c: Ctx): Promise<AdoptCandidate[]> {
     const clean = srcs.filter((s) => !s.lossy && !literalSecrets(s.def).length)
     const first = clean[0] ?? srcs[0]
     const notes: string[] = []
-    // Nessuna voce utente in Claude, Codex o OpenCode: si propone spento di default, acceso solo nei progetti che lo definiscono.
+    // Nessuna voce utente nelle app: si propone spento di default, acceso solo nei progetti che lo definiscono.
     const projects: string[] = []
-    if (!srcs.some((s) => s.kind === 'claude' || s.kind === 'codex' || s.kind === 'opencode'))
+    if (!srcs.some((s) => s.kind === 'claude' || s.kind === 'codex' || isMcpToolApp(s.kind)))
       for (const s of srcs) if (s.project && (await isDir(s.project)) && !projects.some((x) => samePath(x, s.project!))) projects.push(s.project)
     const where = (x: string) => (samePath(x, c.paths.home) ? tr('~ (la home)', '~ (home)') : tilde(x, c.paths.home))
     if (projects.length) {
@@ -378,7 +388,7 @@ async function mcpCandidates(c: Ctx): Promise<AdoptCandidate[]> {
       copies: srcs.map((s) => s.copy),
       identical: new Set(srcs.map((s) => s.copy.hash)).size === 1,
       defaultTargets: faithfulTargets(c, first.def),
-      blocked: clean.length ? undefined : !literalSecrets(first.def).length ? openCodeOnlyText() : tr(`contiene un segreto in chiaro (${literalSecrets(first.def).join(', ')}): spostalo in una variabile d'ambiente, poi riprova`, `contains a plain-text secret (${literalSecrets(first.def).join(', ')}): move it to an environment variable, then try again`),
+      blocked: clean.length ? undefined : !literalSecrets(first.def).length ? onlyThereText(first.copy.target as McpTargetId) : tr(`contiene un segreto in chiaro (${literalSecrets(first.def).join(', ')}): spostalo in una variabile d'ambiente, poi riprova`, `contains a plain-text secret (${literalSecrets(first.def).join(', ')}): move it to an environment variable, then try again`),
       notes,
       ...(projects.length ? { projects } : {})
     })

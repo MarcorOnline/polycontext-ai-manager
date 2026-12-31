@@ -8,6 +8,7 @@ import { inspect, samePath } from './fsops'
 /**
  * Struttura git di un progetto letta dai file (.git, commondir, worktrees/*\/gitdir): nessun processo avviato.
  * dirs: il progetto e le sue copie nei worktree collegati, che ricevono gli stessi interruttori.
+ * I worktree che Orca sta preparando (.orca-preparing/<id>) restano fuori: li sposta appena servono, o li cancella.
  */
 export interface GitLayout {
   /** Cartella del progetto nel repo principale (se è stato scelto un worktree, quella corrispondente nel principale). */
@@ -58,6 +59,7 @@ export async function gitLayout(dir: string): Promise<GitLayout> {
     const g = (await readText(path.join(w, 'gitdir')))?.trim()
     if (!g) continue
     const wt = path.dirname(path.resolve(w, g))
+    if (path.basename(path.dirname(wt)) === '.orca-preparing') continue
     const d = path.join(wt, rel)
     if (!samePath(d, main) && (await isDir(d))) dirs.push(d)
   }
@@ -125,6 +127,14 @@ export async function repoSkillDir(dir: string, app: ScopeAppId): Promise<{ dir:
   const rel = path.relative(realDir, real)
   if (rel.startsWith('..') || path.isAbsolute(rel)) return { error: tr(`${base} punta fuori dal progetto (${real})`, `${base} points outside the project (${real})`) }
   return { dir: path.join(dir, rel) }
+}
+
+/** Il progetto di un percorso <progetto>/.agents/skills/<nome>, .claude/skills/<nome> o skills/<nome>. */
+export function projectOf(p: string): string | undefined {
+  const skills = path.dirname(p)
+  if (path.basename(skills) !== 'skills') return undefined
+  const up = path.dirname(skills)
+  return ['.agents', '.claude', '.opencode'].includes(path.basename(up)) ? path.dirname(up) : up
 }
 
 /** Chiave di progetto in ~/.claude.json: Claude Code usa il percorso con le barre in avanti. */

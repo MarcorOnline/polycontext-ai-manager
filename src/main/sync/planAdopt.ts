@@ -1,24 +1,24 @@
 // Piani che portano elementi nell'archivio: adozione, condivisione da una colonna di Agenti e installazione dal valutatore di skill.
 import path from 'node:path'
 import type { AdoptCandidate, AdoptRequest, Instance, Inventory, McpTargetId, PlanItemInfo, SkillTargetId, SyncPlan, SyncTargetId } from '@shared/types'
-import { TARGET_APP_NAMES, targetApp } from '@shared/types'
+import { isMcpToolApp, isToolTarget, TARGET_APP_NAMES, targetApp, TOOL_TARGETS } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { exists, expandHome, isDir, readText } from '../core/fsutil'
 import { findImports } from '../scanner/parsers'
 import { fingerprint, inspect, pointsTo, samePath } from './fsops'
-import { defHash, entryFp, literalSecrets, mcpFile, normalizeDef, readEntry, sameEntry, unsupported, viewFor, type McpDef } from './mcp'
-import { gitLayout } from './repo'
+import { defHash, entryFp, hasSse, literalSecrets, mcpFile, normalizeDef, readEntry, sameEntry, unsupported, viewFor, type McpDef } from './mcp'
+import { gitLayout, repoSkillDir } from './repo'
 import { adoptionBlock, shareRoute } from '@shared/inventorySets'
 import { appBudget } from '@shared/budget'
 import { bridgeTools } from '../paths/resolver'
-import { describeMirror, mirrorScan, mirrorSource, mirrorTarget, nativeAlternative, otherAgent, type MirrorOptions } from './mirror'
+import { describeMirror, isReference, mirrorScan, mirrorSource, mirrorTarget, nativeAlternative, otherAgent, sameFolder, type MirrorOptions } from './mirror'
 import { planReferences } from './planBridge'
 import { key as skillKey } from './skillReferences'
 import { orcaMcp, orcaPlanWarnings } from './orcaMcp'
-import { analyzeRepo, editPath, repoRulesKey, withDefault, type ScopeCtx } from './scope'
+import { analyzeRepo, editPath, removedWhenOff, repoRulesKey, withDefault, type ScopeCtx } from './scope'
 import type { SyncEngineOptions } from './context'
 import type { Manifest } from './store'
-import { SKILL_TARGETS, INSTR_TARGETS, MCP_TARGETS, INSTR_FILE, parseKey, targetPath, openCodeOnlyText, codexAlternative, tilde, hasTarget, noOpenCode, ctx, scopeCtx, importRef, type Ctx } from './context'
+import { SKILL_TARGETS, INSTR_TARGETS, MCP_TARGETS, INSTR_FILE, parseKey, targetPath, onlyThereText, codexAlternative, tilde, hasTarget, noTarget, offDetail, ctx, scopeCtx, importRef, type Ctx } from './context'
 import { computeCandidates, mcpSources, faithfulTargets, type McpSource } from './candidates'
 import { newPlan, push, pushEdit, type Internal, type PlanRecord, type PlanEnv } from './plan'
 
@@ -59,12 +59,18 @@ export async function planShare(env: ShareEnv, inv: Inventory | null, app: strin
   const c = await ctx(env.opts)
   const rec = newPlan(env.plans, 'adopt')
   rec.libraryRoot = c.root
+  let busy: SyncTargetId[] = []
   if (inst.kind === 'mcp') {
     if (!/^[\w.-]+$/.test(inst.name) || inst.name.startsWith('.')) throw new Error(tr('Nome del server non supportato.', 'Unsupported server name.'))
     const target = app === 'claude' ? 'mcp-claude' : 'mcp-codex'
     const source = (await mcpSources(c)).get(inst.name)?.find(s => s.copy.target === target && samePath(s.copy.path, inst.path))
     if (!source) throw new Error(conflict)
-    await planAdoptMcp(c, rec, { key: 'mcp:' + inst.name, sourcePath: source.copy.realPath, targets: faithfulTargets(c, source.def) }, inst.name)
+    const req = { key: 'mcp:' + inst.name, sourcePath: source.copy.realPath, targets: faithfulTargets(c, source.def) }
+    // Uno strumento aggiuntivo che ha già una voce diversa la tiene: non è un motivo per fermare gli altri agenti.
+    const trial = newPlan(new Map(), 'adopt')
+    await planAdoptMcp(c, trial, req, inst.name)
+    busy = trial.plan.actions.flatMap(a => a.op === 'replace' && a.target && isToolTarget(a.target) ? [a.target] : [])
+    await planAdoptMcp(c, rec, { ...req, targets: req.targets.filter(t => !busy.includes(t)) }, inst.name)
     if (rec.plan.actions.some(a => a.op === 'repo' || a.op === 'replace' || a.backup)) throw new Error(conflict)
   } else {
     const name = path.basename(inst.path)
@@ -81,7 +87,8 @@ export async function planShare(env: ShareEnv, inv: Inventory | null, app: strin
       (a.op === 'replace' || a.op === 'retire') && !copies.some(x => samePath(x.path, a.path) || samePath(x.realPath, a.path)))) throw new Error(conflict)
   }
   rec.plan.notes = [repo ? tr('Poly conserva la skill e la attiva solo nel progetto scelto e nei suoi worktree.', 'Poly stores the skill and enables it only in the selected project and its worktrees.')
-    : tr('Poly gestirà questo pacchetto a livello utente.', 'Poly will manage this package at user level.')]
+    : tr('Poly gestirà questo pacchetto a livello utente.', 'Poly will manage this package at user level.'),
+    ...busy.map(t => tr(`${TARGET_APP_NAMES[targetApp(t)]} ha già una voce diversa con questo nome: resta com’è.`, `${TARGET_APP_NAMES[targetApp(t)]} already has a different entry with this name: it stays as it is.`))]
   return rec.plan
 }
 
@@ -121,33 +128,53 @@ async function planMirror(env: ShareEnv, inv: Inventory, app: 'claude' | 'codex'
     const key = `skill:${name}`
     const ssot = path.join(c.root, 'skills', name)
     const source = mirrorSource(inst, app)
-    if (c.manifest.skills[name] || rec.internals.has(`adopt:${key}:${ssot}`) || (await inspect(ssot)).kind !== 'missing') {
+    const at = await inspect(ssot)
+    // Un riferimento rimasto in archivio senza gestione è di Poly: si rigenera.
+    const leftover = at.kind === 'dir' && isReference(await readText(path.join(ssot, 'SKILL.md')))
+    if (c.manifest.skills[name] || rec.internals.has(`adopt:${key}:${ssot}`) || (at.kind !== 'missing' && !leftover)) {
       skip(tr('Poly ha già una skill con questo nome', 'Poly already has a skill with this name'))
       continue
     }
     const mirror = await describeMirror(c, env.opts, now, name, source, tools, inst)
+    const local = !user.has(id)
+    const project = local ? (await gitLayout(repo!)).project : undefined
+    // I collegamenti di Poly Bridge alla stessa skill, fatti prima repo per repo, non servono più.
+    const old = await repoReferences(inv, inst, repo && local ? repo : undefined)
     const links = [t, codexAlternative([t])].filter((x): x is SkillTargetId => !!x).map((x) => targetPath(c.paths, x, name))
-    const busy = (await Promise.all(links.map(async (p) => ((await inspect(p)).kind === 'missing' ? undefined : tilde(p, home))))).find(Boolean)
+    const linked = await toLibrary(links[0], ssot)
+    const own = await Promise.all((['claude', 'agents', 'codex'] as const).filter((x) => (x === 'claude') === (app === 'claude')).map((x) => path.dirname(targetPath(c.paths, x, name))))
+    let shared = !project && (await sameFolder(path.dirname(links[0]), own)) ? path.dirname(links[0]) : undefined
+    if (project) {
+      const [d, mine] = await Promise.all([repoSkillDir(project, other), repoSkillDir(project, app)])
+      if ('error' in d) {
+        skip(d.error)
+        continue
+      }
+      if ('dir' in mine && samePath(mine.dir, d.dir)) shared = d.dir
+      const p = path.join(d.dir, name)
+      if (!(old.length && (await inspect(p)).kind === 'link') && !(await toLibrary(p, ssot))) links.push(p)
+    }
+    if (shared) {
+      skip(tr(`${tilde(shared, home)} è la stessa cartella per Claude e Codex: il riferimento finirebbe accanto all’originale`, `${tilde(shared, home)} is the same folder for Claude and Codex: the reference would sit next to the original`))
+      continue
+    }
+    const busy = (await Promise.all((linked ? links.slice(1) : links).map(async (p) => ((await inspect(p)).kind === 'missing' ? undefined : tilde(p, home))))).find(Boolean)
     if (!mirror.text || taken.has(skillKey(name)) || busy) {
       skip(mirror.problem ?? (busy ? tr(`c’è già qualcosa in ${busy}`, `there is already something in ${busy}`) : tr(`${agent} ha già una skill con questo nome`, `${agent} already has a skill with this name`)))
       continue
     }
     if (loc.id.includes(':plugin:') && !inst.synced && await nativeAlternative(loc.path, other)) natives.add(mirror.label)
-    const local = !user.has(id)
-    const project = local ? (await gitLayout(repo!)).project : undefined
     push(
       rec,
-      { op: 'adopt', itemKey: key, path: ssot, detail: tr(`Aggiungi ${name} all'archivio in mirroring da ${mirror.label}: l'originale resta in ${TARGET_APP_NAMES[app]}`, `Add ${name} to the library, mirrored from ${mirror.label}: the original stays in ${TARGET_APP_NAMES[app]}`), auto: false, backup: false },
-      { mirror: { source, text: mirror.text }, source: inst.path, sourceFp: await fingerprint(inst.path), fp: 'missing', targets: [t], satisfied: local ? [t] : [], ...(project ? { adoptDefault: 'off' as const, repos: [project] } : {}) }
+      { op: 'adopt', itemKey: key, path: ssot, detail: tr(`Aggiungi ${name} all'archivio in mirroring da ${mirror.label}: l'originale resta in ${TARGET_APP_NAMES[app]}`, `Add ${name} to the library, mirrored from ${mirror.label}: the original stays in ${TARGET_APP_NAMES[app]}`), auto: false, backup: leftover },
+      { mirror: { source, text: mirror.text }, source: inst.path, sourceFp: await fingerprint(inst.path), fp: await fingerprint(ssot), targets: [t], satisfied: local || linked ? [t] : [], ...(project ? { adoptDefault: 'off' as const, repos: [project] } : {}) }
     )
-    // I collegamenti di Poly Bridge alla stessa skill, fatti prima repo per repo, non servono più.
-    const old = await repoReferences(inv, inst, repo && local ? repo : undefined)
     for (const { dir, project: from } of old)
       push(rec, { id: `reference:${dir}`, op: 'repo', itemKey: key, path: dir, detail: tr(`Togli il collegamento di Poly Bridge ${tilde(dir, home)}: lo sostituisce l'archivio`, `Remove the Poly Bridge link ${tilde(dir, home)}: the library replaces it`), auto: false, backup: true },
         { reference: { repo: from, name, target: dir, previous: await fingerprint(dir) } })
     if (project) offs.push({ kind: 'skill', name, targets: [t], repos: [project], retiring: old.map((o) => o.dir) })
-    else {
-      const p = targetPath(c.paths, t, name)
+    else if (!linked) {
+      const p = links[0]
       push(rec, { op: 'link', itemKey: key, target: t, path: p, detail: tr(`Crea ${tilde(p, home)} collegato all'archivio`, `Create ${tilde(p, home)} linked to the library`), auto: false, backup: false }, { fp: 'missing' })
     }
   }
@@ -156,6 +183,12 @@ async function planMirror(env: ShareEnv, inv: Inventory, app: 'claude' | 'codex'
   for (const n of natives) rec.plan.warnings.push(tr(`${n} esiste anche come plugin per ${agent}: installandolo lì arrivano anche hook e server MCP. Il mirroring porta solo le skill`, `${n} is also available as a plugin for ${agent}: installing it there brings hooks and MCP servers too. Mirroring only brings the skills`))
   rec.plan.notes = skipped.map((s) => tr(`Resta fuori: ${s}`, `Left out: ${s}`))
   return rec.plan
+}
+
+/** Un collegamento di Poly alla skill in archivio, anche se adesso lì non c'è niente. */
+async function toLibrary(p: string, ssot: string): Promise<boolean> {
+  const o = await inspect(p)
+  return o.kind === 'link' && (samePath(o.target, ssot) || (await pointsTo(p, ssot)))
 }
 
 /** Collegamenti di Poly Bridge a una skill nei progetti: tutti, o solo quelli di un progetto. */
@@ -467,13 +500,12 @@ async function planAdoptMcp(c: Ctx, rec: PlanRecord, req: AdoptRequest, name: st
   const off = !!req.offExcept?.length
   const fromLabel = source.copy.label ?? tilde(source.copy.path, home)
   // Gli extra di ciascuna app vengono dalla copia di quell'app, così non si perdono (es. tool_timeout_sec di Codex).
-  const codexCopy = source.kind === 'codex' ? source : srcs.find((s) => s.kind === 'codex')
-  const openCodeCopy = source.kind === 'opencode' ? source : srcs.find((s) => s.kind === 'opencode' && !s.lossy)
-  const likeClaude = (s: McpSource) => s.kind !== 'codex' && s.kind !== 'opencode'
+  const likeClaude = (s: McpSource) => s.kind !== 'codex' && !isMcpToolApp(s.kind)
   const claudeCopy = likeClaude(source) ? source : (srcs.find((s) => s.kind === 'claude') ?? srcs.find(likeClaude))
-  const def = normalizeDef({ ...viewFor(source.def, 'core'), claude: claudeCopy?.def.claude, codex: codexCopy?.def.codex, opencode: openCodeCopy?.def.opencode })
+  const extras = Object.fromEntries((['codex', ...Object.values(TOOL_TARGETS)] as const).map((k) => [k, (source.kind === k ? source : srcs.find((s) => s.kind === k && !s.lossy))?.def[k]]))
+  const def = normalizeDef({ ...viewFor(source.def, 'core'), claude: claudeCopy?.def.claude, ...extras })
   if (source.lossy) {
-    rec.plan.warnings.push(`${name}: ${openCodeOnlyText()}`)
+    rec.plan.warnings.push(`${name}: ${onlyThereText(source.copy.target as McpTargetId)}`)
     return
   }
   const secrets = literalSecrets(def)
@@ -482,14 +514,13 @@ async function planAdoptMcp(c: Ctx, rec: PlanRecord, req: AdoptRequest, name: st
     return
   }
   let targets = [...new Set(req.targets)].filter((t): t is McpTargetId => MCP_TARGETS.includes(t as McpTargetId))
-  if (targets.some((t) => !hasTarget(c, t))) {
-    targets = targets.filter((t) => hasTarget(c, t))
-    rec.plan.warnings.push(noOpenCode(name))
-  }
+  rec.plan.warnings.push(...targets.filter((t) => !hasTarget(c, t)).map((t) => noTarget(name, t)))
+  targets = targets.filter((t) => hasTarget(c, t))
   if (def.transport === 'sse') {
-    const no = targets.filter((t) => t !== 'mcp-claude').map((t) => TARGET_APP_NAMES[targetApp(t)])
-    targets = targets.filter((t) => t === 'mcp-claude')
-    for (const app of no) rec.plan.warnings.push(tr(`${name}: ${app} non supporta SSE, resta solo in Claude`, `${name}: ${app} doesn't support SSE, it stays only in Claude`))
+    const no = targets.filter((t) => !hasSse(t)).map((t) => TARGET_APP_NAMES[targetApp(t)])
+    targets = targets.filter(hasSse)
+    const yes = targets.map((t) => TARGET_APP_NAMES[targetApp(t)]).join(', ') || 'Claude'
+    for (const app of no) rec.plan.warnings.push(tr(`${name}: ${app} non supporta SSE, resta solo in ${yes}`, `${name}: ${app} doesn't support SSE, it stays only in ${yes}`))
   }
   if (!targets.length) {
     rec.plan.warnings.push(tr(`${name}: nessuna destinazione scelta`, `${name}: no destination chosen`))
@@ -521,9 +552,9 @@ async function planAdoptMcp(c: Ctx, rec: PlanRecord, req: AdoptRequest, name: st
       rec.plan.warnings.push(tr(`${short} non leggibile: ${(e as Error).message}`, `${short} unreadable: ${(e as Error).message}`))
       continue
     }
-    if (off && t === 'mcp-claude') {
+    if (off && removedWhenOff(t)) {
       if (!cur) satisfied.push(t)
-      else push(rec, { op: 'unlink', itemKey: req.key, target: t, path: file, detail: tr(`Togli ${name} dai server utente di Claude (${short}): spento di default, resta solo nei progetti scelti`, `Remove ${name} from Claude's user servers (${short}): off by default, it stays only in the chosen projects`), auto: false, backup: true }, { fp: entryFp(cur), mcp: { t, name } })
+      else push(rec, { op: 'unlink', itemKey: req.key, target: t, path: file, detail: offDetail(t, name, short), auto: false, backup: true }, { fp: entryFp(cur), mcp: { t, name } })
       continue
     }
     const want = withDefault(def, t, off ? 'off' : undefined)

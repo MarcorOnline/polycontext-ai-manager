@@ -72,6 +72,12 @@ export async function type(el: HTMLInputElement | HTMLTextAreaElement, value: st
   })
 }
 
+/** Scrive in un campo che si salva uscendo. */
+export async function typeAndLeave(el: HTMLInputElement, value: string): Promise<void> {
+  await type(el, value)
+  await act(async () => void el.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+}
+
 export const idleState = (patch: Partial<CopilotState> = {}): CopilotState => ({
   status: 'idle',
   problem: null,

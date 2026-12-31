@@ -28,6 +28,9 @@ export const shareSource = (i: Instance): string | undefined =>
 
 export const shareRoute = (i: Instance): ShareRoute => (isBlueprints(i.origin) ? 'project' : shareSource(i) ? 'mirror' : 'move')
 
+/** Un nome di skill che tutti gli agenti accettano, e che va bene anche come cartella su Windows. */
+export const validSkillName = (name: string) => /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(name) && !/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name)
+
 /** Chi ha installato un pacchetto: il plugin, claude.ai o l'organizzazione. Senza, sono file locali. */
 export function installedFrom(i?: Instance): string | undefined {
   const plugin = i?.source?.startsWith('plugin:') ? i.source.slice(7).split('@')[0] : undefined
@@ -41,7 +44,8 @@ export function adoptionBlock({ inst, loc }: Entry, app: AppId, repo?: string) {
   if (route !== 'move' && app !== 'claude' && app !== 'codex') return tr('Sorgente in sola lettura.', 'Read-only source.')
   if (route === 'project') return repo ? undefined : tr('Per condividerla seleziona il progetto che la contiene.', 'To share it, select the project that contains it.')
   if (inst.native && !inst.synced) return tr('Elemento nativo', 'Native item')
-  if (route === 'mirror') return loc.readonly || inst.linked ? tr('Sorgente in sola lettura.', 'Read-only source.') : undefined
+  if (route === 'mirror') return loc.readonly || inst.linked ? tr('Sorgente in sola lettura.', 'Read-only source.')
+    : validSkillName(inst.name) ? undefined : tr('Il nome della skill ha caratteri che gli altri agenti non accettano.', 'The skill name has characters that other agents do not accept.')
   if (inst.kind === 'instructions') return loc.level === 'user' && !loc.readonly && (app === 'claude' || app === 'codex')
     ? tr('Puoi confrontare e centralizzare le istruzioni globali in Elementi → Archivio e backup.', 'Compare and centralize global instructions in Items → Library and backups.')
     : tr('File di istruzioni in sola lettura.', 'Read-only instruction file.')
