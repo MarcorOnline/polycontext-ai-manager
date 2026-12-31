@@ -1,6 +1,6 @@
 # PolyContext — istruzioni per agenti
 
-App desktop (Electron + React/TS) che inventaria, profila e sincronizza skill, plugin, istruzioni e server MCP tra Claude Desktop, Codex Desktop e Orca. Architettura e roadmap: `docs/ARCHITECTURE.md`.
+App desktop (Electron + React/TS) che inventaria, profila e sincronizza skill, plugin, istruzioni e server MCP tra Claude (Code e Desktop), Codex e Orca. Legge anche OpenCode, Cursor, GitHub Copilot e Antigravity. Architettura e roadmap: `docs/ARCHITECTURE.md`.
 
 **Prima di modificare o provare un'area della tabella «Regole per area», leggi la sua sezione in `docs/REGOLE.md`.** Qui ci sono le regole che valgono sempre e, per ogni area, solo il limite principale.
 

@@ -75,7 +75,7 @@ The MCP probe remains available for other tools. Files and Poly’s chat engine 
 | **Claude Code / Desktop** | Skill, instruction and MCP sync for Claude Code, plus Poly and Bridge. Read-only access to `claude_desktop_config.json`. | [Sync and restore](test/sync.test.ts), switches, [skill catalog](test/skill-probe.test.ts) | Claude Code chat and plan previews. Hooks from Codex. Desktop UI outside test scope. |
 | **Codex CLI / Desktop** | Sync via `~/.codex/` and `~/.agents/skills/`. Poly and Bridge with the CLI. | [Project switches](test/scope.test.ts), skill catalog, [simulated app-server](test/copilot-codex.test.ts) | CLI chat and plan previews. Hooks from Claude Code. Desktop UI outside test scope. |
 | **Orca** | Compare Claude profiles and Codex accounts in read-only mode, including which library MCP servers are really on in each one. | [Account isolation and session comparison](test/orca-accounts.test.ts), [MCP servers per profile](test/orca-mcp.test.ts), duplicates and token totals | Orca 1.4.314 on Windows; how it copies MCP servers read in the 1.4.324 source. Checked MCP servers in Claude and Codex profiles and the skill list in a live Codex chat. |
-| **OpenCode** | Library MCP servers go into the user `opencode.json(c)`, with a preview. The rest of the user configuration is read-only. Project plans can edit root `opencode.json(c)` and add skills and hooks via [Bridge](#poly-bridge-for-claude-codex-and-opencode). | [MCP formats and skill precedence](test/tools.test.ts), [MCP servers from the library](test/mcp-opencode.test.ts), Bridge from both sources: [skills](test/bridge-skills.test.ts), [hooks](test/bridge-hooks.test.ts) | CLI skill lists and precedence, MCP configuration, [library servers loaded by 2.5.1](test/mcp-opencode-e2e.test.ts). Bridge hooks from Claude Code only. |
+| **OpenCode** | Library MCP servers go into the user `opencode.json(c)`, with a preview. The rest of the user configuration is read-only. Project plans can edit root `opencode.json(c)` and add skills and hooks via [Bridge](#poly-bridge-only-in-one-project). | [MCP formats and skill precedence](test/tools.test.ts), [MCP servers from the library](test/mcp-opencode.test.ts), Bridge from both sources: [skills](test/bridge-skills.test.ts), [hooks](test/bridge-hooks.test.ts) | CLI skill lists and precedence, MCP configuration, [library servers loaded by 2.5.1](test/mcp-opencode-e2e.test.ts). Bridge hooks from Claude Code only. |
 | **Cursor** | Read-only access to skills (including plugin skills), project instructions and MCP settings. | [Plugin selection, skill precedence, instructions and MCP switches](test/tools.test.ts) | CLI 2026.12.15 matched 55 skill entries (37 names) and four instruction files. Verified MCP disable, re-enable and project precedence after approval. In the classic desktop editor (Grok Build 3.35.11), chat matched 12 project skills and all four instruction files on the free plan. We also verified a third copy of a skill from a plugin. |
 | **GitHub Copilot CLI** | Read-only access to settings in `~/.copilot/`, `.github/` and shared files. | [Skills, instructions and MCP precedence](test/tools.test.ts) | CLI 1.0.129. Verified skill and MCP server lists and project precedence over user copies. |
 | **Antigravity** | Read-only access to user and project skills, instructions and MCP settings. | [Skill and server precedence, disabled servers](test/tools.test.ts) | `agy` 1.6.2. A signed-in session matched 16 test skills across five folders, six instruction files and three local MCP servers, including project settings in `.agents/mcp_config.json`. |
@@ -204,7 +204,7 @@ PolyContext touches files you use every day, so it follows strict rules:
 
 ## Development
 
-Requirements: Node.js 22 or newer and npm.
+Requirements: Node.js 22.12 or newer and npm.
 
 ```bash
 git clone https://github.com/MarcorOnline/polycontext-ai-manager.git
@@ -220,6 +220,7 @@ npm run dev
 | `npx vitest run test/bridge-e2e.test.ts` | Set `POLYCONTEXT_E2E=1` first. Tests Bridge hooks with installed CLIs, temporary homes and a local mock model. Missing clients are skipped. |
 | `npx vitest run test/mcp-login-e2e.test.ts` | Set `POLYCONTEXT_E2E=1` first. Tests signing in to an MCP server with the installed Claude Code, a temporary home and a mock OAuth server. |
 | `npx vitest run test/mcp-opencode-e2e.test.ts` | Set `POLYCONTEXT_E2E=1` first. Checks that the installed OpenCode loads the MCP servers written from the library, using a temporary home and mock servers. |
+| `npx vitest run test/orca-mcp-e2e.test.ts` | Set `POLYCONTEXT_E2E=1` first. Runs the commands shown in the “MCP servers in Orca” card with the installed Claude Code, on a temporary profile. Orca is not needed. |
 | `npx vitest run test/tool-loading-e2e.test.ts` | Set `POLYCONTEXT_E2E=1` first. Checks which MCP tools the installed Claude Code and Codex send in their first request, using a local mock model. |
 | `npm run upstream` | Checks whether the repos that inspired some features have changed since our last review |
 | `npm run typecheck` | Type checks main, preload and renderer |

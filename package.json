@@ -2,7 +2,7 @@
   "name": "polycontext-ai-manager",
   "productName": "PolyContext",
   "version": "0.31.0",
-  "description": "Monitora, sincronizza e ottimizza skill, plugin, istruzioni e server MCP tra Claude Desktop, Codex Desktop e Orca.",
+  "description": "Monitora, sincronizza e ottimizza skill, plugin, istruzioni e server MCP tra Claude, Codex, Orca e altri agenti di coding.",
   "author": "Marco Rinaldi",
   "license": "MIT",
   "main": "./out/main/index.js",
@@ -19,7 +19,7 @@
     "dist": "electron-vite build && electron-builder"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.357",
+    "@anthropic-ai/claude-agent-sdk": "0.3.358",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "js-tiktoken": "^1.0.21",
     "jsonc-parser": "^3.3.1",
