@@ -23,6 +23,7 @@ import {
   type TargetState
 } from '@shared/types'
 import { tr } from '@shared/i18n'
+import { installerSkills } from '@shared/installers'
 import type { Ctx } from '../App'
 import { relTime } from '../lib/model'
 import { shortPath } from './InventoryView'
@@ -71,6 +72,7 @@ const OP_LABEL: Record<string, string> = {
   repo: 'repo',
   trust: tr('fiducia Codex', 'Codex trust'),
   user: tr('utente', 'user'),
+  install: tr('installazione', 'installation'),
   uninstall: tr('disinstallazione', 'uninstall'),
   rules: tr('regole', 'rules'),
   remove: tr('rimozione', 'removal'),
@@ -89,7 +91,8 @@ const PLAN_TITLE: Record<SyncPlan['kind'], string> = {
   rules: tr('Regole dei suggerimenti', 'Suggestion rules'),
   remove: tr('Rimuovi dalle app', 'Remove from the apps'),
   install: tr('Installa skill', 'Install skills'),
-  edit: tr('Modifica file', 'Edit files')
+  edit: tr('Modifica file', 'Edit files'),
+  plugin: tr('Plugin su ogni agente', 'Plugin on every agent')
 }
 
 interface Draft {
@@ -184,6 +187,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
         .sort((a, b) => Number(!!a.ignored) - Number(!!b.ignored)),
     [cands, query, showIgnored]
   )
+  const installers = useMemo(() => (ctx.inventory && status ? installerSkills(ctx.inventory, status.items) : []), [ctx.inventory, status])
   const ignoredCount = cands?.filter((c) => c.ignored).length ?? 0
   const ignore = (c: AdoptCandidate) =>
     void run(async () => {
@@ -406,6 +410,17 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
             "Codex claims to follow linked skills, but some versions didn't load them. Try one skill first, restart Codex and check that it shows up: if it's missing, restore the backup from below."
           )}
         </p>
+        {installers.map(({ installer, skills, projects }) => {
+          const [s, p] = [skills.length, projects.length]
+          return (
+            <p key={installer} className="desc" title={skills.join(', ')}>
+              {tr(
+                `${s} skill ${s > 1 ? 'gestite' : 'gestita'} da ${installer} in ${p} ${p > 1 ? 'progetti' : 'progetto'}: ${s > 1 ? 'le aggiorna lui, non vanno' : 'la aggiorna lui, non va'} in archivio`,
+                `${s} ${s > 1 ? 'skills' : 'skill'} managed by ${installer} in ${p} ${p > 1 ? 'projects' : 'project'}: it updates ${s > 1 ? 'them, they do' : 'it, it does'} not go into the library`
+              )}
+            </p>
+          )
+        })}
         {!cands ? (
           <div className="empty small">{tr('Ricerca in corso…', 'Searching…')}</div>
         ) : !visible.length ? (
@@ -450,10 +465,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                         title={
                           c.ignored
                             ? tr('Torna fra i candidati', 'Back among the candidates')
-                            : tr(
-                                'Non proporlo più (es. copie volute da un installatore): resta fra gli ignorati',
-                                "Don't suggest it again (e.g. copies an installer wants): it stays among the ignored"
-                              )
+                            : tr('Non proporlo più: resta fra gli ignorati', "Don't suggest it again: it stays among the ignored")
                         }
                         onClick={() => ignore(c)}
                       >
@@ -469,7 +481,6 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                           {x.label && <span className="tag">{x.label}</span>}
                           <span className="mono">{shortPath(x.path)}</span>
                           {x.linked && <span className="tag">link</span>}
-                          {x.origin && <span className="tag">{x.origin}</span>}
                           {x.tracked && !x.authored && (
                             <span className="tag" title={tr("Versionata in git: dopo l'applicazione va committata la rimozione", 'Tracked in git: after applying, commit the removal')}>
                               in git

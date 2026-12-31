@@ -153,6 +153,8 @@ export interface CodexConfig {
   /** [skills.bundled] enabled: false spegne le skill incluse con Codex (skills/.system). */
   bundledSkills: boolean
   trustedProjects: string[]
+  /** [marketplaces.<nome>]: da dove Codex prende i plugin che ha registrato l'utente. */
+  marketplaces?: Record<string, { source_type?: unknown; source?: unknown; ref?: unknown }>
   parseError?: string
 }
 
@@ -211,7 +213,8 @@ export function parseCodexToml(text: string): CodexConfig {
   const trustedProjects = Object.entries((doc.projects ?? {}) as Record<string, Record<string, unknown>>)
     .filter(([, p]) => p?.trust_level === 'trusted')
     .map(([p]) => p)
-  return { mcp, plugins, skillToggles, bundledSkills, trustedProjects }
+  const marketplaces = Object.fromEntries(Object.entries((doc.marketplaces ?? {}) as Record<string, Record<string, unknown>>).filter(([, m]) => m && typeof m === 'object'))
+  return { mcp, plugins, skillToggles, bundledSkills, trustedProjects, marketplaces }
 }
 
 // ---------------- Hash della configurazione MCP (cache del profiler, confronto fra app) ----------------

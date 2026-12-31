@@ -38,6 +38,7 @@ import { excludeRef, gitLayout, projectOf, setExcluded } from './repo'
 import { claudeInstallations } from './plugins'
 import { isActive, isUserFile, removedWhenOff, repoRulesKey, withDefault, type RepoEdit } from './scope'
 import { isMirrored, isReference, mirrorTarget } from './mirror'
+import { executeInstall, installStale, isPluginKey } from './planPlugins'
 import { mirrorLinks, projectLinks, sameInstall } from './planRemove'
 import { readSkillToggle, writeSkillToggle } from './userDefaults'
 import { BackupSession, MANIFEST_FILE, readBackup, type SavedMirror, type StateFile } from './store'
@@ -47,13 +48,15 @@ import { editFp, type Internal } from './plan'
 import { checkReferenceRepo } from './planBridge'
 
 interface ExecEnv {
-  opts: Pick<SyncEngineOptions, 'userData' | 'runClaude'>
+  opts: Pick<SyncEngineOptions, 'userData' | 'runClaude' | 'runCodex'>
   state: StateFile
   backupsRoot: string
 }
 
 export async function isStale(c: Ctx, a: SyncAction, int: Internal): Promise<string | undefined> {
   if (int.fileEdit) return (await fileEditFp(int.fileEdit)) !== int.fileEdit.fp ? tr('il file è cambiato dopo l’anteprima', 'the file changed after the preview') : undefined
+  if (int.install) return installStale(c, int.install)
+  if (int.pluginEntry && !samePath(path.dirname(a.path), c.root)) return tr('l’archivio è cambiato dopo l’anteprima', 'the library changed after the preview')
   if (int.uninstall) {
     const now = await claudeInstallations(c.paths).catch(() => undefined)
     if (!now) return tr('installed_plugins.json non è più leggibile', 'installed_plugins.json is no longer readable')
@@ -113,6 +116,13 @@ export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal
   if (int.restoreReference) {
     await checkReferenceRepo(c, path.dirname(path.dirname(path.dirname(a.path))))
     return replaceReference(env.opts.userData, a.path, int.restoreReference.expected, int.restoreReference.next, session)
+  }
+  if (a.op === 'install') return executeInstall(env.opts, c, int.install!, session)
+  if (isPluginKey(a.itemKey) && (a.op === 'adopt' || a.op === 'unmanage')) {
+    const id = a.itemKey.slice(7)
+    if (a.op === 'adopt') (c.manifest.plugins ??= {})[id] = { targets: ['claude', 'codex'] }
+    else delete c.manifest.plugins?.[id]
+    return
   }
   if (a.op === 'edit') return executeFileEdit(int.fileEdit!, session)
   if (a.op === 'scope') {

@@ -17,8 +17,7 @@ export const MCP_TARGETS: McpTargetId[] = ['mcp-claude', 'mcp-codex', ...TOOL_TA
 export const isMcpTarget = (t: SyncTargetId): t is McpTargetId => (MCP_TARGETS as SyncTargetId[]).includes(t)
 export const INSTR_FILE = 'instructions/AGENTS.md'
 
-/** Cartelle di progetto che non sono progetti veri: copie di backup (es. backup-skill-copie-20261204). */
-export const NOT_A_PROJECT = /backup/i
+export { NOT_A_PROJECT } from '@shared/installers'
 
 export interface SyncEngineOptions {
   getProbes?: () => SkillProbeResult[]
@@ -31,10 +30,15 @@ export interface SyncEngineOptions {
   getProjects?: () => string[] | Promise<string[]>
   /**
    * Esegue il Claude Code installato (`claude <args>` nella cartella cwd). Serve solo ad applicare un piano di
-   * disinstallazione, quindi solo su clic dell'utente. Nei test è un comando finto.
+   * disinstallazione o di installazione di un plugin, quindi solo su clic dell'utente. Nei test è un comando finto.
    */
-  runClaude?: (args: string[], cwd: string) => Promise<{ ok: boolean; out: string }>
+  runClaude?: RunClient
+  /** Lo stesso con il Codex installato, solo per installare un plugin. */
+  runCodex?: RunClient
 }
+
+/** install: scarica da un marketplace, quindi ha più tempo e git non può chiedere credenziali. */
+export type RunClient = (args: string[], cwd: string, opts?: { install?: boolean }) => Promise<{ ok: boolean; out: string }>
 
 /** Le opzioni che servono a leggere lo stato e a preparare un piano. */
 export type CtxOptions = Pick<SyncEngineOptions, 'userData' | 'getSettings' | 'getPaths' | 'getProjects'>

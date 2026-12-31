@@ -2,6 +2,7 @@ import path from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { installedHere, pluginNameOf, shadowedPlugins, shadowText } from '@shared/budget'
 import { tr } from '@shared/i18n'
+import { latestVersionDir } from '../scanner'
 import { projectInstalls, type PluginEntry } from '../scanner/cursorPlugins'
 import { syncedPlugins } from '../scanner/synced'
 import type { ItemDefault, PluginScope, RepoScopeApp, RepoScopeItem, ScopeAppId, ScopeValue } from '@shared/types'
@@ -92,6 +93,30 @@ export async function claudeInstallations(paths: ResolvedPaths): Promise<ClaudeI
       const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
       out.push({ id, scope: e.scope, projectPath: str(e.projectPath), installPath: str(e.installPath), version: str(e.version) })
     }
+  return out
+}
+
+export interface PluginInstall {
+  enabled: boolean
+  version?: string
+  /** La cartella della versione installata. */
+  dir?: string
+}
+
+/** I plugin installati per l'utente in ogni agente. Fuori quelli di claude.ai, che non hanno un marketplace, e quelli installati in Claude solo in alcuni progetti. */
+export async function pluginInstalls(paths: ResolvedPaths): Promise<Map<string, Partial<Record<ScopeAppId, PluginInstall>>>> {
+  const out = new Map<string, Partial<Record<ScopeAppId, PluginInstall>>>()
+  const claude = (await claudeInstallations(paths).catch(() => [])).filter((i) => i.scope === 'user')
+  for (const p of await installedPlugins(paths)) {
+    if (p.id.endsWith('@synced')) continue
+    const c = claude.find((i) => i.id === p.id)
+    const [name, market = ''] = p.id.split('@')
+    const dir = p.codex === undefined ? undefined : await latestVersionDir(path.join(paths.codex.home, 'plugins', 'cache', market, name))
+    out.set(p.id, {
+      ...(c && p.claude !== undefined ? { claude: { enabled: p.claude, version: c.version, dir: c.installPath } } : {}),
+      ...(p.codex !== undefined ? { codex: { enabled: p.codex, version: dir && path.basename(dir), dir } } : {})
+    })
+  }
   return out
 }
 

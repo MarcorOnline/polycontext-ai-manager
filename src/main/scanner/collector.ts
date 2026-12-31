@@ -138,7 +138,7 @@ export class Collector {
     }
     if (loc.level === 'project') {
       // Skill locale: chi l'ha installata e se è versionata (per proporre di portarla fuori).
-      const origin = originText(await skillOrigin(dir, text, loc.project))
+      const origin = originText((await skillOrigin(dir, text, loc.project)) ?? (linked ? await skillOrigin(real, text, loc.project) : undefined))
       if (origin) inst.origin = origin
       if ((await isTracked(dir)) || (linked && (await isTracked(real)))) inst.tracked = true
     }

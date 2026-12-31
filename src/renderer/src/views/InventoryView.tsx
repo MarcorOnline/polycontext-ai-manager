@@ -557,7 +557,9 @@ function ScopeTags({ e, insts, locs }: { e: Entity; insts: Map<string, Instance>
         ? {
             cls: 'scope spread',
             label: tr(`locale · ${projects.length} progetti`, `local · ${projects.length} projects`),
-            title: tr(`Copiata in ${projects.map(name).join(', ')}: si può portare fuori, una copia invece di ${projects.length}`, `Copied into ${projects.map(name).join(', ')}: can be moved out, one copy instead of ${projects.length}`)
+            title: local.every((i) => i.origin)
+              ? tr(`Copiata in ${projects.map(name).join(', ')} da un installatore, che la aggiorna lì`, `Copied into ${projects.map(name).join(', ')} by an installer, which updates it there`)
+              : tr(`Copiata in ${projects.map(name).join(', ')}: si può portare fuori, una copia invece di ${projects.length}`, `Copied into ${projects.map(name).join(', ')}: can be moved out, one copy instead of ${projects.length}`)
           }
         : { cls: 'scope local', label: `${tr('locale', 'local')} · ${name(projects[0] ?? '')}`, title: tr('Solo in questo progetto', 'Only in this project') }
   else {

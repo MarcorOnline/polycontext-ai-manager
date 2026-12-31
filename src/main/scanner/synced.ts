@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { tr } from '@shared/i18n'
 import type { Instance, Location } from '@shared/types'
-import { exists, isDir, listDirs, normalize, readJson, realPath } from '../core/fsutil'
+import { listDirs, normalize, readJson, realPath } from '../core/fsutil'
 import type { Collector } from './collector'
 
 interface ManifestEntry {
@@ -51,30 +51,6 @@ export async function syncedPlugins(home: string, issue?: (dir: string, message:
   for (const [id, group] of found) {
     if (group.length === 1) out.push(group[0])
     else issue?.(root, tr(`Più profili o versioni per ${id}. Verifica la sorgente attiva.`, `Multiple profiles or versions for ${id}. Check the active source.`))
-  }
-  return out
-}
-
-export async function pluginSkills(c: Collector, dir: string, loc: Location, id: string, codex = false): Promise<Instance[]> {
-  const def = await readJson<{ skills?: unknown }>(path.join(dir, codex ? '.codex-plugin' : '.claude-plugin', 'plugin.json'))
-  const extra = Array.isArray(def?.skills) ? def.skills : [def?.skills]
-  const dirs = new Set<string>()
-  const root = await realPath(dir)
-  for (const spec of ['./skills', ...extra]) {
-    if (typeof spec !== 'string' || !spec.startsWith('./') || spec.includes('\\') || spec.split('/').includes('..')) continue
-    const sub = path.resolve(dir, spec)
-    if (!(await isDir(sub)) || normalize(sub) === normalize(dir)) continue
-    const candidates = await exists(path.join(sub, 'SKILL.md')) ? [sub] : (await listDirs(sub)).filter(visible)
-    for (const p of candidates) {
-      if (!await exists(path.join(p, 'SKILL.md'))) continue
-      const rel = path.relative(root, await realPath(path.join(p, 'SKILL.md')))
-      if (!rel.startsWith('..') && !path.isAbsolute(rel)) dirs.add(p)
-    }
-  }
-  const out: Instance[] = []
-  for (const p of dirs) {
-    const inst = await c.skill(p, loc, { source: 'plugin:' + id })
-    if (inst) out.push(inst)
   }
   return out
 }

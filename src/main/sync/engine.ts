@@ -46,13 +46,14 @@ import { planShare, planAdopt, planInstall, type InstallItem } from './planAdopt
 import { buildRealign } from './planRealign'
 import { mirrorItem, readMirrors, suspendedMirrors, type Mirror } from './mirror'
 import { planTarget, planScope } from './planScope'
+import { isPluginKey, managedPlugins, planPlugin, waitingFor } from './planPlugins'
 import { planUnmanage, planRemove, planUninstall } from './planRemove'
 import { planRules, planEdit, planRestore } from './planFiles'
 import { isStale, execute } from './execute'
 export { targetPath, type SyncEngineOptions } from './context'
 export type { InstallItem } from './planAdopt'
 
-const OP_ORDER: Record<SyncOp, number> = { scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: 5, rules: 0, remove: 0, edit: 5, mirror: 1 }
+const OP_ORDER: Record<SyncOp, number> = { install: -1, scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: 5, rules: 0, remove: 0, edit: 5, mirror: 1 }
 
 type Source = SyncLogEntry['source']
 
@@ -166,6 +167,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       }
       for (const r of base.repos) r.notes.push(...repoNotes(orca, r.repo))
     }
+    const plugins = await managedPlugins(c)
+    if (plugins.length) base.plugins = plugins
     const { reinstalled } = await installerChecks(this.state, c)
     if (reinstalled.length) base.reinstalled = reinstalled
     return base
@@ -196,6 +199,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
 
   planShare(inv: Inventory | null, app: string, ids: string | string[], repo?: string): Promise<SyncPlan> {
     return this.exclusive(() => planShare(this.env, inv, app, ids, repo))
+  }
+
+  planPlugin(inv: Inventory | null, id: string): Promise<SyncPlan> {
+    return this.exclusive(() => planPlugin(this.env, inv, id))
   }
 
   planAdopt(reqs: AdoptRequest[]): Promise<SyncPlan> {
@@ -314,17 +321,19 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       rules: tr('regole dei suggerimenti', 'suggestion rules'),
       remove: tr('rimozione dalle app', 'removal from the apps'),
       install: tr('installazione di skill', 'skill installation'),
+      plugin: tr('plugin su più agenti', 'plugin on several agents'),
       edit: tr('modifica dei file', 'file changes')
     }[rec.plan.kind]
     if (rec.plan.kind === 'scope' && rec.plan.actions.some((a) => a.op === 'scope') && !rec.plan.actions.some((a) => a.op === 'scope' && ids.has(a.id)))
       throw new Error(tr("Serve anche la modifica dell'archivio: senza, il riallineamento annullerebbe le altre", "The library change is needed too: without it, the realignment would undo the others"))
-    if (rec.plan.kind === 'adopt' || rec.plan.kind === 'install') await ensureArchive(c.root)
+    if (rec.plan.kind === 'adopt' || rec.plan.kind === 'install' || rec.plan.kind === 'plugin') await ensureArchive(c.root)
     this.applying = true
     this.emit('status', { ...(this.last ?? (await this.computeStatus())), busy: true })
     const session = new BackupSession(this.backupsRoot, `${label}${source === 'utente' ? '' : ` (${source === 'scansione' ? tr('scansione', 'scan') : source})`}`)
     const logs: SyncLogEntry[] = []
     const appliedTargets = new Map<string, Set<SyncTargetId>>()
     const groupsDone = new Set<string>()
+    const done = new Set<string>()
     try {
       // Fotografia dell'archivio prima di toccarlo.
       const localReferences = !!rec.references || [...rec.internals.values()].every(i => i.restoreReference || i.restoreHooks)
@@ -357,6 +366,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
               continue
             }
           }
+          if (waitingFor(a, int, done)) {
+            result.skipped.push({ id: a.id, reason: tr("serve prima l'installazione del plugin", 'the plugin has to be installed first') })
+            continue
+          }
           if (rec.plan.targetChange && (result.failed.length || result.skipped.length)) {
             result.skipped.push({ id: a.id, reason: tr('Piano interrotto', 'Plan interrupted') })
             continue
@@ -373,6 +386,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             appliedTargets.set(a.itemKey, s)
           }
           result.applied++
+          done.add(a.id)
         } catch (e) {
           this.opts.diagnostics?.record('sync.action', 'error', { plan: rec.plan.id, source, op: a.op, error: e })
           entry.ok = false
@@ -383,7 +397,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         logs.push(entry)
       }
       // Il manifest elenca solo le destinazioni realmente collegate.
-      for (const a of actions.filter((x) => x.op === 'adopt')) {
+      for (const a of actions.filter((x) => x.op === 'adopt' && !isPluginKey(x.itemKey))) {
         const int = rec.internals.get(a.id)!
         if (result.failed.some((f) => f.id === a.id) || result.skipped.some((s) => s.id === a.id)) continue
         const { kind, name } = parseKey(a.itemKey)

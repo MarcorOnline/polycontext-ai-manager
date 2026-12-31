@@ -7,13 +7,13 @@ import { appBudget, isLoaded, locMap } from '@shared/budget'
 import { shareSource, validSkillName } from '@shared/inventorySets'
 import { tr } from '@shared/i18n'
 import type { Instance, Inventory, ManagedItemStatus, MirrorSource, MirrorStatus, SkillTargetId } from '@shared/types'
-import { exists, normalize, readText } from '../core/fsutil'
+import { normalize, readText } from '../core/fsutil'
 import { bridgeTools } from '../paths/resolver'
 import { scan } from '../scanner'
 import { adapter, type Runtimes } from './bridge'
 import { inspectHooks } from './bridgeHooks'
 import type { Ctx, CtxOptions, SyncEngineOptions } from './context'
-import { samePath } from './fsops'
+import { inspect, samePath } from './fsops'
 import { key, readSource } from './skillReferences'
 
 /** Lo stato di un mirroring con il testo da scrivere in archivio: resta nel main. */
@@ -118,8 +118,17 @@ export function mirrorItem(item: ManagedItemStatus, m: Mirror): ManagedItemStatu
   }
 }
 
-/** Il plugin esiste anche per l'altro agente: installarlo lì porta anche hook e server MCP. */
-export const nativeAlternative = async (dir: string, app: 'claude' | 'codex') => exists(path.join(dir, `.${app}-plugin`, 'plugin.json'))
+/** Collegamenti di Poly Bridge a una skill nei progetti: tutti, o solo quelli di un progetto. */
+export async function repoReferences(inv: Inventory, source: Instance, repo?: string): Promise<{ dir: string; project: string }[]> {
+  const locs = new Map(inv.locations.map((l) => [l.id, l]))
+  const out: { dir: string; project: string }[] = []
+  for (const i of inv.instances) {
+    const project = locs.get(i.locationId)?.project
+    if (i.source !== 'poly-reference' || i.mirror || i.referenceTo !== source.id || !project || (repo && !samePath(project, repo))) continue
+    if ((await inspect(i.path)).kind === 'link' && !out.some((o) => samePath(o.dir, i.path))) out.push({ dir: i.path, project })
+  }
+  return out
+}
 
 /** La sorgente da registrare, o perché non si può. */
 export function mirrorSource(inst: Instance, app: 'claude' | 'codex'): MirrorSource {

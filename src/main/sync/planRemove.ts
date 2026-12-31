@@ -10,7 +10,8 @@ import { gitLayout, repoSkillDir } from './repo'
 import { analyzeRepo, isUserFile, mcpRemovalEdits, overrideOf } from './scope'
 import { SKILL_TARGETS, MCP_TARGETS, INSTR_FILE, parseKey, targetPath, tilde, hasTarget, noTarget, whereList, shadowWarning, ctx, scopeCtx, type Ctx } from './context'
 import { isMirrored } from './mirror'
-import { newPlan, push, pushEdit, type PlanEnv } from './plan'
+import { newPlan, push, pushEdit, type Internal, type PlanEnv, type PlanRecord } from './plan'
+import { isPluginKey, planUnmanagePlugin } from './planPlugins'
 
 const scopeLabel = (s: ClaudeInstallation['scope']): string =>
   s === 'user' ? tr('utente', 'user') : s === 'project' ? tr('progetto, condiviso', 'project, shared') : tr('progetto, personale', 'project, personal')
@@ -47,6 +48,22 @@ export async function projectLinks(c: Ctx, name: string): Promise<string[]> {
   return out
 }
 
+/** Un mirroring che finisce: riferimento, collegamenti ed eccezioni nei progetti. extra: da cosa dipendono le operazioni. */
+export async function unmanageMirror(c: Ctx, rec: PlanRecord, name: string, extra: Pick<Internal, 'needs'> = {}): Promise<void> {
+  const key = `skill:${name}`
+  const { targets, mirror } = c.manifest.skills[name]
+  const agent = mirror?.from === 'codex' ? 'Codex' : 'Claude'
+  const links = (await mirrorLinks(c, name)).map((p) => tilde(p, c.paths.home)).join(', ')
+  push(rec, { op: 'unmanage', itemKey: key, path: path.join(c.root, 'skills', name), auto: false, backup: true,
+    detail: tr(`Togli ${name} dall'archivio${links ? ` e da ${links}` : ''}: il mirroring finisce, la skill resta in ${agent}`, `Remove ${name} from the library${links ? ` and from ${links}` : ''}: mirroring ends, the skill stays in ${agent}`) }, extra)
+  const off = scopeCtx(c, { version: 1, skills: { [name]: { targets, default: 'off' } }, mcp: {}, instructions: {}, repos: {} })
+  for (const repo of Object.keys(c.manifest.repos)) if (overrideOf(c.manifest, key, repo)) for (const e of (await analyzeRepo(off, repo, c.manifest, new Set([key]))).edits) {
+    // Senza anteprima si tolgono solo i collegamenti di Poly: le impostazioni di un progetto si mostrano prima.
+    if (e.edit.kind !== 'unlink') delete rec.plan.mirror
+    await pushEdit(c, rec, e, undefined, extra)
+  }
+}
+
 export async function planUnmanage(env: PlanEnv, keys: string[]): Promise<SyncPlan> {
   const c = await ctx(env.opts)
   const rec = newPlan(env.plans, 'unmanage')
@@ -54,20 +71,13 @@ export async function planUnmanage(env: PlanEnv, keys: string[]): Promise<SyncPl
   for (const k of keys) if (k.startsWith('skill:') && (await isMirrored(c, k.slice(6)))) mirrored.add(k)
   if (keys.length && keys.every((k) => mirrored.has(k))) rec.plan.mirror = true
   for (const key of keys) {
+    if (isPluginKey(key)) {
+      planUnmanagePlugin(c, rec, key.slice(7))
+      continue
+    }
     const { kind, name } = parseKey(key)
-    const mirror = mirrored.has(key) && c.manifest.skills[name].mirror
-    if (mirror) {
-      const agent = mirror.from === 'claude' ? 'Claude' : 'Codex'
-      const links = (await mirrorLinks(c, name)).map((p) => tilde(p, c.paths.home)).join(', ')
-      push(rec, { op: 'unmanage', itemKey: key, path: path.join(c.root, 'skills', name), auto: false, backup: true,
-        detail: tr(`Togli ${name} dall'archivio${links ? ` e da ${links}` : ''}: il mirroring finisce, la skill resta in ${agent}`, `Remove ${name} from the library${links ? ` and from ${links}` : ''}: mirroring ends, the skill stays in ${agent}`) })
-      const { targets } = c.manifest.skills[name]
-      const off = scopeCtx(c, { version: 1, skills: { [name]: { targets, default: 'off' } }, mcp: {}, instructions: {}, repos: {} })
-      for (const repo of Object.keys(c.manifest.repos)) if (overrideOf(c.manifest, key, repo)) for (const e of (await analyzeRepo(off, repo, c.manifest, new Set([key]))).edits) {
-        // Senza anteprima si tolgono solo i collegamenti di Poly: le impostazioni di un progetto si mostrano prima.
-        if (e.edit.kind !== 'unlink') delete rec.plan.mirror
-        await pushEdit(c, rec, e)
-      }
+    if (mirrored.has(key)) {
+      await unmanageMirror(c, rec, name)
       continue
     }
     if (kind === 'mcp') {

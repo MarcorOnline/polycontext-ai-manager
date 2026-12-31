@@ -5,7 +5,7 @@ import { referenceRoot } from './skillReferences'
 import fsSync, { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { AdoptCandidate, AdoptCopy, McpTargetId, McpToolAppId, SyncTargetId } from '@shared/types'
-import { isMcpToolApp, isToolTarget, TOOL_TARGETS } from '@shared/types'
+import { installerName, isMcpToolApp, isToolTarget, TOOL_TARGETS } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { isDir, normalize, readText } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
@@ -72,7 +72,7 @@ export async function computeCandidates(opts: CtxOptions, pick?: { skill: string
     }
   }
   const out: AdoptCandidate[] = []
-  const local = await projectSkillCopies(c, pick)
+  const { copies: local, managed } = await projectSkillCopies(c, pick ? (pick.repo ? [pick.repo] : []) : (await opts.getProjects?.()) ?? [], pick?.skill)
   for (const name of [...new Set([...byName.keys(), ...local.keys()])].sort((a, b) => a.localeCompare(b))) {
     const user = byName.get(name) ?? []
     const here = local.get(name) ?? []
@@ -112,8 +112,6 @@ export async function computeCandidates(opts: CtxOptions, pick?: { skill: string
             `copied into ${inst.length} ${inst.length > 1 ? 'projects' : 'project'}${variants > 1 ? `, ${variants} different versions` : ''}${user.length ? ' and also for the user' : ''}`
           )
         )
-      const origins = [...new Set(installed.map((x) => x.origin).filter(Boolean))]
-      if (origins.length) notes.push(tr(`installata da ${origins.join(', ')}`, `installed by ${origins.join(', ')}`))
       const authored = here.filter((x) => x.authored)
       if (authored.length) {
         const repos = authored.map((x) => path.basename(x.project!)).join(', ')
@@ -135,6 +133,10 @@ export async function computeCandidates(opts: CtxOptions, pick?: { skill: string
           )
         )
       if (!user.length) projects.splice(0, projects.length, ...inst)
+    }
+    for (const [installer, dirs] of managed.get(name) ?? []) {
+      const where = dirs.length > 1 ? tr(`${dirs.length} progetti`, `${dirs.length} projects`) : path.basename(dirs[0])
+      notes.push(tr(`in ${where} la gestisce ${installer}: lì resta com’è`, `managed by ${installer} in ${where}: it stays as it is there`))
     }
     out.push({
       key: `skill:${name}`,
@@ -175,13 +177,19 @@ export async function computeCandidates(opts: CtxOptions, pick?: { skill: string
   return out.filter(item => item.kind === 'skill' || !item.copies.some(x => native(item.kind === 'instructions' ? 'instructions:' + x.realPath : item.key, x.path)))
 }
 
+/** Gli installatori che tengono aggiornata questa skill nei progetti: lì resta, in archivio non va. */
+export async function skillInstallers(c: Ctx, name: string): Promise<string[]> {
+  return [...((await projectSkillCopies(c, (await c.opts.getProjects?.()) ?? [], name)).managed.get(name)?.keys() ?? [])]
+}
+
 /**
  * Skill nelle cartelle dei progetti (.claude/skills, .agents/skills), per nome.
  * Restano fuori la home (lì sono le cartelle utente), l'archivio, le cartelle di backup e i collegamenti all'archivio.
+ * managed: quelle messe da un installatore, che le aggiorna lui e non si adottano (nome → installatore → progetti).
  */
-async function projectSkillCopies(c: Ctx, pick?: { skill: string; repo?: string }): Promise<Map<string, AdoptCopy[]>> {
+async function projectSkillCopies(c: Ctx, projects: string[], only?: string): Promise<{ copies: Map<string, AdoptCopy[]>; managed: Map<string, Map<string, string[]>> }> {
   const out = new Map<string, AdoptCopy[]>()
-  const projects = pick ? (pick.repo ? [pick.repo] : []) : (await c.opts.getProjects?.()) ?? []
+  const managed = new Map<string, Map<string, string[]>>()
   for (const proj of projects) {
     if (samePath(proj, c.paths.home) || isUserFile(c.paths, proj) || NOT_A_PROJECT.test(path.basename(proj))) continue
     const rel = path.relative(c.root, proj)
@@ -195,7 +203,7 @@ async function projectSkillCopies(c: Ctx, pick?: { skill: string; repo?: string 
         continue
       }
       for (const e of ents) {
-        if (pick && e.name !== pick.skill) continue
+        if (only && e.name !== only) continue
         if (e.name.startsWith('.') || SKIP_SKILL_DIRS.has(e.name) || c.manifest.skills[e.name]) continue
         if (!e.isDirectory() && !e.isSymbolicLink()) continue
         const full = path.join(dir, e.name)
@@ -213,8 +221,17 @@ async function projectSkillCopies(c: Ctx, pick?: { skill: string; repo?: string 
         const list = out.get(e.name) ?? []
         // .claude/skills e .agents/skills che puntano alla stessa cartella skills/ del repo: una copia sola.
         if (list.some((x) => samePath(x.realPath, real))) continue
-        const origin = originText(await skillOrigin(full, (await readText(md)) ?? '', proj))
+        const text = (await readText(md)) ?? ''
+        // Con un collegamento per skill il manifest dell'installatore sta accanto alla cartella vera.
+        const origin = originText((await skillOrigin(full, text, proj)) ?? (await skillOrigin(real, text, proj)))
         if (isBlueprints(origin)) continue
+        if (origin) {
+          const by = managed.get(e.name) ?? new Map<string, string[]>()
+          const dirs = by.get(installerName(origin)) ?? []
+          if (!dirs.includes(proj)) dirs.push(proj)
+          managed.set(e.name, by.set(installerName(origin), dirs))
+          continue
+        }
         const tracked = (await isTracked(full)) || (!samePath(real, full) && (await isTracked(real)))
         // Installata: la cartella vera sta in .claude/skills o .agents/skills, oppure è un collegamento. Altrimenti è la sorgente del repo (skills/).
         const authored = !e.isSymbolicLink() && !/[\\/]\.(claude|agents)[\\/]skills$/i.test(path.dirname(real))
@@ -226,7 +243,6 @@ async function projectSkillCopies(c: Ctx, pick?: { skill: string; repo?: string 
           mtime: mtime.toISOString(),
           linked: e.isSymbolicLink(),
           project: proj,
-          ...(origin ? { origin } : {}),
           ...(tracked ? { tracked } : {}),
           ...(authored ? { authored } : {})
         })
@@ -234,7 +250,7 @@ async function projectSkillCopies(c: Ctx, pick?: { skill: string; repo?: string 
       }
     }
   }
-  return out
+  return { copies: out, managed }
 }
 
 /** Tutte le definizioni MCP trovate nelle configurazioni (Orca in sola lettura), per nome. */

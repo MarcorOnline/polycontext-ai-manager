@@ -8,7 +8,8 @@ import { appBudget, installedHere, isClaudeLocal, pluginNameOf, pluginOffReason,
 import { tr } from '@shared/i18n'
 import { Collector } from './collector'
 import { projectInstalls, scanCursorPlugins, type PluginEntry } from './cursorPlugins'
-import { classifySyncedSkill, pluginSkills, syncedPlugins } from './synced'
+import { claudeMarkets, codexMarkets, pluginParts, pluginSupport } from './pluginParts'
+import { classifySyncedSkill, syncedPlugins } from './synced'
 import { parseClaudeMcpMap, parseCodexToml, parseMcpServersFile, parseOpenCodeMcp, type CodexConfig, type ParsedMcp } from './parsers'
 
 export interface ScanOptions {
@@ -161,6 +162,8 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     const orcaCodex = await scanCodexHome(c, h, 'orca-codex', `Orca · Codex (account ${id.slice(0, 8)})`, true, id)
     if (codex) drift.push(...compareCodexHomes(mainCodex, orcaCodex))
   }
+
+  if (claude && codex) await markSupport(c, P.claude.home, mainCodex)
 
   if (Object.keys(T).length) {
     phase({ step: 'tools' })
@@ -518,12 +521,13 @@ async function scanClaudeHome(
     const children: Instance[] = []
     if (await isDir(dir)) {
       const pluginLoc = c.location(`user:${app}:plugin:${id}:${home}`, `${label} · plugin ${id}`, 'user', dir, consumers, readonly, undefined, account)
-      const skills = await pluginSkills(c, dir, pluginLoc, id)
+      const parts = await readPlugin(dir, 'claude')
+      const skills = await pluginSkills(c, parts.skills, pluginLoc, id)
       if (cloud) for (const s of skills) {
         s.synced = true
         s.organization = cloud.organization
       }
-      const mcp = c.mcp(await pluginMcp(dir, 'claude'), pluginLoc, `plugin:${id}`)
+      const mcp = c.mcp(parts.servers, pluginLoc, `plugin:${id}`)
       children.push(...skills, ...mcp)
       if (cloud?.required) for (const ch of children) ch.requiredPlugin = true
       if (!enabled) for (const ch of children) {
@@ -549,12 +553,34 @@ async function scanClaudeHome(
   return res
 }
 
-async function pluginMcp(dir: string, client: 'codex' | 'claude') {
-  const manifest = await readJson<{ mcpServers?: unknown }>(path.join(dir, '.' + client + '-plugin', 'plugin.json'))
-  const vars = { CLAUDE_PLUGIN_ROOT: dir, PLUGIN_ROOT: dir }
-  const inline = parseClaudeMcpMap(manifest?.mcpServers, vars)
-  const file = parseClaudeMcpMap(await readJson(path.join(dir, '.mcp.json')), vars)
-  return [...inline, ...file.filter(s => !inline.some(i => i.name === s.name))]
+/** Le parti di un plugin installato. Senza manifest valgono le cartelle standard: chi l'ha installato lo ha riconosciuto. */
+const readPlugin = async (dir: string, app: 'claude' | 'codex') => (await pluginParts(dir, app, {}, { CLAUDE_PLUGIN_ROOT: dir, PLUGIN_ROOT: dir }))!
+
+async function pluginSkills(c: Collector, dirs: string[], loc: Location, id: string): Promise<Instance[]> {
+  const out: Instance[] = []
+  for (const dir of dirs) {
+    const inst = await c.skill(dir, loc, { source: 'plugin:' + id })
+    if (inst) out.push(inst)
+  }
+  return out
+}
+
+/** Per ogni plugin di Claude e di Codex, se lo stesso si può avere anche nell'altro. Vale per gli agenti dell'utente, non per i profili di Orca. */
+async function markSupport(c: Collector, claudeHome: string, codex: CodexHomeScan): Promise<void> {
+  const markets = { claude: await claudeMarkets(claudeHome), codex: await codexMarkets(codex.home, codex.cfg) }
+  const of = (app: 'claude' | 'codex') => c.instances.filter((i) => i.locationId.startsWith(`user:${app}:plugin`))
+  const all = { claude: of('claude'), codex: of('codex') }
+  for (const [app, to] of [['claude', 'codex'], ['codex', 'claude']] as const) {
+    const there = new Set(all[to].filter((i) => i.kind === 'plugin').map((i) => i.name))
+    for (const p of all[app].filter((i) => i.kind === 'plugin')) {
+      // Un plugin installato solo in alcuni progetti nell'altro agente varrebbe ovunque.
+      p.support = there.has(p.name) ? { status: 'installed' }
+        : p.installedIn ? { status: 'absent', reason: tr('è installato solo in alcuni progetti', 'it is installed only in some projects') }
+        : await pluginSupport(to, p.name, p.path, markets[app], markets[to])
+      const { status, reason } = p.support
+      for (const i of all[app]) if (i.source === `plugin:${p.name}`) i.support = { status, ...(reason ? { reason } : {}) }
+    }
+  }
 }
 
 // ---------------- Codex home ----------------
@@ -595,8 +621,8 @@ async function scanCodexHome(c: Collector, home: string, app: AppId, label: stri
     const children: Instance[] = []
     if (dir) {
       const pluginLoc = c.location(`user:${app}:plugin:${p.id}:${home}`, `${label} · plugin ${p.id}`, 'user', dir, consumers, readonly, undefined, account)
-      children.push(...(await pluginSkills(c, dir, pluginLoc, p.id, true)))
-      children.push(...c.mcp(await pluginMcp(dir, 'codex'), pluginLoc, `plugin:${p.id}`))
+      const parts = await readPlugin(dir, 'codex')
+      children.push(...(await pluginSkills(c, parts.skills, pluginLoc, p.id)), ...c.mcp(parts.servers, pluginLoc, `plugin:${p.id}`))
       if (!p.enabled) for (const ch of children) {
         ch.enabled = false
         ch.disabledReason = pluginOffReason()
@@ -607,7 +633,7 @@ async function scanCodexHome(c: Collector, home: string, app: AppId, label: stri
   return res
 }
 
-async function latestVersionDir(dir: string): Promise<string | undefined> {
+export async function latestVersionDir(dir: string): Promise<string | undefined> {
   const subs = await listDirs(dir)
   if (!subs.length) return undefined
   const withTime = await Promise.all(subs.map(async (s) => ({ s, t: (await fs.stat(s)).mtimeMs })))

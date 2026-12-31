@@ -136,13 +136,18 @@ export function loginClaude(bin: string, env: Record<string, string>, onUrl: (ur
 
 /**
  * Un comando del Claude Code installato nella cartella cwd, con lo stesso eseguibile e lo stesso ambiente del copilota.
- * Lo usa solo l'applicazione di un piano di disinstallazione dei plugin, su clic dell'utente.
+ * Lo usa solo l'applicazione di un piano che installa o disinstalla plugin, su clic dell'utente.
  */
-export async function runClaudeCommand(args: string[], cwd: string, env = claudeEnv()): Promise<{ ok: boolean; out: string }> {
+export async function runClaudeCommand(args: string[], cwd: string, opts: { install?: boolean } = {}, env = claudeEnv()): Promise<{ ok: boolean; out: string }> {
   const bin = findClaude(env)
   if (!bin) throw new Error(tr('Claude Code non trovato: installalo dal pannello dell’assistente AI', 'Claude Code not found: install it from the AI assistant panel'))
+  return runClient(bin, args, cwd, opts, env)
+}
+
+/** Un comando breve di un client. install: scarica con git, quindi ha più tempo e non può aprire finestre per chiedere le credenziali. */
+export function runClient(bin: string, args: string[], cwd: string, opts: { install?: boolean }, env: Record<string, string>): Promise<{ ok: boolean; out: string }> {
   const [cmd, a] = command(bin, args)
-  return run(cmd, a, env, 2 * 60_000, undefined, cwd).done
+  return run(cmd, a, opts.install ? { ...env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } : env, (opts.install ? 5 : 2) * 60_000, undefined, cwd).done
 }
 
 /** Confronto di versioni a.b.c: true se v >= min. */

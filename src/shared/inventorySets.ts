@@ -1,6 +1,6 @@
 import { appBudget, instMap, locMap, type AppBudget, type ProfileMap } from './budget'
 import { tr } from './i18n'
-import { APP_LABELS, isToolApp, presentApps, type AppId, type Instance, type Inventory, type ManagedItemStatus, type SyncStatus } from './types'
+import { APP_LABELS, installerName, isToolApp, presentApps, type AppId, type Instance, type Inventory, type ManagedItemStatus, type SyncStatus } from './types'
 
 type Entry = AppBudget['items'][number]
 export interface Package {
@@ -17,8 +17,12 @@ export interface Package {
   route?: ShareRoute
 }
 
-/** Come si porta in archivio: spostando i file, con un riferimento all'originale, o con un collegamento nel solo progetto. */
-export type ShareRoute = 'move' | 'mirror' | 'project'
+/**
+ * Come una capacità arriva agli altri agenti, scelta solo qui (shareRoute), nell'ordine:
+ * project: skill di team, con un collegamento nel solo progetto; install: il suo plugin esiste anche per l'altro agente, che lo
+ * installa dal marketplace; mirror: in archivio va un riferimento all'originale; move: file locali, che passano all'archivio.
+ */
+export type ShareRoute = 'project' | 'install' | 'mirror' | 'move'
 
 export const isBlueprints = (origin?: string) => /^(?:[\w.-]+-)?blueprints(?: |,|$)/i.test(origin ?? '')
 
@@ -26,7 +30,15 @@ export const isBlueprints = (origin?: string) => /^(?:[\w.-]+-)?blueprints(?: |,
 export const shareSource = (i: Instance): string | undefined =>
   i.kind === 'skill' && !isBlueprints(i.origin) && (i.source?.startsWith('plugin:') || (i.source === 'claude.ai' && i.synced)) ? i.source : undefined
 
-export const shareRoute = (i: Instance): ShareRoute => (isBlueprints(i.origin) ? 'project' : shareSource(i) ? 'mirror' : 'move')
+/** I plugin che arrivano con le app: non si condividono e non si propongono. */
+export const bundledPlugin = (id: string): boolean => /@(openai-bundled|openai-primary-runtime)$/.test(id)
+
+/** L'id del plugin di cui fa parte, o che è. */
+export const pluginOf = (i: Pick<Instance, 'kind' | 'name' | 'source'>): string | undefined =>
+  i.kind === 'plugin' ? i.name : i.source?.startsWith('plugin:') ? i.source.slice(7) : undefined
+
+export const shareRoute = (i: Instance): ShareRoute =>
+  isBlueprints(i.origin) ? 'project' : pluginOf(i) && i.support && i.support.status !== 'absent' ? 'install' : shareSource(i) ? 'mirror' : 'move'
 
 /** Un nome di skill che tutti gli agenti accettano, e che va bene anche come cartella su Windows. */
 export const validSkillName = (name: string) => /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(name) && !/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name)
@@ -42,10 +54,14 @@ export function adoptionBlock({ inst, loc }: Entry, app: AppId, repo?: string) {
   if (inst.source === 'poly-reference') return tr('Riferimento di Poly alla skill originale.', 'Poly reference to the original skill.')
   const route = shareRoute(inst)
   if (route !== 'move' && app !== 'claude' && app !== 'codex') return tr('Sorgente in sola lettura.', 'Read-only source.')
+  const plugin = pluginOf(inst)
+  if (plugin && bundledPlugin(plugin)) return tr('Fa parte dell’app: non si condivide.', 'It is part of the app: it is not shared.')
+  if (route === 'install') return undefined
   if (route === 'project') return repo ? undefined : tr('Per condividerla seleziona il progetto che la contiene.', 'To share it, select the project that contains it.')
   if (inst.native && !inst.synced) return tr('Elemento nativo', 'Native item')
   if (route === 'mirror') return loc.readonly || inst.linked ? tr('Sorgente in sola lettura.', 'Read-only source.')
     : validSkillName(inst.name) ? undefined : tr('Il nome della skill ha caratteri che gli altri agenti non accettano.', 'The skill name has characters that other agents do not accept.')
+  if (inst.kind === 'skill' && inst.origin) return tr(`Gestita da ${installerName(inst.origin)} nel progetto: la aggiorna lui.`, `Managed by ${installerName(inst.origin)} in the project, which updates it.`)
   if (inst.kind === 'instructions') return loc.level === 'user' && !loc.readonly && (app === 'claude' || app === 'codex')
     ? tr('Puoi confrontare e centralizzare le istruzioni globali in Elementi → Archivio e backup.', 'Compare and centralize global instructions in Items → Library and backups.')
     : tr('File di istruzioni in sola lettura.', 'Read-only instruction file.')

@@ -183,14 +183,14 @@ describe('Mirroring in archivio', () => {
     expect((await sets()).library).toHaveLength(0)
   })
 
-  it('avvisa se il plugin esiste anche per l’altro agente e rifiuta di distribuirla a chi la possiede già', async () => {
+  it('dice perché il plugin non si può installare anche lì e rifiuta di distribuirla a chi la possiede già', async () => {
     const dir = path.join(paths.claude.home, 'plugins', 'cache', 'acme', 'kit', '1')
     await json(path.join(dir, '.claude-plugin', 'plugin.json'), { name: 'kit' })
     await json(path.join(dir, '.codex-plugin', 'plugin.json'), { name: 'kit' })
     await create(path.join(dir, 'skills'), 'plan')
     await json(path.join(paths.claude.home, 'plugins', 'installed_plugins.json'), { plugins: { 'kit@acme': [{ scope: 'user', installPath: dir }] } })
     const plan = await share('claude', ['plan'])
-    expect(plan.warnings.join()).toContain('esiste anche come plugin per Codex')
+    expect(plan.notes).toEqual([expect.stringContaining('kit non si può installare in Codex (il suo marketplace')])
     await apply(plan)
     await expect(engine.planTarget('skill:plan', 'claude', true)).rejects.toThrow(/originale/)
     const off = await engine.planTarget('skill:plan', 'codex', false)

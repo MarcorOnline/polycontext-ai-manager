@@ -80,7 +80,34 @@ export interface McpServerDef {
   bearerTokenEnvVar?: string
 }
 
+/** Cosa carica un agente da un plugin. */
+export interface PluginContents {
+  skills: string[]
+  commands: string[]
+  /** Solo Claude: Codex non li legge dai plugin. */
+  agents: string[]
+  /** Eventi degli hook che questo agente esegue, senza ripetizioni. */
+  hooks: string[]
+  servers: string[]
+  /** Nomi e descrizioni delle skill che il modello vede a ogni sessione. */
+  weight?: TokenWeight
+}
+
+/**
+ * Lo stesso plugin nell'altro agente (Claude per un plugin di Codex, e viceversa), letto dai file.
+ * declared: manifest o marketplace fatti per lui; compatible: solo il formato dell'altro agente, che sa leggere.
+ * absent: non si può installare (reason dice perché), e le sue skill vanno in mirroring.
+ */
+export interface PluginSupport {
+  status: 'installed' | 'declared' | 'compatible' | 'absent'
+  reason?: string
+  /** Solo sul plugin, non sui suoi elementi: cosa caricherebbe l'altro agente. */
+  loads?: PluginContents
+}
+
 export interface Instance {
+  /** Plugin di Claude e Codex e i loro elementi: si può avere lo stesso plugin nell'altro agente? */
+  support?: PluginSupport
   /** Skill distribuita via claude.ai, esclusi gli esempi di Anthropic. */
   synced?: boolean
   organization?: boolean
@@ -136,6 +163,9 @@ export interface Instance {
   /** Solo skill di progetto: versionata in git (toglierla è una modifica da committare, che arriva ai colleghi). */
   tracked?: boolean
 }
+
+/** Il nome dell'installatore da Instance.origin, senza versione né «modificata». */
+export const installerName = (origin: string): string => origin.replace(/, (modificata|modified)$/, '').replace(/ v?\d\S*$/, '')
 
 export type EntityStatus = 'ok' | 'linked' | 'duplicate' | 'divergent'
 
@@ -629,7 +659,25 @@ export interface ManagedItemStatus {
   mirror?: MirrorStatus
 }
 
+/**
+ * Plugin voluto su più agenti (tecnica nativa): ogni agente installa il suo dal marketplace, in archivio c'è solo la voce.
+ * missing: manca su un agente; off: spento su un agente; versions: versioni diverse, che non è un errore.
+ * Le impostazioni che un agente ha per conto suo non contano come differenza e non si propagano.
+ */
+export interface ManagedPluginStatus {
+  /** plugin:<id> */
+  key: string
+  id: string
+  name: string
+  state: 'ok' | 'missing' | 'off' | 'versions'
+  agents: { app: ScopeAppId; installed: boolean; enabled?: boolean; version?: string }[]
+  /** Hook da approvare in Codex, account di Orca non ancora allineati. */
+  notes: string[]
+}
+
 export interface SyncStatus {
+  /** Plugin voluti su più agenti. Assente se in archivio non ce ne sono. */
+  plugins?: ManagedPluginStatus[]
   ssotPath: string
   ssotExists: boolean
   git: boolean
@@ -672,7 +720,7 @@ export interface OrcaMcpProfile {
   command?: string
 }
 
-export type SyncOp = 'adopt' | 'link' | 'replace' | 'pull' | 'push' | 'stub' | 'retire' | 'unmanage' | 'restore' | 'scope' | 'unlink' | 'repo' | 'trust' | 'user' | 'uninstall' | 'rules' | 'remove' | 'edit' | 'mirror'
+export type SyncOp = 'install' | 'adopt' | 'link' | 'replace' | 'pull' | 'push' | 'stub' | 'retire' | 'unmanage' | 'restore' | 'scope' | 'unlink' | 'repo' | 'trust' | 'user' | 'uninstall' | 'rules' | 'remove' | 'edit' | 'mirror'
 
 export interface SyncAction {
   id: string
@@ -686,6 +734,8 @@ export interface SyncAction {
   auto: boolean
   /** Sposta qualcosa nel backup prima di scrivere. */
   backup: boolean
+  /** Parte senza spunta: serve una scelta esplicita (es. una copia versionata in un repo). */
+  optional?: boolean
   /** Testo che verrà scritto (es. il nuovo rules.yaml), da mostrare in anteprima. */
   preview?: string
   /** Diff unificato del file (righe -, + e @@), con i segreti mascherati: le modifiche ai file di configurazione. */
@@ -699,7 +749,8 @@ export interface SyncPlan {
   referenceRepo?: string
   referenceTarget?: BridgeTarget
   id: string
-  kind: 'adopt' | 'realign' | 'unmanage' | 'restore' | 'scope' | 'uninstall' | 'rules' | 'remove' | 'install' | 'edit'
+  /** install: skill valutate dalla quarantena. plugin: un plugin che ogni agente installa dal suo marketplace. */
+  kind: 'adopt' | 'realign' | 'unmanage' | 'restore' | 'scope' | 'uninstall' | 'rules' | 'remove' | 'install' | 'plugin' | 'edit'
   createdAt: string
   actions: SyncAction[]
   warnings: string[]
@@ -843,8 +894,6 @@ export interface AdoptCopy {
   linked: boolean
   /** Copia dentro un progetto (skill locale da portare fuori). */
   project?: string
-  /** Chi l'ha installata, se si sa. */
-  origin?: string
   /** Versionata in git: toglierla dal repo è una modifica da committare. */
   tracked?: boolean
   /** Sorgente scritta nel repo (es. skills/ con .claude/skills e .agents/skills collegati): si legge, non si toglie. */

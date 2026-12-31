@@ -8,18 +8,19 @@ import { findImports } from '../scanner/parsers'
 import { fingerprint, inspect, pointsTo, samePath } from './fsops'
 import { defHash, entryFp, hasSse, literalSecrets, mcpFile, normalizeDef, readEntry, sameEntry, unsupported, viewFor, type McpDef } from './mcp'
 import { gitLayout, repoSkillDir } from './repo'
-import { adoptionBlock, shareRoute } from '@shared/inventorySets'
+import { adoptionBlock, pluginOf, shareRoute } from '@shared/inventorySets'
 import { appBudget } from '@shared/budget'
 import { bridgeTools } from '../paths/resolver'
-import { describeMirror, isReference, mirrorScan, mirrorSource, mirrorTarget, nativeAlternative, otherAgent, sameFolder, type MirrorOptions } from './mirror'
+import { describeMirror, isReference, mirrorScan, mirrorSource, mirrorTarget, otherAgent, repoReferences, sameFolder, type MirrorOptions } from './mirror'
 import { planReferences } from './planBridge'
+import { planPlugin } from './planPlugins'
 import { key as skillKey } from './skillReferences'
 import { orcaMcp, orcaPlanWarnings } from './orcaMcp'
 import { analyzeRepo, editPath, removedWhenOff, repoRulesKey, withDefault, type ScopeCtx } from './scope'
 import type { SyncEngineOptions } from './context'
 import type { Manifest } from './store'
 import { SKILL_TARGETS, INSTR_TARGETS, MCP_TARGETS, INSTR_FILE, parseKey, targetPath, onlyThereText, codexAlternative, tilde, hasTarget, noTarget, offDetail, ctx, scopeCtx, importRef, type Ctx } from './context'
-import { computeCandidates, mcpSources, faithfulTargets, type McpSource } from './candidates'
+import { computeCandidates, mcpSources, faithfulTargets, skillInstallers, type McpSource } from './candidates'
 import { newPlan, push, pushEdit, type Internal, type PlanRecord, type PlanEnv } from './plan'
 
 /** Una skill da installare dalla quarantena: la richiesta di adozione, come chiamarne la sorgente e la riga della scheda. */
@@ -48,14 +49,16 @@ export async function planShare(env: ShareEnv, inv: Inventory | null, app: strin
   const conflict = tr('Ci sono copie o destinazioni da verificare. Confrontale in Elementi → Archivio e backup.', 'Review the copies and targets in Items → Library and backups.')
   if (!inv || (app !== 'claude' && app !== 'codex') || (repo !== undefined && (!repo || !inv.projects.some(p => p.path === repo)))) throw new Error(stale)
   const entry = appBudget(inv, new Map(), app, repo).items.find(e => e.inst.id === id)
-  if (!entry || !['skill', 'mcp'].includes(entry.inst.kind)) throw new Error(stale)
+  if (!entry || !['skill', 'mcp', 'plugin'].includes(entry.inst.kind)) throw new Error(stale)
   const reason = adoptionBlock(entry, app, repo)
   if (reason) throw new Error(reason)
   const { inst } = entry
   const route = shareRoute(inst)
   if (route === 'project') return planReferences(env, repo!, [inst.name], false, otherAgent(app), [inst.id])
+  // L'unità è il plugin intero: una sua skill da sola non si installa.
+  if (route === 'install') return planPlugin(env, inv, pluginOf(inst)!)
   if (route === 'mirror') return planMirror(env, inv, app, [id, ...more], repo)
-  if (more.length) throw new Error(stale)
+  if (more.length || inst.kind === 'plugin') throw new Error(stale)
   const c = await ctx(env.opts)
   const rec = newPlan(env.plans, 'adopt')
   rec.libraryRoot = c.root
@@ -114,7 +117,8 @@ async function planMirror(env: ShareEnv, inv: Inventory, app: 'claude' | 'codex'
   rec.plan.mirror = true
   const offs: OffAdopt[] = []
   const skipped: string[] = []
-  const natives = new Set<string>()
+  /** Perché le skill di un plugin vanno in mirroring e non si installa il plugin: quelli di claude.ai non si installano altrove, e basta. */
+  const why = new Set<string>()
   for (const id of ids) {
     const entry = here.find((e) => e.inst.id === id)
     const name = entry?.inst.name ?? inv.instances.find((i) => i.id === id)?.name ?? id
@@ -136,6 +140,8 @@ async function planMirror(env: ShareEnv, inv: Inventory, app: 'claude' | 'codex'
       continue
     }
     const mirror = await describeMirror(c, env.opts, now, name, source, tools, inst)
+    const plugin = pluginOf(inst)
+    if (plugin && !inst.synced && inst.support?.reason) why.add(tr(`Il plugin ${plugin.split('@')[0]} non si può installare in ${agent} (${inst.support.reason}): il mirroring porta le sue skill, non hook e server MCP`, `The ${plugin.split('@')[0]} plugin can't be installed in ${agent} (${inst.support.reason}): mirroring brings its skills, not hooks and MCP servers`))
     const local = !user.has(id)
     const project = local ? (await gitLayout(repo!)).project : undefined
     // I collegamenti di Poly Bridge alla stessa skill, fatti prima repo per repo, non servono più.
@@ -163,7 +169,6 @@ async function planMirror(env: ShareEnv, inv: Inventory, app: 'claude' | 'codex'
       skip(mirror.problem ?? (busy ? tr(`c’è già qualcosa in ${busy}`, `there is already something in ${busy}`) : tr(`${agent} ha già una skill con questo nome`, `${agent} already has a skill with this name`)))
       continue
     }
-    if (loc.id.includes(':plugin:') && !inst.synced && await nativeAlternative(loc.path, other)) natives.add(mirror.label)
     push(
       rec,
       { op: 'adopt', itemKey: key, path: ssot, detail: tr(`Aggiungi ${name} all'archivio in mirroring da ${mirror.label}: l'originale resta in ${TARGET_APP_NAMES[app]}`, `Add ${name} to the library, mirrored from ${mirror.label}: the original stays in ${TARGET_APP_NAMES[app]}`), auto: false, backup: leftover },
@@ -180,8 +185,7 @@ async function planMirror(env: ShareEnv, inv: Inventory, app: 'claude' | 'codex'
   }
   if (!rec.plan.actions.length) throw new Error(skipped.join('\n'))
   if (offs.length) await planAdoptRepos(c, rec, offs)
-  for (const n of natives) rec.plan.warnings.push(tr(`${n} esiste anche come plugin per ${agent}: installandolo lì arrivano anche hook e server MCP. Il mirroring porta solo le skill`, `${n} is also available as a plugin for ${agent}: installing it there brings hooks and MCP servers too. Mirroring only brings the skills`))
-  rec.plan.notes = skipped.map((s) => tr(`Resta fuori: ${s}`, `Left out: ${s}`))
+  rec.plan.notes = [...why, ...skipped.map((s) => tr(`Resta fuori: ${s}`, `Left out: ${s}`))]
   return rec.plan
 }
 
@@ -189,18 +193,6 @@ async function planMirror(env: ShareEnv, inv: Inventory, app: 'claude' | 'codex'
 async function toLibrary(p: string, ssot: string): Promise<boolean> {
   const o = await inspect(p)
   return o.kind === 'link' && (samePath(o.target, ssot) || (await pointsTo(p, ssot)))
-}
-
-/** Collegamenti di Poly Bridge a una skill nei progetti: tutti, o solo quelli di un progetto. */
-async function repoReferences(inv: Inventory, source: Instance, repo?: string): Promise<{ dir: string; project: string }[]> {
-  const locs = new Map(inv.locations.map((l) => [l.id, l]))
-  const out: { dir: string; project: string }[] = []
-  for (const i of inv.instances) {
-    const project = locs.get(i.locationId)?.project
-    if (i.source !== 'poly-reference' || i.mirror || i.referenceTo !== source.id || !project || (repo && !samePath(project, repo))) continue
-    if ((await inspect(i.path)).kind === 'link' && !out.some((o) => samePath(o.dir, i.path))) out.push({ dir: i.path, project })
-  }
-  return out
 }
 
 export async function planAdopt(env: PlanEnv, reqs: AdoptRequest[]): Promise<SyncPlan> {
@@ -211,7 +203,10 @@ export async function planAdopt(env: PlanEnv, reqs: AdoptRequest[]): Promise<Syn
   for (const req of reqs) {
     const cand = cands.get(req.key)
     if (!cand) {
-      rec.plan.warnings.push(tr(`${req.key}: non è più tra gli elementi adottabili`, `${req.key}: no longer among the items that can be adopted`))
+      const by = req.key.startsWith('skill:') ? (await skillInstallers(c, req.key.slice(6))).join(', ') : ''
+      rec.plan.warnings.push(by
+        ? tr(`${req.key}: nei progetti la gestisce e la aggiorna ${by}, quindi non va in archivio`, `${req.key}: ${by} manages and updates it in the projects, so it does not go into the library`)
+        : tr(`${req.key}: non è più tra gli elementi adottabili`, `${req.key}: no longer among the items that can be adopted`))
       continue
     }
     const { kind, name } = parseKey(req.key)

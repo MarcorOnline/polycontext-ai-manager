@@ -36,6 +36,7 @@ import { ConfigPathError, configRoots, readConfig, type ConfigScope } from '../s
 import { DocEditError } from '../sync/docEdit'
 import { isProbeEngine, presentApps, PROBE_ENGINES, USAGE_DAYS, type EditOp } from '@shared/types'
 import { entityWeight, historySince, inProject, isLoaded, shadowText, mcpUseCounts, mcpWeight, measuredStart, usageName } from '@shared/budget'
+import { installerSkills } from '@shared/installers'
 import { shareRoute } from '@shared/inventorySets'
 import { BUILTIN_KEEP, keepMatcher } from '@shared/keep'
 import { projectKey, skillMatrix } from '@shared/skillProbe'
@@ -801,7 +802,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'candidati_adozione',
       description:
-        "Gli elementi che PolyContext potrebbe portare nell'archivio: skill, istruzioni e server MCP presenti in più posti o solo nei progetti, con le copie, se sono identiche, le destinazioni proposte e i motivi di blocco. Senza argomenti esclude quelli che l'utente ha scelto di ignorare e dà solo il numero di copie: con 'chiave' anche le copie, una per una.",
+        "Gli elementi che PolyContext potrebbe portare nell'archivio: skill, istruzioni e server MCP presenti in più posti o solo nei progetti, con le copie, se sono identiche, le destinazioni proposte e i motivi di blocco. gestiteDaInstallatori elenca a parte le skill di progetto che aggiorna il loro installatore (es. spec-kit): restano nei progetti, non proporre di portarle in archivio. Senza argomenti esclude quelli che l'utente ha scelto di ignorare e dà solo il numero di copie: con 'chiave' anche le copie, una per una.",
       input: {
         tipo: z.enum(['skill', 'instructions', 'mcp']).optional(),
         chiave: z.string().optional().describe('un solo candidato, es. skill:pdf'),
@@ -811,9 +812,14 @@ function baseTools(src: CopilotSource): CopilotTool[] {
         const list = (await src.adoptCandidates()).filter(
           (c) => (a.ignorati === true || !c.ignored || c.key === a.chiave) && (!a.tipo || c.kind === a.tipo) && (!a.chiave || c.key === a.chiave)
         )
+        const inv = src.inventory()
+        const managed = (!inv || (a.tipo && a.tipo !== 'skill') ? [] : installerSkills(inv, (await src.syncStatus()).items))
+          .map((x) => ({ installatore: x.installer, skill: x.skills.filter((n) => !a.chiave || a.chiave === `skill:${n}`), progetti: x.projects.length }))
+          .filter((x) => x.skill.length)
         return {
           totale: list.length,
           nativi: nativeItems(src).filter(e => (!a.chiave || e.chiave === a.chiave) && (!a.tipo || e.chiave.startsWith(a.tipo + ':'))),
+          ...(managed.length ? { gestiteDaInstallatori: managed } : {}),
           candidati: list.map((c) => ({
             chiave: c.key,
             identiche: c.identical,
@@ -828,7 +834,6 @@ function baseTools(src: CopilotSource): CopilotTool[] {
               ...(x.label ? { dove: x.label } : {}),
               hash: x.hash.slice(0, 12),
               modificata: x.mtime,
-              ...(x.origin ? { installatoDa: x.origin } : {}),
               ...(x.tracked ? { inGit: true } : {}),
               ...(x.authored ? { sorgenteDelRepo: true } : {})
             }))

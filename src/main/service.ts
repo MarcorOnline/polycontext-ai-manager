@@ -7,6 +7,7 @@ import { CommandConsole } from './console/console'
 import { knownSecrets } from './console/mask'
 import { copilotWorkDir, createCopilot, type Copilot, type CopilotDeps } from './copilot/chat'
 import { claudeEnv, findClaude, runClaudeCommand } from './copilot/claudeCode'
+import { runCodexCommand } from './copilot/codex'
 import { approvalOps, ClaudeMcp } from './mcp/claudeMcp'
 import { startCopilotMcp, type CopilotMcp } from './copilot/mcpServer'
 import { analysisPrompt, computeSignal, readLastAnalysis, writeLastAnalysis } from './copilot/signal'
@@ -111,8 +112,9 @@ export class AppService extends EventEmitter<ServiceEvents> {
       getProjects: () => this.inventory?.projects.map((p) => p.path) ?? [],
       getProbes: () => this.skillProbes.recent(),
       getProfiles: () => this.getProfiles(),
-      // Solo per applicare una disinstallazione di plugin, su clic dell'utente.
-      runClaude: (args, cwd) => runClaudeCommand(args, cwd)
+      // Solo per installare o disinstallare un plugin applicando un piano, su clic dell'utente.
+      runClaude: runClaudeCommand,
+      runCodex: runCodexCommand
     })
     this.scout = new Scout(path.join(userData, 'scout'))
     this.claudeMcp = new ClaudeMcp({
