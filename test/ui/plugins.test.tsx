@@ -102,7 +102,7 @@ describe('plugin su ogni agente', () => {
   it('propone quelli che ha un agente solo, con il peso, e «Va bene così» li mette via', async () => {
     const api = await open(undefined, [align(), align({ id: 'align|x@negozio', plugin: 'x@negozio', name: 'xilo', mirrored: ['bozze'], compatible: true }), align({ id: 'align|y@negozio', name: 'yucca', ignored: true })])
     const box = document.querySelector<HTMLElement>('.inv-align')!
-    expect(text(box.querySelector('summary')!)).toBe('Plugin che ha un agente solo (2)')
+    expect(text(box.querySelector('summary')!)).toBe('Plugin presenti in un agente solo (2)')
     expect(text(box)).toContain('atlante · è in Claude ma non in Codex')
     expect(text(box)).toContain('1 skill · hook SessionStart · 1 server MCP · ~42 token in più a sessione in Codex')
     expect(text(box)).toContain('Il mirroring di bozze finisce solo a installazione verificata')

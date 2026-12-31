@@ -163,8 +163,8 @@ export async function planPlugin(env: PluginEnv, inv: Inventory | null, id: stri
       detail: tr(`Installa ${name} anche in ${agent}, dal marketplace ${market?.name}. Prima salva nel backup le voci che cambiano in ${tilde(config, home)}`, `Install ${name} in ${agent} too, from the ${market?.name} marketplace. First back up the entries that change in ${tilde(config, home)}`)
     }, { install: { id, to, from: here[from]!.dir, hash: partsHash(src.parts), add: src.add } })
     const warn = (it: string, en: string) => rec.plan.warnings.push(tr(it, en))
-    warn(`Applicare avvia ${to === 'codex' ? 'Codex' : 'Claude Code'}, che scarica e installa codice di terzi: leggi qui sotto cosa contiene.`, `Applying starts ${to === 'codex' ? 'Codex' : 'Claude Code'}, which downloads and installs third-party code: read below what it contains.`)
-    if (!src.declared) warn(`Il plugin non ha una versione fatta per ${agent}, che ne legge però il formato: l’elenco qui sotto è ciò che ne caricherebbe.`, `The plugin has no version made for ${agent}, which can read its format though: the list below is what it would load.`)
+    warn(`Applicare avvia ${to === 'codex' ? 'Codex' : 'Claude Code'}, che scarica e installa codice di terzi: leggi nell’anteprima cosa contiene.`, `Applying starts ${to === 'codex' ? 'Codex' : 'Claude Code'}, which downloads and installs third-party code: read in the preview what it contains.`)
+    if (!src.declared) warn(`Il plugin non ha una versione fatta per ${agent}, che ne legge però il formato: l’anteprima elenca ciò che ne caricherebbe.`, `The plugin has no version made for ${agent}, which can read its format though: the preview lists what it would load.`)
     if (!src.entry.dir) warn(`Il plugin si scarica solo installandolo: l’elenco viene dalla copia che hai in ${AGENT_NAME[from]}. Se hook, server MCP o comandi scaricati sono diversi, Poly lo disinstalla subito.`, `The plugin is only downloaded when installing it: the list comes from the copy you have in ${AGENT_NAME[from]}. If the downloaded hooks, MCP servers or commands differ, Poly uninstalls it right away.`)
     if (src.parts.hooks.length && to === 'codex') warn('Codex non esegue gli hook finché non li approvi tu, scrivendo /hooks in Codex. Poly non lo fa al posto tuo.', "Codex doesn't run the hooks until you approve them, by typing /hooks in Codex. Poly doesn't do it for you.")
     if (src.parts.hooks.length && to === 'claude') warn('Claude esegue gli hook del plugin dalla prossima sessione, senza chiedere altro.', "Claude runs the plugin's hooks from the next session, without asking again.")
@@ -221,7 +221,7 @@ async function replaced(c: Ctx, rec: PlanRecord, inv: Inventory, id: string, to:
     }
     const tools = loc.consumers.filter(isToolApp)
     push(rec, { op: 'retire', itemKey: source, path: inst.path, auto: false, backup: true, ...(tools.length ? { optional: true } : {}),
-      detail: tr(`Sposta nel backup ${tilde(inst.path, home)}: con il plugin ${agent} avrebbe due ${inst.name}${tools.length ? `. La leggono anche ${fmtList(tools.map((a) => APP_LABELS[a]))}` : ''}`, `Move ${tilde(inst.path, home)} to the backup: with the plugin ${agent} would have two ${inst.name}${tools.length ? `. ${fmtList(tools.map((a) => APP_LABELS[a]))} read it too` : ''}`)
+      detail: tr(`Sposta nel backup ${tilde(inst.path, home)}: con il plugin ${agent} avrebbe due ${inst.name}${tools.length ? `. La ${tools.length === 1 ? 'legge' : 'leggono'} anche ${fmtList(tools.map((a) => APP_LABELS[a]))}` : ''}`, `Move ${tilde(inst.path, home)} to the backup: with the plugin ${agent} would have two ${inst.name}${tools.length ? `. ${fmtList(tools.map((a) => APP_LABELS[a]))} ${tools.length === 1 ? 'reads' : 'read'} it too` : ''}`)
     }, { needs, fp: await fingerprint(inst.path) })
   }
   // Le copie nei progetti sono una scelta di chi li cura: si mostrano senza spunta. Quelle di un installatore restano a lui.

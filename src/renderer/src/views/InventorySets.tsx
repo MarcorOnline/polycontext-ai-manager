@@ -460,7 +460,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
             onClick={() => preview(() => window.api.planReferences(repo, true, t, [selected.name], [selected.key.slice(10)]))}>{tr('Scollega…', 'Unlink…')} {BRIDGE_ROUTES[t]}</button>)}
           <button className="btn small" aria-label={tr('Chiudi', 'Close')} onClick={() => setActive(undefined)}><SetIcon icon="close" /></button>
         </div>
-        <NativeAction ctx={ctx} entity={inv.entities.find(e => e.instanceIds.includes(selected.entries[0]?.inst.id))} />
+        {!selected.plugin && <NativeAction ctx={ctx} entity={inv.entities.find(e => e.instanceIds.includes(selected.entries[0]?.inst.id))} />}
         {selected.shadow && <p className="warn-text">{tr('Una copia personale può coprire la versione nativa.', 'A user copy can shadow the native version.')}</p>}
         {selected.reason && <p>{selected.reason}</p>}
         {canAdopt(selected) && selected.route === 'mirror' && <p>{tr(`Resta in ${label(selected.entries[0].app)}, che continua ad aggiornarla. In archivio va un riferimento e la skill arriva anche a ${reach(selected.entries[0].app)}.`,

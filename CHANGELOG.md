@@ -6,6 +6,12 @@ What changes for people using PolyContext, newest first. Cosa cambia per chi usa
 
 ### English
 
+- **Plugins on every agent.** The library now records what you want on each agent, and Poly picks how to get it there. If a plugin works in both Claude and Codex, drag any part of it to the library: Poly installs the whole plugin in the agent that lacks it, from the same marketplace. The preview shows the source, skills, hooks, MCP servers, extra tokens and exact commands. If what gets downloaded differs from the preview, Poly uninstalls it right away.
+- Skills from claude.ai, and from plugins the other agent can’t install, still go to mirroring. Poly now says why a plugin can’t be installed there. If it becomes available later, Poly suggests the switch and ends mirroring only once the installation is verified.
+- **Agents → Plugins on one agent only** lists plugins that are on in one agent and available for the other, with their token cost. **Fine as it is** puts a suggestion away.
+- Every item in the library says how it reaches the agents: “Installed on every agent”, “Mirrored from Claude” or “Kept by Poly”. A plugin is a single entry, with its state and version on each agent.
+- Skills an installer such as spec-kit copies into your projects are no longer offered for the library. They show up as managed by that installer.
+- Plugins are read with the same rules Claude and Codex use, so skills in subfolders and commands that Codex turns into skills are now counted.
 - **Library MCP servers also reach Cursor and GitHub Copilot CLI**, if installed. In **Items**, managed MCP servers have a circle for each of them. New servers you bring into the library have these destinations already selected when nothing is lost in translation. Each change goes through a preview and a backup, and touches only that server’s entry.
 - Like OpenCode, Cursor and Copilot only follow the general setting. Turning a server off for everyone removes its entry, and turning it on again puts it back.
 - A server that only exists in Cursor or Copilot can now be brought into the library.
@@ -21,6 +27,12 @@ What changes for people using PolyContext, newest first. Cosa cambia per chi usa
 
 ### Italiano
 
+- **Plugin su ogni agente.** L’archivio ora registra cosa vuoi su ogni agente, e Poly sceglie come portarcelo. Se un plugin funziona sia in Claude sia in Codex, trascinane in archivio una qualsiasi parte: Poly installa il plugin intero nell’agente che non lo ha, dallo stesso marketplace. L’anteprima mostra origine, skill, hook, server MCP, token in più e comandi esatti. Se quello che si scarica è diverso dall’anteprima, Poly lo disinstalla subito.
+- Le skill di claude.ai, e dei plugin che l’altro agente non può installare, vanno ancora in mirroring. Poly ora dice perché un plugin lì non si può installare. Se più avanti diventa disponibile, Poly propone il passaggio e termina il mirroring solo a installazione verificata.
+- **Agenti → Plugin presenti in un agente solo** elenca i plugin accesi in un agente e disponibili per l’altro, con il peso in token. **Va bene così** mette via la proposta.
+- Ogni elemento dell’archivio dice come arriva agli agenti: «Installato su ogni agente», «In mirroring da Claude» o «Custodito da Poly». Un plugin è una voce sola, con stato e versione in ogni agente.
+- Le skill che un installatore come spec-kit copia nei progetti non sono più proposte per l’archivio. Compaiono come gestite da quell’installatore.
+- I plugin si leggono con le stesse regole di Claude e Codex: ora contano anche le skill nelle sottocartelle e i comandi che Codex trasforma in skill.
 - **I server MCP dell’archivio arrivano anche a Cursor e GitHub Copilot CLI**, se installati. In **Elementi** i server MCP in archivio hanno un cerchio per ognuno. Per i server nuovi che porti in archivio queste destinazioni sono già spuntate, quando la traduzione non perde niente. Ogni modifica passa da anteprima e backup e tocca solo la voce di quel server.
 - Come OpenCode, Cursor e Copilot seguono solo il valore generale. Spegnere un server per tutti toglie la sua voce, riaccenderlo la rimette.
 - Un server che c’è solo in Cursor o in Copilot ora si può portare in archivio.

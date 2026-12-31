@@ -196,23 +196,48 @@ Fase 2 della stessa richiesta: eseguire un comando senza uscire dall'app e senza
 
 ## Casi reali gestiti dallo scanner
 
-- Lo scanner cerca le skill dei plugin in `skills/<nome>/SKILL.md` e nei percorsi espliciti del manifest Claude o Codex. Evita la ricorsione arbitraria, le cartelle di staging, i percorsi esterni e i doppioni fra destinazione standard e dichiarata. Nelle cartelle delle skill scende anche in `synced/<bucket>/` e `.system/`.
+- Cosa porta un plugin lo dice `pluginParts` (`scanner/pluginParts.ts`), con le regole di chi lo carica (tabella in «Plugin su ogni agente»). Restano fuori le cartelle di staging, i percorsi esterni e i doppioni fra destinazione standard e dichiarata. Nelle cartelle delle skill scende anche in `synced/<bucket>/` e `.system/`.
 - I [plugin di claude.ai](https://code.claude.com/docs/en/discover-plugins#plugins-from-your-claude-ai-account) possono mancare da `installed_plugins.json`. In `scanner/synced.ts` si incrociano `plugins/synced/<bucket>/manifest.json`, i file `*.meta.json` e `.claude-plugin/plugin.json` per ricostruire `nome@synced` anche con UUID o suffisso di generazione. È un formato osservato, soggetto a cambiamenti. Più sorgenti per lo stesso id generano un avviso. Scanner e interruttori condividono la lettura. Le disinstallazioni restano riservate al registro di Claude. Per Codex contano i plugin configurati con la loro cache e le osservazioni della CLI. La sola disponibilità nel [workspace ChatGPT](https://help.openai.com/en/articles/20001066-skills-in-chatgpt) non prova un'installazione locale.
+
+### Plugin su ogni agente
+
+Decisione di Marco del 31/12/2026: l'archivio non è una copia unica, è l'elenco di ciò che si vuole su ogni agente. Un plugin che esiste per tutti e due si installa in tutti e due, dal suo marketplace, e ognuno lo aggiorna da sé. In `polycontext.yaml` c'è solo `plugins: { <id>: { targets: [claude, codex] } }`; i manifest di prima restano validi e non si riscrivono.
+
+**Riconoscimento.** Lo scanner (`markSupport`) segna su ogni plugin di `~/.claude` e `~/.codex` `Instance.support`: `installed` (c'è già), `declared` (manifest o marketplace fatti per l'altro agente), `compatible` (solo il formato dell'altro, che sa leggere), `absent` con il motivo. Conta il marketplace registrato: serve una sorgente che anche l'altro comando accetta (GitHub, git senza credenziali, cartella locale) e la voce del plugin nel file che quell'agente legge. Due marketplace con lo stesso nome e sorgenti diverse non sono lo stesso. Un plugin installato in Claude solo in alcuni progetti resta `absent`.
+
+Regole verificate il 30 e 31/12/2026 con Claude Code 2.1.358 e Codex 0.180.0 (`test/plugin-install-e2e.test.ts`) e con i sorgenti di Codex `rust-v0.180.0`:
+
+| | Claude Code | Codex |
+|---|---|---|
+| Manifest | `.claude-plugin/plugin.json`, poi la voce del marketplace | `plugin.json` in radice con lo schema comune 1.0.0, `.codex-plugin`, `.claude-plugin`, `.cursor-plugin`, poi la voce del marketplace |
+| `skills` nel manifest | si aggiungono a `skills/` | la sostituiscono |
+| Skill annidate | solo le cartelle dirette | anche le sottocartelle, tranne nel formato comune |
+| Comandi | comandi | skill `source-command-<nome>`, tranne nel formato comune |
+| Hook | `hooks/hooks.json` più quelli del manifest | quelli del manifest al posto di `hooks/hooks.json`; solo i 14 eventi che conosce, e solo dopo l'approvazione in `/hooks` |
+| Agenti, LSP, monitor, `bin/` | sì | no |
+| `disable-model-invocation` | rispettato | ignorato: vale `policy.allow_implicit_invocation` in `agents/openai.yaml` |
+
+**Piano.** `planPlugin` (`sync/planPlugins.ts`) è un piano `plugin` con al massimo quattro gruppi di operazioni: `install` dove manca, `adopt` della voce, la fine del mirroring e dei collegamenti di Poly Bridge allo stesso plugin, `retire` delle copie con lo stesso nome. Le ultime tre aspettano `install` (`Internal.needs`): se non riesce si saltano. L'esecuzione salva nel backup una per una le voci che i comandi cambiano (`config.toml` di Codex; `settings.json`, `installed_plugins.json` e `known_marketplaces.json` di Claude), registra il marketplace se manca, ricontrolla `partsHash` sulla copia scaricata, installa, rilegge lo stato e confronta di nuovo. Un plugin che sta fuori dal marketplace (`url`, `git-subdir`, `npm`) si vede solo dopo il download: l'anteprima lo dice e usa la copia dell'altro agente; se arriva diverso si disinstalla subito. Il ripristino rimette quelle voci e solo quelle.
+
+**Stato.** `managedPlugins` rilegge i file dei due agenti: `ok`, `missing`, `off`, `versions` (versioni diverse, informativo: ogni agente aggiorna quando vuole). Le note dicono se in Codex ci sono hook da approvare e quanti account Codex di Orca non lo hanno ancora acceso. `plugins/` di ogni account è un collegamento a `~/.codex/plugins`, ma `config.toml` è suo e lo riallinea Orca: Poly lo legge e basta.
+
+**Proposte.** `pluginAlignments` (`rules/align.ts`) dà i plugin accesi in un agente solo, con ciò che l'altro caricherebbe e i token. Se le sue skill sono in mirroring la proposta è il passaggio al plugin. Stanno in Agenti, chiuse, e in `suggerimenti` del copilota (`allineamenti`); non contano nel segnale locale.
 
 ### Mirroring in archivio
 
-Decisione di Marco del 30/12/2026: si porta tutto nell'archivio nello stesso modo e la tecnica la sceglie il motore. `shareRoute` in `src/shared/inventorySets.ts` ha tre esiti.
+Decisione di Marco del 30/12/2026: si porta tutto nell'archivio nello stesso modo e la tecnica la sceglie il motore. `shareRoute` in `src/shared/inventorySets.ts` ha quattro esiti.
 
 | Origine | Esito | Cosa succede |
 |---|---|---|
 | File locali | `move` | L'adozione di sempre, con anteprima |
-| claude.ai sincronizzate e plugin (`shareSource`) | `mirror` | L'originale resta, in archivio va un riferimento |
+| Plugin che l'altro agente può installare o ha già (`support`) | `install` | Ognuno ha il suo, in archivio c'è la voce |
+| claude.ai sincronizzate e altri plugin (`shareSource`) | `mirror` | L'originale resta, in archivio va un riferimento |
 | Blueprints e skill del team nel repo | `project` | `planReferences`, solo in quella repo |
 
 Il riferimento è il testo di `adapter` (`sync/bridge.ts`), lo stesso di Poly Bridge, scritto in `skills/<nome>/SKILL.md`. Nel manifest la voce ha `mirror: { from, source }`. La destinazione è una sola: `agents` da Claude, `claude` da Codex. Da lì lo leggono anche OpenCode, Cursor e, solo da `agents`, Copilot e Antigravity. Nessuna home di questi strumenti viene scritta.
 
 - **Piano.** `planShare` riceve gli id dell'inventario e per il mirroring passa a `planMirror`, che riscansiona il livello utente (e il progetto scelto). Una skill attiva solo in quel progetto entra con `default: off` e un'eccezione `on`. Se la destinazione è occupata, l'altro agente ha già quel nome, il nome non è valido per tutti (`validSkillName`) o i due agenti leggono la stessa cartella, la skill resta fuori con il motivo in `notes`. Un riferimento rimasto in archivio senza voce nel manifest si rigenera. I collegamenti di Poly Bridge alla stessa skill si tolgono.
-- **Senza anteprima.** `SyncPlan.mirror` dice che il piano crea o toglie solo file di Poly e suoi collegamenti. Se non ci sono avvisi, `useInventoryPlan` lo applica al rilascio o al clic. Un avviso, per esempio il plugin disponibile anche per l'altro agente, riporta all'anteprima. Anche `planUnmanage` toglie `mirror` se deve cambiare le impostazioni di un progetto (`skillOverrides`). I piani del copilota (`proponi_mirroring`) aspettano sempre l'utente.
+- **Senza anteprima.** `SyncPlan.mirror` dice che il piano crea o toglie solo file di Poly e suoi collegamenti. Se non ci sono avvisi, `useInventoryPlan` lo applica al rilascio o al clic. Un avviso riporta all'anteprima. Se il plugin non si può installare nell'altro agente, `notes` dice perché. Anche `planUnmanage` toglie `mirror` se deve cambiare le impostazioni di un progetto (`skillOverrides`). I piani del copilota (`proponi_mirroring`) aspettano sempre l'utente.
 - **Stato.** `readMirrors` (`sync/mirror.ts`) ritrova l'originale per nome e sorgente, quindi regge il cambio di versione o di generazione della cartella. Serve una scansione a livello utente, circa 0,6 secondi, fatta solo se nel manifest c'è almeno un mirroring. Se il testo atteso è diverso, l'operazione automatica `mirror` lo riscrive. Se l'originale manca, ha vincoli di invocazione o ha un omonimo nell'altro agente, le destinazioni diventano `suspended` e il riallineamento toglie i collegamenti. Tornano da soli quando il problema finisce. La skill omonima dell'altro agente è sua: non diventa mai un doppione da spostare.
 - **Riferimento riscritto.** Chi installa una skill in `~/.agents/skills/<nome>` scrive in archivio attraverso il collegamento. Se `SKILL.md` non è più un riferimento (`isReference`) il mirroring si ferma, i collegamenti restano e l'elemento è in conflitto (`MirrorStatus.rewritten`). Si sceglie nel riallineamento: tornare al mirroring, con quella versione nel backup, o toglierla dall'archivio, e allora diventa una skill normale dell'agente, nei progetti dove era accesa se lo era solo lì (`projectLinks`).
 - **Ripristino.** Il backup di una skill tolta dall'archivio contiene anche la sua voce del manifest e le eccezioni dei progetti (`SavedMirror`): il ripristino le rimette con i collegamenti e l'esclusione da Git. Rimettere un collegamento riporta la destinazione in gestione e, se sta in un progetto, anche l’eccezione che lo accendeva. L’anteprima elenca collegamenti ed eccezioni. Restano fuori, con un avviso, il collegamento di un progetto che non c’è più e il riferimento di una skill il cui nome in archivio è ormai di un’altra.
@@ -222,7 +247,7 @@ Il riferimento è il testo di `adapter` (`sync/bridge.ts`), lo stesso di Poly Br
 - **Scanner.** Un collegamento con l'intestazione del riferimento e `polycontext.yaml` due livelli sopra è `poly-reference` con `mirror: true`, a qualunque livello. Non è mai una sorgente.
 - **Fuori.** Hook e server MCP del plugin. Gli hook restano a Poly Bridge, progetto per progetto.
 
-Nella vista Agenti i pacchetti si dividono in locali, installati (`installedFrom`: plugin, claude.ai, organizzazione) e nativi. In archivio quelli in mirroring hanno bordo tratteggiato e icona propria. Con un progetto scelto l'archivio mostra anche i collegamenti di Poly Bridge di quel progetto (`reference:<id>`).
+Nella vista Agenti i pacchetti si dividono in locali, installati (`installedFrom`: plugin, claude.ai, organizzazione) e nativi. In archivio ogni elemento dice la sua tecnica (`techniqueText`): «Installato su ogni agente» con il bordo doppio, «In mirroring da Claude» con il bordo tratteggiato, «Custodito da Poly». Un plugin è una voce sola, che raccoglie le sue skill e i suoi server in ogni agente. Con un progetto scelto l'archivio mostra anche i collegamenti di Poly Bridge di quel progetto (`reference:<id>`).
 
 ### Poly Bridge e riferimenti a skill distribuite
 
@@ -286,7 +311,7 @@ OpenCode 2 usa `session.hook('prompt')` e `tool.hook('execute.before')` per `she
 
 ## Sincronizzazione (M2)
 
-Codice in `src/main/sync/`: `fsops.ts` (link, hash, spostamenti), `store.ts` (manifest, git, stato, registro, backup), `mcp.ts` (formati MCP e scritture mirate nelle configurazioni), `engine.ts` (`SyncEngine`: coda delle operazioni, stato, applicazione dei piani, verifica automatica, watcher). I metodi pubblici di `SyncEngine` chiamano un modulo per area: `context.ts` (contesto comune, percorsi delle destinazioni, `hasTarget`), `status.ts` (confronto fra archivio e app), `candidates.ts` (candidati all'adozione e sorgenti MCP), `plan.ts` (base dei piani, `pushEdit`, `autoApplyBlock`), `planAdopt.ts` (adozione, installazione, condivisione), `planScope.ts` (interruttori e destinazioni), `planRealign.ts` (riallineamento), `planRemove.ts` (fine gestione, rimozione, disinstallazione), `planFiles.ts` (regole, modifiche ai file, ripristino), `planBridge.ts` (Poly Bridge) ed `execute.ts` (`isStale` ed esecuzione di ogni operazione).
+Codice in `src/main/sync/`: `fsops.ts` (link, hash, spostamenti), `store.ts` (manifest, git, stato, registro, backup), `mcp.ts` (formati MCP e scritture mirate nelle configurazioni), `engine.ts` (`SyncEngine`: coda delle operazioni, stato, applicazione dei piani, verifica automatica, watcher). I metodi pubblici di `SyncEngine` chiamano un modulo per area: `context.ts` (contesto comune, percorsi delle destinazioni, `hasTarget`), `status.ts` (confronto fra archivio e app), `candidates.ts` (candidati all'adozione e sorgenti MCP), `plan.ts` (base dei piani, `pushEdit`, `autoApplyBlock`), `planAdopt.ts` (adozione, installazione, condivisione), `planScope.ts` (interruttori e destinazioni), `planRealign.ts` (riallineamento), `planRemove.ts` (fine gestione, rimozione, disinstallazione), `planFiles.ts` (regole, modifiche ai file, ripristino), `planBridge.ts` (Poly Bridge), `planPlugins.ts` (plugin su ogni agente) ed `execute.ts` (`isStale` ed esecuzione di ogni operazione).
 
 **Archivio** (`settings.ssotPath`, default `~/polycontext`), creato alla prima adozione e versionato con git (solo commit locali, mai push):
 

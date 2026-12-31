@@ -242,6 +242,25 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
         await wait(250)
         await shot('02f-mirrored')
       }
+      // Un plugin per tutti e due gli agenti: qui si apre solo l'anteprima, che non scrive e non installa.
+      if (await click('.inv-library .inv-package.everywhere', '')) {
+        await wait(250)
+        await shot('02i-plugin')
+      }
+      if (await click('.inv-align summary', '')) {
+        await wait(250)
+        await shot('02i-align')
+        if (await click('.inv-align li .btn', '')) {
+          for (let attempt = 0; attempt < 120; attempt++) {
+            await wait(200)
+            if (await win.webContents.executeJavaScript("!!document.querySelector('.inventory .modal, .inventory [role=alert]')")) break
+          }
+          await wait(350)
+          await shot('02i-plan')
+          await click('.modal .btn', tr('Annulla', 'Cancel'))
+        }
+        await click('.inv-align summary', '')
+      }
       if (await click('.inv-package[data-route=move]', '')) {
         await wait(250)
         await shot('02f-package')

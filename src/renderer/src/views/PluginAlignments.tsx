@@ -35,7 +35,7 @@ export function PluginAlignments({ inv, busy, preview }: { inv: Inventory; busy:
   const ignore = (a: PluginAlignment) => void window.api.ignoreSuggestion(a.id, !a.ignored).then(() => setTick((t) => t + 1))
   return (
     <details className="inv-align">
-      <summary>{tr('Plugin che ha un agente solo', 'Plugins only one agent has')} <span>({open.length})</span></summary>
+      <summary>{tr('Plugin presenti in un agente solo', 'Plugins on one agent only')} <span>({open.length})</span></summary>
       <ul>
         {(showIgnored ? all : open).map((a) => {
           const [from, to] = [TARGET_APP_NAMES[a.from], TARGET_APP_NAMES[a.to]]
