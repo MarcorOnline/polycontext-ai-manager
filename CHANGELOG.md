@@ -2,7 +2,7 @@
 
 What changes for people using PolyContext, newest first. Cosa cambia per chi usa PolyContext, dalla versione più recente.
 
-## Unreleased
+## 0.32.0
 
 ### English
 

@@ -1,7 +1,7 @@
 {
   "name": "polycontext-ai-manager",
   "productName": "PolyContext",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "description": "Monitora, sincronizza e ottimizza skill, plugin, istruzioni e server MCP tra Claude, Codex, Orca e altri agenti di coding.",
   "author": "Marco Rinaldi",
   "license": "MIT",
