@@ -130,7 +130,7 @@ Per impostazione predefinita l’app resta nella tray e ripete la scansione ogni
 Molti plugin funzionano sia in Claude sia in Codex. Trascina in archivio una qualsiasi loro parte: Poly propone di installare il plugin intero nell’agente che non lo ha, dallo stesso marketplace. Da lì ogni agente usa e aggiorna il suo. L’archivio segna solo che lo vuoi su tutti e due.
 
 - **Prima vedi tutto.** L’anteprima elenca origine, skill, hook, server MCP, token in più a sessione e comandi esatti. Dice anche se il plugin non ha una versione fatta per l’altro agente, e cosa si perde.
-- **Poly controlla il risultato.** Se hook, server o comandi scaricati sono diversi dall’anteprima, Poly disinstalla il plugin e si ferma. Solo un’installazione verificata termina il mirroring o sposta nel backup le copie con lo stesso nome. Le copie nei tuoi progetti non hanno mai la spunta di partenza.
+- **Poly controlla il risultato.** Se hook, server o comandi scaricati sono diversi dall’anteprima, Poly disinstalla il plugin e si ferma. Un plugin che ne porta con sé altri, o un server in un pacchetto che Poly non sa leggere, non viene proprio proposto. Solo un’installazione verificata termina il mirroring o sposta nel backup le copie con lo stesso nome. Le copie nei tuoi progetti non hanno mai la spunta di partenza.
 - **Gli hook di Codex aspettano te.** Codex li esegue solo dopo che li approvi scrivendo `/hooks`. Poly non lo fa al posto tuo.
 - **In Orca** gli account Codex ricevono il plugin quando Orca li riallinea. Poly mostra quali non lo hanno ancora.
 

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { defaultChecks, riskyChecked } from '../src/shared/plans'
 import path from 'node:path'
 import { inspect } from '../src/main/sync/fsops'
-import { hookCommand } from '../src/main/sync/bridgeHooks'
+import { bridgedHooks, hookCommand } from '../src/main/sync/bridgeHooks'
 import { preMatcher } from '../src/main/sync/guardHooks'
 import { describe, expect, it } from 'vitest'
 import { H, apply, codexHook, create, dest, engine, home, inventory, json, migration, paths, setupHook, start, synced } from './inventoryHome'
@@ -24,6 +24,16 @@ describe('Poly Bridge: hook', () => {
     await fs.appendFile(file, '\npython check.py')
     expect((await inventory()).projects.find(p => p.path === H.c())?.staleReferences).toEqual(['doc'])
     expect((await engine.planReferences(H.c(), ['doc'])).items?.[0].reason).toContain('python')
+  })
+
+  it('sa in quali progetti porta gli hook di un plugin, per non farli partire due volte quando lo si installa', async () => {
+    const { script } = await setupHook()
+    const dir = path.dirname(path.dirname(script))
+    const found = () => bridgedHooks(path.join(home, 'userData'), [H.c(), H.d()], 'codex', dir)
+    expect(await found()).toEqual([])
+    expect((await apply(await engine.planReferences(H.c()))).failed).toEqual([])
+    expect(await found()).toEqual([H.c()])
+    expect(await bridgedHooks(path.join(home, 'userData'), [H.c()], 'codex', path.join(dir, 'altro'))).toEqual([])
   })
 
   it('distingue un plugin nativo con hook di migrazione e rispetta il manifesto Codex', async () => {

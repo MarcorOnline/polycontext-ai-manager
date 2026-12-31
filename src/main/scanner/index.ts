@@ -8,7 +8,7 @@ import { appBudget, installedHere, isClaudeLocal, pluginNameOf, pluginOffReason,
 import { tr } from '@shared/i18n'
 import { Collector } from './collector'
 import { projectInstalls, scanCursorPlugins, type PluginEntry } from './cursorPlugins'
-import { claudeMarkets, codexMarkets, pluginParts, pluginSupport } from './pluginParts'
+import { claudeMarkets, installedEntry, codexMarkets, pluginParts, pluginSupport } from './pluginParts'
 import { classifySyncedSkill, syncedPlugins } from './synced'
 import { parseClaudeMcpMap, parseCodexToml, parseMcpServersFile, parseOpenCodeMcp, type CodexConfig, type ParsedMcp } from './parsers'
 
@@ -507,6 +507,7 @@ async function scanClaudeHome(
   const all = new Map<string, PluginEntry | PluginEntry[]>(Object.entries(installed?.plugins ?? {}))
   for (const [id, plugin] of synced) all.set(id, plugin)
   const found = new Map<string, { plugin: Instance; children: Instance[] }>()
+  const markets = await claudeMarkets(home)
   for (const [id, raw] of all) {
     const entries = Array.isArray(raw) ? raw : [raw]
     const installedIn = projectInstalls(entries)
@@ -521,7 +522,7 @@ async function scanClaudeHome(
     const children: Instance[] = []
     if (await isDir(dir)) {
       const pluginLoc = c.location(`user:${app}:plugin:${id}:${home}`, `${label} · plugin ${id}`, 'user', dir, consumers, readonly, undefined, account)
-      const parts = await readPlugin(dir, 'claude')
+      const parts = await readPlugin(c, dir, 'claude', id, markets)
       const skills = await pluginSkills(c, parts.skills, pluginLoc, id)
       if (cloud) for (const s of skills) {
         s.synced = true
@@ -553,8 +554,12 @@ async function scanClaudeHome(
   return res
 }
 
-/** Le parti di un plugin installato. Senza manifest valgono le cartelle standard: chi l'ha installato lo ha riconosciuto. */
-const readPlugin = async (dir: string, app: 'claude' | 'codex') => (await pluginParts(dir, app, {}, { CLAUDE_PLUGIN_ROOT: dir, PLUGIN_ROOT: dir }))!
+/** Le parti di un plugin installato, con la voce del suo marketplace. Un formato che non conosciamo si segnala e il resto della scansione va avanti. */
+async function readPlugin(c: Collector, dir: string, app: 'claude' | 'codex', id: string, markets: Awaited<ReturnType<typeof claudeMarkets>>) {
+  const parts = await pluginParts(dir, app, await installedEntry(app, id, markets), { CLAUDE_PLUGIN_ROOT: dir, PLUGIN_ROOT: dir })
+  if (!parts) c.issue(dir, tr(`plugin ${id}: formato del manifest non riconosciuto, il contenuto non si legge`, `plugin ${id}: unknown manifest format, its contents can't be read`))
+  return parts ?? { skills: [], servers: [] }
+}
 
 async function pluginSkills(c: Collector, dirs: string[], loc: Location, id: string): Promise<Instance[]> {
   const out: Instance[] = []
@@ -571,11 +576,11 @@ async function markSupport(c: Collector, claudeHome: string, codex: CodexHomeSca
   const of = (app: 'claude' | 'codex') => c.instances.filter((i) => i.locationId.startsWith(`user:${app}:plugin`))
   const all = { claude: of('claude'), codex: of('codex') }
   for (const [app, to] of [['claude', 'codex'], ['codex', 'claude']] as const) {
-    const there = new Set(all[to].filter((i) => i.kind === 'plugin').map((i) => i.name))
+    const there = new Set(all[to].filter((i) => i.kind === 'plugin' && !i.installedIn).map((i) => i.name))
     for (const p of all[app].filter((i) => i.kind === 'plugin')) {
       // Un plugin installato solo in alcuni progetti nell'altro agente varrebbe ovunque.
-      p.support = there.has(p.name) ? { status: 'installed' }
-        : p.installedIn ? { status: 'absent', reason: tr('è installato solo in alcuni progetti', 'it is installed only in some projects') }
+      p.support = p.installedIn ? { status: 'absent', reason: tr('è installato solo in alcuni progetti', 'it is installed only in some projects') }
+        : there.has(p.name) ? { status: 'installed' }
         : await pluginSupport(to, p.name, p.path, markets[app], markets[to])
       const { status, reason } = p.support
       for (const i of all[app]) if (i.source === `plugin:${p.name}`) i.support = { status, ...(reason ? { reason } : {}) }
@@ -615,13 +620,14 @@ async function scanCodexHome(c: Collector, home: string, app: AppId, label: stri
 
   // Plugin: cache/<marketplace>/<nome>/<versione>/
   const pluginsLoc = c.location(`user:${app}:plugins:${home}`, `${label} · plugin`, 'user', path.join(home, 'plugins'), consumers, readonly, undefined, account)
+  const markets = await codexMarkets(home, res.cfg)
   for (const p of res.cfg?.plugins ?? []) {
     const [name, market] = p.id.split('@')
     const dir = await latestVersionDir(path.join(home, 'plugins', 'cache', market ?? '', name))
     const children: Instance[] = []
     if (dir) {
       const pluginLoc = c.location(`user:${app}:plugin:${p.id}:${home}`, `${label} · plugin ${p.id}`, 'user', dir, consumers, readonly, undefined, account)
-      const parts = await readPlugin(dir, 'codex')
+      const parts = await readPlugin(c, dir, 'codex', p.id, markets)
       children.push(...(await pluginSkills(c, parts.skills, pluginLoc, p.id)), ...c.mcp(parts.servers, pluginLoc, `plugin:${p.id}`))
       if (!p.enabled) for (const ch of children) {
         ch.enabled = false

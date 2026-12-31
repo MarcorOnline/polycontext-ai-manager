@@ -130,7 +130,7 @@ By default, the app stays in the tray and rescans every 30 minutes. If a scan st
 Many plugins work in both Claude and Codex. Drag any part of one to the library, and Poly offers to install the whole plugin in the agent that lacks it, from the same marketplace. Each agent then uses and updates its own. The library only records that you want it on both.
 
 - **You see everything first.** The preview lists the source, skills, hooks, MCP servers, extra tokens per session and the exact commands. It also says when the plugin has no version made for the other agent, and what gets lost.
-- **Poly checks the result.** If the downloaded hooks, servers or commands differ from the preview, Poly uninstalls the plugin and stops. Only a verified installation ends mirroring or moves copies with the same name to the backup. Copies in your projects are never ticked for you.
+- **Poly checks the result.** If the downloaded hooks, servers or commands differ from the preview, Poly uninstalls the plugin and stops. A plugin that would bring other plugins along, or a packaged server Poly can’t read, isn’t offered at all. Only a verified installation ends mirroring or moves copies with the same name to the backup. Copies in your projects are never ticked for you.
 - **Codex hooks wait for you.** Codex runs them only after you approve them by typing `/hooks`. Poly does not approve them.
 - **In Orca**, Codex accounts get the plugin when Orca realigns them. Poly shows which ones don’t have it yet.
 

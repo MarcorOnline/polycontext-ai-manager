@@ -60,13 +60,41 @@ async function fixtures() {
   await json(p('standard', 'hooks', 'hooks.json'), hooks)
   await json(p('standard', '.mcp.json'), { mcpServers: { dati: server } })
   await text(p('standard', 'commands', 'fai.md'), '---\ndescription: fa\n---\nfai')
+  // Le forme insolite del manifest: i due client le leggono in modo diverso (vedi hookMaps in pluginParts.ts).
+  const on = (event: string, command: string) => ({ [event]: [{ hooks: [{ type: 'command', command }] }] })
+  const odd = async (name: string, more: object) => {
+    ODD.push(name)
+    await json(p(name, '.claude-plugin', 'plugin.json'), { name, version: '1.0.0', ...more })
+  }
+  await json(p('hfile', 'conf', 'h.json'), { hooks: on('Stop', 'node h.js') })
+  await odd('hfile', { hooks: './conf/h.json' })
+  await odd('hwrap', { hooks: { hooks: on('Stop', 'node w.js') } })
+  await odd('hbare', { hooks: on('Stop', 'node b.js') })
+  await odd('hlist', { hooks: [on('Stop', 'node l.js')] })
+  await odd('hlistw', { hooks: [{ hooks: on('Stop', 'node lw.js') }] })
+  for (const n of ['hfile', 'hwrap', 'hbare', 'hlist', 'hlistw']) await json(p(n, 'hooks', 'hooks.json'), { hooks: on('SessionStart', 'node s.js') })
+  await odd('cartelle', { commands: ['./altri'], agents: ['./miei/uno.md'] })
+  for (const [d, f] of [['commands', 'base'], ['altri', 'fuori'], ['agents', 'std'], ['miei', 'uno']]) await text(p('cartelle', d, `${f}.md`), `---\nname: ${f}\ndescription: x\n---\nx`)
+  await odd('radice', { skills: ['.'] })
+  await odd('nuda', {})
+  for (const n of ['radice', 'nuda']) await skill(p(n), `${n}-skill`)
+  await skill(p('radice', 'skills', 'interna'), 'interna')
+  await odd('serverobj', { mcpServers: { dentro: server } })
+  await odd('serverlist', { mcpServers: [{ dentro2: server }] })
+  await json(p('serverobj', '.mcp.json'), { mcpServers: { fuori: server } })
+  await json(p('serverlist', '.mcp.json'), { mcpServers: { fuori2: server } })
+  // pezzi: la sorgente è la radice del marketplace, che sceglie le skill.
+  for (const n of ['scelta', 'esclusa']) await skill(path.join(market, 'skills', n), n)
+  ODD.push('pezzi')
   const entry = (name: string) => ({ name, source: `./plugins/${name}`, description: name })
   await json(path.join(market, '.claude-plugin', 'marketplace.json'), {
     name: 'acme', owner: { name: 'Acme' },
-    plugins: [...['own', 'compat', 'nested', 'standard'].map(entry), { ...entry('bare'), strict: false, skills: ['./extra/zeta'] }]
+    plugins: [...['own', 'compat', 'nested', 'standard'].map(entry), { ...entry('bare'), strict: false, skills: ['./extra/zeta'] },
+      ...ODD.filter((n) => n !== 'pezzi').map(entry), { name: 'pezzi', source: './', strict: false, skills: ['./skills/scelta'], description: 'x' }]
   })
 }
 const NAMES = ['own', 'compat', 'nested', 'standard', 'bare']
+const ODD: string[] = []
 
 const cli = async (bin: string, args: string[], extra: Record<string, string> = {}) => {
   const [cmd, a] = command(bin, args)
@@ -127,29 +155,31 @@ const expected = async (name: string, app: 'claude' | 'codex') => {
 describe.skipIf(!codex)('Codex vero', () => {
   it('carica dai plugin quello che Poly legge dai file', async () => {
     await cli(codex!, ['plugin', 'marketplace', 'add', market, '--json'])
-    for (const name of NAMES) await cli(codex!, ['plugin', 'add', `${name}@acme`, '--json'])
+    for (const name of [...NAMES, ...ODD]) await cli(codex!, ['plugin', 'add', `${name}@acme`, '--json'])
     const real = await codexLoads(path.join(dir, 'vuota'))
     const snake = (s: string) => s[0].toLowerCase() + s.slice(1)
-    for (const name of NAMES) {
+    for (const name of [...NAMES, ...ODD]) {
       const e = await expected(name, 'codex')
       expect({ name, skills: real.skills.filter((s) => s.startsWith(`${name}:`)).map((s) => s.slice(name.length + 1)).sort(), hooks: real.hooks.filter((h) => h.pluginId === `${name}@acme`).map((h) => h.eventName) })
         .toEqual({ name, skills: [...e.skills, ...e.commands.map((c) => `source-command-${c}`)].sort(), hooks: e.hooks.map(snake) })
     }
     expect(real.servers.filter((s) => s.includes('dati'))).toHaveLength(1)
+    expect((await expected('serverobj', 'codex')).servers).toEqual(['dentro'])
+    expect(real.servers.filter((s) => /dentro|fuori/.test(s)).sort()).toEqual(['dentro', 'fuori2'])
   }, 180_000)
 })
 
 describe.skipIf(!claude)('Claude Code vero', () => {
   it('carica dai plugin quello che Poly legge dai file', async () => {
     await cli(claude!, ['plugin', 'marketplace', 'add', market, '--json'])
-    for (const name of NAMES) await cli(claude!, ['plugin', 'install', `${name}@acme`, '--scope', 'user', '--json'])
-    for (const name of NAMES) {
+    for (const name of [...NAMES, ...ODD]) await cli(claude!, ['plugin', 'install', `${name}@acme`, '--scope', 'user', '--json'])
+    for (const name of [...NAMES, ...ODD]) {
       const e = await expected(name, 'claude')
       const out = await cli(claude!, ['plugin', 'details', `${name}@acme`])
       // «Skills (2)  a, b»: skill e comandi stanno nella stessa riga.
       const row = (label: string) => (new RegExp(`^\\s*${label} \\((\\d+)\\)[ \\t]*(.*)$`, 'm').exec(out)?.[2] ?? '').replace(/\(.*\)/, '').split(',').map((x) => x.trim()).filter(Boolean).sort()
       expect({ name, skills: row('Skills'), agents: row('Agents'), hooks: row('Hooks'), servers: row('MCP servers') }, out)
-        .toEqual({ name, skills: [...e.skills, ...e.commands].sort(), agents: e.agents, hooks: [...e.hooks].sort(), servers: e.servers })
+        .toEqual({ name, skills: [...e.skills, ...e.commands].sort(), agents: e.agents, hooks: [...e.hooks].sort(), servers: [...e.servers].sort() })
     }
   }, 180_000)
 })

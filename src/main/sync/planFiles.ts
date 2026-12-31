@@ -2,7 +2,7 @@
 import { unifiedDiff } from '../core/diff'
 import path from 'node:path'
 import type { Rule, RulesChange, SyncPlan, EditOp } from '@shared/types'
-import { tr } from '@shared/i18n'
+import { fmtList, tr } from '@shared/i18n'
 import { exists, expandHome, isDir, normalize } from '../core/fsutil'
 import { fingerprint, inspect, samePath } from './fsops'
 import { entryFp, readEntry } from './mcp'
@@ -16,6 +16,7 @@ import { readBackup, type SavedMirror } from './store'
 import { tilde, hasTarget, noTarget, targetPath, ctx, type Ctx } from './context'
 import { newPlan, push, editFp, type PlanEnv } from './plan'
 import { backupMcpEntry } from './execute'
+import { marketsInUse, planUnmanagePlugin } from './planPlugins'
 
 interface RestoreEnv extends PlanEnv {
   backupsRoot: string
@@ -148,7 +149,18 @@ export async function planRestore(env: RestoreEnv, backupId: string): Promise<Sy
   const home = (await env.opts.getPaths()).home
   // I collegamenti per ultimi: prima deve tornare la cartella a cui puntano.
   const entries = [...b.entries.entries()].sort(([, x], [, y]) => Number(x.kind === 'link') - Number(y.kind === 'link'))
+  // Un'installazione di plugin: con le sue voci esce anche quella dell'archivio, ma non un marketplace che ormai serve ad altri.
+  const added = (await Promise.all(b.entries.map(async (e) => (e.kind === 'value' && (e.format === 'json' || e.format === 'toml') && (await backupMcpEntry(b.dir, e.stored)) === undefined ? [e] : [])))).flat()
+  const used = await marketsInUse(await env.opts.getPaths(), added)
+  for (const m of new Map(used.map((u) => [u.market, u])).values())
+    rec.plan.warnings.push(tr(`Il marketplace ${m.market} resta registrato: lo usa anche ${fmtList(m.by)}.`, `The ${m.market} marketplace stays registered: ${fmtList(m.by)} uses it too.`))
+  // Solo un'installazione salva insieme il plugin e il suo marketplace: un interruttore in un progetto ha la stessa chiave ma non c'entra.
+  const installed = added.filter((e) => e.keyPath?.length === 2 && e.keyPath[0] === 'plugins' &&
+    b.entries.some((x) => x.keyPath?.length === 2 && ['marketplaces', 'extraKnownMarketplaces'].includes(x.keyPath[0]) && x.keyPath[1] === e.keyPath![1].split('@')[1]))
+  const c = installed.length ? await ctx(env.opts).catch(() => undefined) : undefined
+  if (c) for (const id of new Set(installed.map((e) => e.keyPath![1]))) planUnmanagePlugin(c, rec, id)
   for (const [i, e] of entries) {
+    if (e.kind === 'value' && used.some((u) => u.file === e.originalPath && u.key === e.keyPath?.join('/'))) continue
     if (e.bridgeHooks) {
       const { previous, next } = e.bridgeHooks
       if (previous) rec.plan.items = [{ key: 'bridge:hooks', title: tr('Ripristina gli hook di Poly Bridge', 'Restore Poly Bridge hooks'), checked: false, risk: 'high' }]

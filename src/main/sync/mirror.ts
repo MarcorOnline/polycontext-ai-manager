@@ -6,7 +6,7 @@ import path from 'node:path'
 import { appBudget, isLoaded, locMap } from '@shared/budget'
 import { shareSource, validSkillName } from '@shared/inventorySets'
 import { tr } from '@shared/i18n'
-import type { Instance, Inventory, ManagedItemStatus, MirrorSource, MirrorStatus, SkillTargetId } from '@shared/types'
+import type { AppId, Instance, Inventory, ManagedItemStatus, MirrorSource, MirrorStatus, SkillTargetId } from '@shared/types'
 import { normalize, readText } from '../core/fsutil'
 import { bridgeTools } from '../paths/resolver'
 import { scan } from '../scanner'
@@ -119,13 +119,13 @@ export function mirrorItem(item: ManagedItemStatus, m: Mirror): ManagedItemStatu
 }
 
 /** Collegamenti di Poly Bridge a una skill nei progetti: tutti, o solo quelli di un progetto. */
-export async function repoReferences(inv: Inventory, source: Instance, repo?: string): Promise<{ dir: string; project: string }[]> {
+export async function repoReferences(inv: Inventory, source: Instance, repo?: string): Promise<{ dir: string; project: string; consumers: AppId[] }[]> {
   const locs = new Map(inv.locations.map((l) => [l.id, l]))
-  const out: { dir: string; project: string }[] = []
+  const out: { dir: string; project: string; consumers: AppId[] }[] = []
   for (const i of inv.instances) {
-    const project = locs.get(i.locationId)?.project
+    const { project, consumers = [] } = locs.get(i.locationId) ?? {}
     if (i.source !== 'poly-reference' || i.mirror || i.referenceTo !== source.id || !project || (repo && !samePath(project, repo))) continue
-    if ((await inspect(i.path)).kind === 'link' && !out.some((o) => samePath(o.dir, i.path))) out.push({ dir: i.path, project })
+    if ((await inspect(i.path)).kind === 'link' && !out.some((o) => samePath(o.dir, i.path))) out.push({ dir: i.path, project, consumers })
   }
   return out
 }

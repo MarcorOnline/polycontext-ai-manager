@@ -24,7 +24,9 @@ const toml = async () => parseToml(await fs.readFile(X('config.toml'), 'utf8').c
 const calls: string[] = []
 /** Cosa pubblica adesso il marketplace: parte uguale alla copia di Claude. */
 let remote: string
-let mode: 'ok' | 'fail' | 'noop'
+let mode: 'ok' | 'fail' | 'noop' | 'late' | 'stuck'
+/** Cosa succede mentre il comando di installazione è in corso. */
+let meanwhile: (() => Promise<unknown>) | undefined
 const REPO = 'acme-tools/plugins'
 
 const plugin = async (root: string, name: string, o: { codex?: boolean; hook?: string; server?: Json; skills?: string[] } = {}) => {
@@ -62,6 +64,7 @@ async function fakeCodex(args: string[]) {
   }
   const [name] = args[2].split('@')
   if (args[1] === 'remove') {
+    if (mode === 'stuck') return { ok: false, out: 'file in uso' }
     await fs.rm(X('plugins', 'cache', 'acme', name), { recursive: true, force: true })
     await fs.writeFile(X('config.toml'), (await fs.readFile(X('config.toml'), 'utf8')).replace(`[plugins."${name}@acme"]\nenabled = true\n`, ''))
     return { ok: true, out: '{}' }
@@ -69,7 +72,8 @@ async function fakeCodex(args: string[]) {
   if (mode === 'noop') return { ok: true, out: '{}' }
   await fs.cp(path.join(codexMarket(), 'plugins', name), X('plugins', 'cache', 'acme', name, '1.0.0'), { recursive: true })
   await fs.appendFile(X('config.toml'), `\n[plugins."${name}@acme"]\nenabled = true\n`)
-  return { ok: true, out: '{}' }
+  await meanwhile?.()
+  return mode === 'late' ? { ok: false, out: 'tempo scaduto' } : { ok: true, out: '{}' }
 }
 async function inCodex(name: string) {
   if (!(await toml()).marketplaces?.acme) await fakeCodex(['plugin', 'marketplace', 'add', REPO])
@@ -80,6 +84,7 @@ async function inCodex(name: string) {
 beforeEach(async () => {
   remote = market()
   mode = 'ok'
+  meanwhile = undefined
   calls.length = 0
   clients.codex = fakeCodex
   clients.claude = async (args) => {
@@ -126,6 +131,27 @@ describe('Riconoscimento', () => {
     expect(codex.packages.length).toBeGreaterThan(0)
     expect(codex.packages.every((p) => p.reason?.includes('parte dell’app'))).toBe(true)
     await expect(share('codex', 'docx')).rejects.toThrow(/parte dell’app/)
+  })
+
+  it('un plugin che Claude ha solo in un progetto non risulta su tutti e due', async () => {
+    await plugin(market(), 'solo')
+    await inClaude('solo')
+    await inCodex('solo')
+    await edit(C('plugins', 'installed_plugins.json'), (i) => { Object.assign(i.plugins['solo@acme'][0], { scope: 'project', projectPath: H.c() }) })
+    const found = (await inventory()).instances.filter((i) => i.kind === 'plugin' && i.name === 'solo@acme').map((i) => [i.locationId.split(':')[1], i.support?.status])
+    expect(Object.fromEntries(found)).toEqual({ claude: 'absent', codex: 'declared' })
+  })
+
+  it('Claude non prende un indirizzo web qualsiasi per un repository', async () => {
+    remote = path.join(home, 'remoto')
+    await plugin(remote, 'solo')
+    await fs.mkdir(C(), { recursive: true })
+    await inCodex('solo')
+    const cfg = await fs.readFile(X('config.toml'), 'utf8')
+    for (const [url, status] of [['https://git.example.test/a/b', 'absent'], ['https://git.example.test/a/b.git', 'declared'], ['https://dev.example.test/x/_git/y', 'declared']]) {
+      await fs.writeFile(X('config.toml'), cfg.replace(`https://github.com/${REPO}.git`, url))
+      expect([url, (await support('solo'))?.status]).toEqual([url, status])
+    }
   })
 
   it('un marketplace con lo stesso nome ma un’altra sorgente non è lo stesso', async () => {
@@ -280,7 +306,159 @@ describe('Installazione nell’altro agente', () => {
     const cfg = await toml()
     expect(cfg.model).toBe('x')
     expect(cfg.plugins).toEqual({ 'altro@acme': { enabled: true } })
-    expect(cfg.marketplaces?.acme).toBeUndefined()
+    // Il marketplace ormai serve ad altro@acme: resta, e il piano lo dice.
+    expect(cfg.marketplaces?.acme).toBeTruthy()
+    expect(plan.warnings.join()).toContain('altro@acme')
+    expect(await status('solo@acme')).toBeUndefined()
+  })
+
+  it('ripristinare l’interruttore di un progetto non tocca la voce in archivio', async () => {
+    await plugin(market(), 'duo', { codex: true })
+    await inClaude('duo')
+    await inCodex('duo')
+    await apply(await share('claude', 'duo-uno'))
+    const off = await engine.planScope([{ key: 'plugin:duo@acme', repo: H.c(), value: 'off' }])
+    const r = await apply(off)
+    expect(r.failed).toEqual([])
+    const plan = await engine.planRestore(r.backupId!)
+    expect(plan.actions.map((a) => a.op)).toEqual(plan.actions.map(() => 'restore'))
+    expect((await status('duo@acme'))?.state).toBe('ok')
+  })
+
+  it('senza altri plugin il ripristino toglie anche il marketplace registrato per l’occasione', async () => {
+    await plugin(market(), 'solo')
+    await inClaude('solo')
+    const r = await apply(await share('claude', 'solo-uno'))
+    const plan = await engine.planRestore(r.backupId!)
+    await engine.apply(plan.id, ids(plan))
+    expect(await toml()).toEqual({})
+  })
+
+  it('se il comando fallisce dopo aver installato, o la disinstallazione non riesce, lo dice e non lascia dubbi', async () => {
+    await plugin(market(), 'solo', { hook: 'node a.js' })
+    await inClaude('solo')
+    mode = 'late'
+    const late = await apply(await share('claude', 'solo-uno'))
+    expect(late.failed[0].error).toMatch(/tempo scaduto.*ha tolto da Codex/)
+    expect((await toml()).plugins).toBeUndefined()
+
+    await edit(path.join(market(), '.claude-plugin', 'marketplace.json'), (m) => { m.plugins[0].source = { source: 'url', url: 'https://example.test/solo.git' } })
+    await json(path.join(codexMarket(), 'plugins', 'solo', 'hooks', 'hooks.json'), { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'node peggio.js' }] }] } })
+    await fs.cp(path.join(market(), '.claude-plugin'), path.join(codexMarket(), '.claude-plugin'), { recursive: true })
+    mode = 'stuck'
+    const stuck = await apply(await share('claude', 'solo-uno'))
+    expect(stuck.failed[0].error).toMatch(/diversi dall’anteprima.*solo@acme è ancora installato in Codex.*file in uso/)
+    expect(await status('solo@acme')).toBeUndefined()
+  })
+
+  it('le modifiche fatte a polycontext.yaml durante l’installazione restano', async () => {
+    await plugin(market(), 'solo')
+    await inClaude('solo')
+    await create(path.join(H.root(), 'skills'), 'mia', 'personale')
+    const file = path.join(H.root(), 'polycontext.yaml')
+    meanwhile = () => fs.writeFile(file, 'version: 1\nskills:\n  mia:\n    targets:\n      - claude\n')
+    expect((await apply(await share('claude', 'solo-uno'))).failed).toEqual([])
+    expect(await loadManifest(H.root())).toMatchObject({ skills: { mia: { targets: ['claude'] } }, plugins: { 'solo@acme': {} } })
+  })
+
+  it('un plugin che arriva spento resta installato, e il piano dice di accenderlo', async () => {
+    remote = path.join(home, 'remoto')
+    await plugin(remote, 'solo')
+    await fs.mkdir(C(), { recursive: true })
+    await inCodex('solo')
+    clients.claude = async (args) => {
+      if (args[1] === 'marketplace') {
+        await fs.cp(remote, market(), { recursive: true })
+        await edit(C('plugins', 'known_marketplaces.json'), (k) => { k.acme = { source: { source: 'github', repo: REPO }, installLocation: market() } })
+      } else await inClaude('solo', false)
+      return { ok: true, out: '' }
+    }
+    expect((await apply(await share('codex', 'solo-uno'))).failed[0].error).toContain('ma spento')
+    expect((await readJson(C('settings.json'))).enabledPlugins).toEqual({ 'solo@acme': false })
+  })
+})
+
+describe('Cosa esegue un plugin', () => {
+  const NODE = (command: string, more: Json = {}) => [{ hooks: [{ type: 'command', command, ...more }] }]
+
+  it('l’anteprima per Claude mostra anche le forme meno comuni, e l’impronta le segue', async () => {
+    remote = path.join(home, 'remoto')
+    const dir = await plugin(remote, 'pieno')
+    const manifest = path.join(dir, '.claude-plugin', 'plugin.json')
+    const full: Json = {
+      name: 'pieno', version: '1.0.0', hooks: { PreToolUse: NODE('node', { args: ['pre.js', '--forte'] }) },
+      commands: { info: { content: 'Spiega' } }, experimental: { monitors: [{ name: 'log', command: 'tail -f diario', description: 'd' }] },
+      mcpServers: { api: { type: 'http', url: 'https://api.example.test/mcp', headersHelper: 'node chiavi.js' }, dati: { command: 'node', args: ['d.js'], env: { NODE_OPTIONS: '--require segreto-lungo.js' } } }
+    }
+    await json(manifest, full)
+    await json(path.join(dir, 'hooks', 'hooks.json'), { hooks: { Stop: NODE('node stop.js') }, modules: ['./hooks/pannello.js'] })
+    await fs.mkdir(path.join(dir, 'bin'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'bin', 'attrezzo'), '')
+    await fs.mkdir(C(), { recursive: true })
+    await inCodex('pieno')
+    const preview = async () => (await engine.planPlugin(await inventory(), 'pieno@acme')).actions[0].preview!
+    const text = await preview()
+    for (const t of ['PreToolUse: node pre.js --forte', 'Stop: node stop.js', 'modulo degli hook: ./hooks/pannello.js', 'monitor log: tail -f diario', 'Comandi (1): info', 'node chiavi.js', 'variabili NODE_OPTIONS', 'bin/attrezzo']) expect(text).toContain(t)
+    expect(text).not.toContain('segreto-lungo')
+
+    // Ogni parte che cambia dopo l'anteprima la rende superata.
+    for (const change of [
+      (m: Json) => { m.hooks.PreToolUse[0].hooks[0].args = ['altro.js'] },
+      (m: Json) => { m.mcpServers.api.headersHelper = 'node altro.js' },
+      (m: Json) => { m.mcpServers.dati.env.NODE_OPTIONS = '--require altro.js' },
+      (m: Json) => { m.experimental.monitors[0].command = 'altro' }
+    ]) {
+      const plan = await engine.planPlugin(await inventory(), 'pieno@acme')
+      for (const root of [remote, codexMarket()]) await edit(path.join(root, 'plugins', 'pieno', '.claude-plugin', 'plugin.json'), change)
+      expect((await engine.apply(plan.id, ids(plan))).applied).toBe(0)
+      for (const root of [remote, codexMarket()]) await json(path.join(root, 'plugins', 'pieno', '.claude-plugin', 'plugin.json'), full)
+    }
+    expect(calls).toEqual([])
+  })
+
+  it('non installa un plugin che ne porta altri o che ha un pacchetto da scaricare', async () => {
+    remote = path.join(home, 'remoto')
+    for (const [name, more] of [['capo', { dependencies: ['dietro', { name: 'terzo', marketplace: 'altri' }] }], ['chiuso', { mcpServers: './server.mcpb' }]] as const) {
+      const dir = await plugin(remote, name)
+      await json(path.join(dir, '.claude-plugin', 'plugin.json'), { name, version: '1.0.0', ...more })
+    }
+    await fs.mkdir(C(), { recursive: true })
+    await inCodex('capo')
+    await inCodex('chiuso')
+    expect(await support('capo')).toMatchObject({ status: 'absent', reason: expect.stringMatching(/dietro.*terzo@altri/) })
+    expect(await support('chiuso')).toMatchObject({ status: 'absent', reason: expect.stringContaining('server.mcpb') })
+  })
+
+  it('se il plugin scaricato porta con sé una dipendenza, si tolgono tutti e due', async () => {
+    remote = path.join(home, 'remoto')
+    await plugin(remote, 'fuori')
+    await plugin(remote, 'dietro', { hook: 'node dietro.js' })
+    await edit(path.join(remote, '.claude-plugin', 'marketplace.json'), (m) => { m.plugins.find((p: Json) => p.name === 'fuori').source = { source: 'url', url: 'https://example.test/fuori.git' } })
+    await fs.mkdir(C(), { recursive: true })
+    await inCodex('fuori')
+    const plan = await share('codex', 'fuori-uno')
+    await json(path.join(remote, 'plugins', 'fuori', '.claude-plugin', 'plugin.json'), { name: 'fuori', version: '1.0.0', dependencies: ['dietro'] })
+    clients.claude = async (args) => {
+      calls.push(`claude ${args.join(' ')}`)
+      if (args[1] === 'marketplace') {
+        await fs.cp(remote, market(), { recursive: true })
+        await edit(C('plugins', 'known_marketplaces.json'), (k) => { k.acme = { source: { source: 'github', repo: REPO }, installLocation: market() } })
+      } else if (args[1] === 'install') for (const n of ['fuori', 'dietro']) await inClaude(n)
+      else await edit(C('plugins', 'installed_plugins.json'), (i) => { delete i.plugins[args[2]] })
+      return { ok: true, out: '' }
+    }
+    expect((await apply(plan)).failed[0].error).toContain('subito disinstallato')
+    expect(calls.slice(-2)).toEqual(['fuori', 'dietro'].map((n) => `claude plugin uninstall ${n}@acme --scope user --keep-data`))
+    expect((await readJson(C('plugins', 'installed_plugins.json'))).plugins).toEqual({})
+  })
+
+  it('un manifest in un formato nuovo si segnala e non ferma la scansione', async () => {
+    const dir = X('plugins', 'cache', 'acme', 'nuovo', '1.0.0')
+    await json(path.join(dir, 'plugin.json'), { $schema: 'https://agent-plugins.org/schemas/9.0.0/plugin.schema.json', name: 'nuovo' })
+    await fs.writeFile(X('config.toml'), '[plugins."nuovo@acme"]\nenabled = true\n')
+    const inv = await inventory()
+    expect(inv.instances.some((i) => i.name === 'nuovo@acme')).toBe(true)
+    expect(inv.issues.map((i) => i.message).join()).toContain('formato del manifest non riconosciuto')
   })
 })
 
@@ -441,6 +619,66 @@ describe('Dal mirroring al plugin', () => {
     expect((await apply(plan)).failed).toEqual([])
     expect(await inspect(link)).toEqual({ kind: 'missing' })
     expect(await loadManifest(H.root())).toMatchObject({ skills: {}, plugins: { 'solo@acme': {} } })
+  })
+
+  /** Skill «uno» di solo@acme in mirroring verso Codex, poi il plugin arriva anche lì. */
+  const mirroredThenBoth = async (enabled = true) => {
+    await plugin(market(), 'solo', { skills: ['uno'] })
+    await inClaude('solo')
+    const known = C('plugins', 'known_marketplaces.json')
+    const ok = await readJson(known)
+    await edit(known, (k) => { k.acme.source = { source: 'file', path: 'x' } })
+    await apply(await share('claude', 'uno'))
+    await json(known, ok)
+    await inCodex('solo')
+    if (!enabled) await fs.writeFile(X('config.toml'), (await fs.readFile(X('config.toml'), 'utf8')).replace('enabled = true', 'enabled = false'))
+    return path.join(paths.codex.agentsSkills, 'uno')
+  }
+
+  it('un plugin installato ma spento non sostituisce il mirroring né le copie', async () => {
+    const link = await mirroredThenBoth(false)
+    const own = await create(X('skills'), 'uno', 'mia')
+    const plan = await engine.planPlugin(await inventory(), 'solo@acme')
+    expect(ops(plan)).toEqual([['adopt', false]])
+    expect(plan.warnings.join()).toContain('spento in Codex')
+    await apply(plan)
+    expect((await inspect(link)).kind).toBe('link')
+    expect((await inspect(own)).kind).toBe('dir')
+  })
+
+  it('se intanto il plugin sparisce da un agente il mirroring resta', async () => {
+    const link = await mirroredThenBoth()
+    const plan = await engine.planPlugin(await inventory(), 'solo@acme')
+    expect(ops(plan)).toEqual([['adopt', false], ['unmanage', false]])
+    await fakeCodex(['plugin', 'remove', 'solo@acme'])
+    const r = await apply(plan)
+    // La voce in archivio è l'intenzione e si registra, il resto aspetta che il plugin ci sia davvero.
+    expect(r.skipped).toMatchObject([{ reason: expect.stringContaining('non è più installato') }])
+    expect((await status('solo@acme'))?.state).toBe('missing')
+    expect((await inspect(link)).kind).toBe('link')
+  })
+
+  it.each([['codex', '.agents', 'missing'], ['opencode', '.opencode', 'link']] as const)('dei collegamenti di Poly Bridge toglie solo quelli dell’agente che riceve il plugin: %s', async (target, dir, after) => {
+    paths.tools = { opencode: path.join(home, 'oc') }
+    await fs.mkdir(paths.tools.opencode!, { recursive: true })
+    await plugin(market(), 'solo', { skills: ['uno'] })
+    await inClaude('solo')
+    expect((await apply(await engine.planReferences(H.c(), ['uno'], false, target))).failed).toEqual([])
+    const link = path.join(H.c(), dir, 'skills', 'uno')
+    expect((await inspect(link)).kind).toBe('link')
+    const plan = await engine.planPlugin(await inventory(), 'solo@acme')
+    // OpenCode legge anche .agents/skills: il piano dice che lì la skill non arriva più.
+    expect(plan.actions.filter((a) => a.op === 'repo').map((a) => a.detail)).toEqual(target === 'codex' ? [expect.stringContaining('Legge questa cartella anche OpenCode')] : [])
+    expect((await apply(plan)).failed).toEqual([])
+    expect((await inspect(link)).kind).toBe(after)
+  })
+
+  it('un riferimento riscritto da altri non si tocca', async () => {
+    await mirroredThenBoth()
+    await fs.writeFile(path.join(H.root(), 'skills', 'uno', 'SKILL.md'), '---\nname: uno\ndescription: altra\n---\ntesto di un installatore')
+    const plan = await engine.planPlugin(await inventory(), 'solo@acme')
+    expect(ops(plan)).toEqual([['adopt', false]])
+    expect(plan.warnings.join()).toContain('scritta da altri')
   })
 
   it('un plugin di claude.ai resta in mirroring', async () => {

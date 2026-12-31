@@ -130,7 +130,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
             </option>
           ))}
         </select>
-        <label className="row small" title={tr('Skill e MCP locali copiati in più progetti, o generali con copie locali: da portare fuori', 'Local skills and MCP servers copied into several projects, or general ones with local copies: worth moving out')}>
+        <label className="row small" title={tr('Skill e MCP locali copiati in più progetti, o generali con copie locali', 'Local skills and MCP servers copied into several projects, or general ones with local copies')}>
           <input type="checkbox" checked={spreadOnly} onChange={(e) => setSpreadOnly(e.target.checked)} />
           {tr('copiati in più posti', 'copied in several places')}
         </label>
@@ -536,7 +536,7 @@ function presentIn(e: Entity, insts: Map<string, Instance>, locs: Map<string, Lo
 
 /**
  * Portata: generale (utente, macchina, plugin) o locale (solo in alcuni progetti), con chi l'ha installata e se è in git.
- * Locale in più progetti, o generale con copie locali: è il caso da portare fuori (Elementi → Archivio e backup → Da adottare).
+ * Locale in più progetti, o generale con copie locali: è il caso da portare fuori, tranne le copie di un installatore (Elementi → Archivio e backup → Da adottare).
  */
 function ScopeTags({ e, insts, locs }: { e: Entity; insts: Map<string, Instance>; locs: Map<string, Location> }) {
   if (e.native) return <span className="muted">{tr('Nativo', 'Native')}</span>

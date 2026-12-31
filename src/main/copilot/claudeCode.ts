@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { tr } from '@shared/i18n'
+import { killTree } from '../profiler/killTree'
 
 /**
  * Il Claude Code installato sul PC, con il login dell'utente.
@@ -95,8 +96,12 @@ export function run(cmd: string, args: string[], env: Record<string, string>, ti
   }
   child.stdout.on('data', take)
   child.stderr.on('data', take)
-  const timer = setTimeout(() => child.kill(), timeout)
+  let timer: NodeJS.Timeout
   const done = new Promise<{ ok: boolean; out: string }>((resolve) => {
+    // Un processo figlio (git, per esempio) terrebbe aperto l'output anche a comando chiuso: si chiude tutto l'albero, e comunque si risponde.
+    timer = setTimeout(() => void killTree(child.pid).finally(() => {
+      timer = setTimeout(() => resolve({ ok: false, out: `${out}\n${tr('tempo scaduto', 'timed out')}` }), 2000)
+    }), timeout)
     child.on('error', (e) => {
       clearTimeout(timer)
       resolve({ ok: false, out: `${out}\n${e.message}` })

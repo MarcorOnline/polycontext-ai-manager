@@ -420,6 +420,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       // Senza archivio (piani di soli plugin o default per l'utente, e il loro ripristino) non c'è un manifest da salvare.
       if (
         (!rec.plan.targetChange || (!result.failed.length && !result.skipped.length)) &&
+        // Con un'installazione non riuscita l'archivio non cambia, e intanto può averlo cambiato l'utente.
+        (rec.plan.kind !== 'plugin' || actions.some((a) => a.op !== 'install' && done.has(a.id))) &&
         !localReferences && actions.some((a) => a.op === 'adopt' || a.op === 'unmanage' || a.op === 'remove' || a.op === 'restore' || (a.op === 'scope' && !result.failed.some((f) => f.id === a.id) && !result.skipped.some((x) => x.id === a.id))) &&
         (await isDir(c.root))
       )

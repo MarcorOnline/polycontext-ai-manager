@@ -38,10 +38,10 @@ import { excludeRef, gitLayout, projectOf, setExcluded } from './repo'
 import { claudeInstallations } from './plugins'
 import { isActive, isUserFile, removedWhenOff, repoRulesKey, withDefault, type RepoEdit } from './scope'
 import { isMirrored, isReference, mirrorTarget } from './mirror'
-import { executeInstall, installStale, isPluginKey } from './planPlugins'
+import { bothStale, executeInstall, installStale, isPluginKey } from './planPlugins'
 import { mirrorLinks, projectLinks, sameInstall } from './planRemove'
 import { readSkillToggle, writeSkillToggle } from './userDefaults'
-import { BackupSession, MANIFEST_FILE, readBackup, type SavedMirror, type StateFile } from './store'
+import { BackupSession, loadManifest, MANIFEST_FILE, readBackup, type SavedMirror, type StateFile } from './store'
 import { INSTR_FILE, SKILL_TARGETS, parseKey, targetPath, onlyThereText, hasTarget, noTarget, importRef, type SyncEngineOptions, type Ctx } from './context'
 import { mcpSources } from './candidates'
 import { editFp, type Internal } from './plan'
@@ -56,6 +56,8 @@ interface ExecEnv {
 export async function isStale(c: Ctx, a: SyncAction, int: Internal): Promise<string | undefined> {
   if (int.fileEdit) return (await fileEditFp(int.fileEdit)) !== int.fileEdit.fp ? tr('il file è cambiato dopo l’anteprima', 'the file changed after the preview') : undefined
   if (int.install) return installStale(c, int.install)
+  const gone = int.both && (await bothStale(c, int.both))
+  if (gone) return gone
   if (int.pluginEntry && !samePath(path.dirname(a.path), c.root)) return tr('l’archivio è cambiato dopo l’anteprima', 'the library changed after the preview')
   if (int.uninstall) {
     const now = await claudeInstallations(c.paths).catch(() => undefined)
@@ -117,7 +119,12 @@ export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal
     await checkReferenceRepo(c, path.dirname(path.dirname(path.dirname(a.path))))
     return replaceReference(env.opts.userData, a.path, int.restoreReference.expected, int.restoreReference.next, session)
   }
-  if (a.op === 'install') return executeInstall(env.opts, c, int.install!, session)
+  if (a.op === 'install') {
+    await executeInstall(env.opts, c, int.install!, session)
+    // Il comando può durare minuti: le modifiche fatte intanto a polycontext.yaml restano.
+    c.manifest = (await loadManifest(c.root)) ?? c.manifest
+    return
+  }
   if (isPluginKey(a.itemKey) && (a.op === 'adopt' || a.op === 'unmanage')) {
     const id = a.itemKey.slice(7)
     if (a.op === 'adopt') (c.manifest.plugins ??= {})[id] = { targets: ['claude', 'codex'] }

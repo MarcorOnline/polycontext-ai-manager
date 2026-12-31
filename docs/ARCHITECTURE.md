@@ -209,15 +209,20 @@ Regole verificate il 30 e 31/12/2026 con Claude Code 2.1.358 e Codex 0.180.0 (`t
 
 | | Claude Code | Codex |
 |---|---|---|
-| Manifest | `.claude-plugin/plugin.json`, poi la voce del marketplace | `plugin.json` in radice con lo schema comune 1.0.0, `.codex-plugin`, `.claude-plugin`, `.cursor-plugin`, poi la voce del marketplace |
-| `skills` nel manifest | si aggiungono a `skills/` | la sostituiscono |
+| Manifest | `.claude-plugin/plugin.json`, più la voce del marketplace | `plugin.json` in radice con lo schema comune 1.0.0, `.codex-plugin`, `.claude-plugin`, `.cursor-plugin`, poi la voce del marketplace |
+| `skills` nel manifest | si aggiungono a `skills/`, tranne quando il marketplace le sceglie dalla sua radice | la sostituiscono; la radice (`.`) non vale |
 | Skill annidate | solo le cartelle dirette | anche le sottocartelle, tranne nel formato comune |
-| Comandi | comandi | skill `source-command-<nome>`, tranne nel formato comune |
-| Hook | `hooks/hooks.json` più quelli del manifest | quelli del manifest al posto di `hooks/hooks.json`; solo i 14 eventi che conosce, e solo dopo l'approvazione in `/hooks` |
-| Agenti, LSP, monitor, `bin/` | sì | no |
+| `SKILL.md` in radice | sì, se elencata o se manca `skills/` | no |
+| Comandi | comandi, anche scritti nel manifest | skill `source-command-<nome>`, tranne nel formato comune; solo da file |
+| `commands` e `agents` nel manifest | al posto della cartella predefinita | al posto della cartella predefinita (solo `commands`) |
+| Hook | `hooks/hooks.json` più quelli del manifest, lì scritti senza l'involucro `hooks` | quelli del manifest al posto di `hooks/hooks.json`, scritti con l'involucro; se non li riconosce usa il file. Solo i 14 eventi che conosce, e solo dopo l'approvazione in `/hooks` |
+| Server MCP nel manifest | si sommano a `.mcp.json`; con lo stesso nome vince l'ultimo | al posto di `.mcp.json`; un elenco non lo riconosce |
+| Altri plugin in `dependencies`, pacchetti `.mcpb` | li installa | no |
+| Moduli degli hook, agenti, LSP, monitor, workflow, `bin/`, pacchetti npm | sì | no |
+| Marketplace da un indirizzo `https` | un repository solo se finisce con `.git`, contiene `/_git/` o è su GitHub o GitLab | sempre un repository |
 | `disable-model-invocation` | rispettato | ignorato: vale `policy.allow_implicit_invocation` in `agents/openai.yaml` |
 
-**Piano.** `planPlugin` (`sync/planPlugins.ts`) è un piano `plugin` con al massimo quattro gruppi di operazioni: `install` dove manca, `adopt` della voce, la fine del mirroring e dei collegamenti di Poly Bridge allo stesso plugin, `retire` delle copie con lo stesso nome. Le ultime tre aspettano `install` (`Internal.needs`): se non riesce si saltano. L'esecuzione salva nel backup una per una le voci che i comandi cambiano (`config.toml` di Codex; `settings.json`, `installed_plugins.json` e `known_marketplaces.json` di Claude), registra il marketplace se manca, ricontrolla `partsHash` sulla copia scaricata, installa, rilegge lo stato e confronta di nuovo. Un plugin che sta fuori dal marketplace (`url`, `git-subdir`, `npm`) si vede solo dopo il download: l'anteprima lo dice e usa la copia dell'altro agente; se arriva diverso si disinstalla subito. Il ripristino rimette quelle voci e solo quelle.
+**Piano.** `planPlugin` (`sync/planPlugins.ts`) è un piano `plugin` con al massimo quattro gruppi di operazioni: `install` dove manca, `adopt` della voce, la fine del mirroring e dei collegamenti di Poly Bridge allo stesso plugin, `retire` delle copie con lo stesso nome. Le ultime tre aspettano `install` (`Internal.needs`): se non riesce si saltano. L'esecuzione salva nel backup una per una le voci che i comandi cambiano (`config.toml` di Codex; `settings.json`, `installed_plugins.json` e `known_marketplaces.json` di Claude), registra il marketplace se manca, ricontrolla `partsHash` sulla copia scaricata, installa, rilegge lo stato e confronta di nuovo, qualunque sia l'esito del comando. Allo scadere del tempo si chiude tutto l'albero dei processi. Un plugin che sta fuori dal marketplace (`url`, `git-subdir`, `npm`) si vede solo dopo il download: l'anteprima lo dice e usa la copia dell'altro agente; se arriva diverso si disinstalla subito. Il ripristino rimette quelle voci e solo quelle, tranne un marketplace che ormai serve ad altri plugin, e toglie la voce dall'archivio.
 
 **Stato.** `managedPlugins` rilegge i file dei due agenti: `ok`, `missing`, `off`, `versions` (versioni diverse, informativo: ogni agente aggiorna quando vuole). Le note dicono se in Codex ci sono hook da approvare e quanti account Codex di Orca non lo hanno ancora acceso. `plugins/` di ogni account è un collegamento a `~/.codex/plugins`, ma `config.toml` è suo e lo riallinea Orca: Poly lo legge e basta.
 

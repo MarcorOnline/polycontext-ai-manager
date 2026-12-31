@@ -10,7 +10,7 @@ import { gitLayout, repoSkillDir } from './repo'
 import { analyzeRepo, isUserFile, mcpRemovalEdits, overrideOf } from './scope'
 import { SKILL_TARGETS, MCP_TARGETS, INSTR_FILE, parseKey, targetPath, tilde, hasTarget, noTarget, whereList, shadowWarning, ctx, scopeCtx, type Ctx } from './context'
 import { isMirrored } from './mirror'
-import { newPlan, push, pushEdit, type Internal, type PlanEnv, type PlanRecord } from './plan'
+import { newPlan, push, pushEdit, type Gate, type PlanEnv, type PlanRecord } from './plan'
 import { isPluginKey, planUnmanagePlugin } from './planPlugins'
 
 const scopeLabel = (s: ClaudeInstallation['scope']): string =>
@@ -49,7 +49,7 @@ export async function projectLinks(c: Ctx, name: string): Promise<string[]> {
 }
 
 /** Un mirroring che finisce: riferimento, collegamenti ed eccezioni nei progetti. extra: da cosa dipendono le operazioni. */
-export async function unmanageMirror(c: Ctx, rec: PlanRecord, name: string, extra: Pick<Internal, 'needs'> = {}): Promise<void> {
+export async function unmanageMirror(c: Ctx, rec: PlanRecord, name: string, extra: Gate = {}): Promise<void> {
   const key = `skill:${name}`
   const { targets, mirror } = c.manifest.skills[name]
   const agent = mirror?.from === 'codex' ? 'Codex' : 'Claude'

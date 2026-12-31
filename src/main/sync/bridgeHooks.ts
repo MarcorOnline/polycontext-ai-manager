@@ -478,6 +478,19 @@ export async function hookChange(data: string, repo: string, tools: Runtimes, fo
   return { target, previous, next, adapters }
 }
 
+/** I progetti in cui Poly Bridge porta all'agente hook di questo plugin (dir: la copia installata, di qualunque versione). */
+export async function bridgedHooks(data: string, repos: string[], app: BridgeTarget, dir?: string): Promise<string[]> {
+  if (!dir) return []
+  const own = /[\\/]plugins[\\/]cache[\\/]/.test(dir) ? path.dirname(dir) + path.sep : dir
+  const out: string[] = []
+  for (const repo of repos) {
+    const target = path.join(repo, files[app])
+    const scripts = [...((await readText(target)) ?? '').matchAll(/([a-f0-9]{64})\.py\\?"/g)].map((m) => path.join(cache(data, target), m[1] + '.py'))
+    if ((await Promise.all(scripts.map(readText))).some((t) => t?.includes(JSON.stringify(own).slice(1, -1)))) out.push(repo)
+  }
+  return out
+}
+
 export async function applyHooks(data: string, change: HookChange, backup: BackupSession) {
   const { target, previous, next, adapters } = change
   const dir = cache(data, target)

@@ -55,6 +55,8 @@ export interface Internal {
   pluginEntry?: boolean
   /** Id dell'operazione che deve riuscire prima di questa. */
   needs?: string
+  /** Il plugin che deve essere ancora installato e acceso in Claude e Codex quando si applica. */
+  both?: string
   /** rules: il testo di rules.yaml da scrivere (l'impronta del file di partenza è in fp). */
   rulesText?: string
   /** adopt e mirror: il riferimento da scrivere in archivio al posto di una copia. */
@@ -64,6 +66,8 @@ export interface Internal {
   /** edit: la modifica a un file di configurazione (proponi_modifica), con l'impronta di quello che cambia. */
   fileEdit?: FileEdit
 }
+
+export type Gate = Pick<Internal, 'needs' | 'both'>
 
 export interface PlanRecord {
   references?: { target: BridgeTarget; repo: string; only?: string[]; remove: boolean; sourceIds?: string[] }
@@ -101,7 +105,7 @@ export function push(rec: PlanRecord, a: Omit<SyncAction, 'id'> & { id?: string 
 }
 
 /** fp: impronta attesa al momento di applicare, se diversa da quella di adesso (es. 'missing' dove il piano toglie prima la copia). */
-export async function pushEdit(c: Ctx, rec: PlanRecord, e: PlannedEdit, fp?: string, extra: Pick<Internal, 'needs'> = {}): Promise<void> {
+export async function pushEdit(c: Ctx, rec: PlanRecord, e: PlannedEdit, fp?: string, extra: Gate = {}): Promise<void> {
   const ed = e.edit
   const where = ed.kind === 'link' || ed.kind === 'unlink' ? ed.path : ed.file
   const sub =

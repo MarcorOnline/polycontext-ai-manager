@@ -3,12 +3,12 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { tr } from '@shared/i18n'
+import { fmtList, tr } from '@shared/i18n'
 import { bundledPlugin } from '@shared/inventorySets'
 import type { PluginContents, PluginSupport, ScopeAppId, TokenWeight } from '@shared/types'
 import { exists, isDir, listDirs, normalize, readJson, readText, realPath, sha256, stableStringify } from '../core/fsutil'
 import { addWeights, estimateWeight } from '../core/tokens'
-import { mcpShapeHash, parseClaudeMcpMap, parseFrontmatter, type CodexConfig, type ParsedMcp } from './parsers'
+import { parseClaudeMcpMap, parseFrontmatter, type CodexConfig, type ParsedMcp } from './parsers'
 
 type Json = Record<string, unknown>
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -28,19 +28,33 @@ export interface PluginHook {
   run: string
 }
 
-/** Le parti di un plugin per un agente, con i percorsi. */
+/** Un comando o un agente: un file Markdown, o il testo scritto nel manifest. */
+export interface PluginText {
+  name: string
+  file?: string
+  text?: string
+}
+
+/** Le parti di un plugin per un agente, con i percorsi. Ciò che non è certo si aggiunge: chi installa può leggere qualcosa in più, mai in meno. */
 export interface PluginParts {
   /** Il manifest è fatto per questo agente (o nel formato standard), non quello dell'altro. */
   declared: boolean
   version?: string
   /** Cartelle delle skill. */
   skills: string[]
-  commands: string[]
-  agents: string[]
+  commands: PluginText[]
+  agents: PluginText[]
   hooks: PluginHook[]
-  servers: ParsedMcp[]
-  /** Solo Claude: altre parti che avviano programmi (server LSP, monitor, eseguibili in bin/), con la loro definizione. */
-  other: { name: string; def?: unknown }[]
+  /** helper: il comando che Claude esegue per avere gli header del server. */
+  servers: (ParsedMcp & { helper?: string })[]
+  /** Solo Claude: altre parti che avviano programmi (moduli degli hook, server LSP, monitor, workflow, eseguibili in bin/, pacchetti npm). */
+  other: { name: string; run?: string }[]
+  /** Solo Claude: gli altri plugin che installa con sé, come «nome» o «nome@marketplace». */
+  dependencies: string[]
+  /** Quello che porterebbe altro codice senza che si possa leggere prima, dipendenze comprese: Poly non lo installa. */
+  unseen: string[]
+  /** Le definizioni intere, solo per l'impronta: possono contenere segreti. */
+  raw: unknown[]
 }
 
 /** Un percorso scritto nel manifest, solo se resta dentro il plugin. */
@@ -67,31 +81,62 @@ async function skillDirs(root: string, bases: string[], deep: boolean): Promise<
   return [...out.values()]
 }
 
-async function mdFiles(root: string, specs: unknown[]): Promise<string[]> {
-  const out = new Set<string>()
-  for (const s of specs) {
-    const p = await within(root, s)
-    if (!p) continue
-    if (/\.md$/i.test(p)) {
-      if (await exists(p)) out.add(p)
-    } else for (const f of await fs.readdir(p, { withFileTypes: true }).catch(() => [])) if (f.isFile() && /\.md$/i.test(f.name)) out.add(path.join(p, f.name))
+/** Comandi e agenti: file, cartelle (anche le sottocartelle, che entrano nel nome) o, nei comandi di Claude, una mappa da nome a contenuto. */
+async function texts(root: string, specs: unknown[], sep: string): Promise<PluginText[]> {
+  const out = new Map<string, PluginText>()
+  const add = (file: string, name: string) => out.set(normalize(file), { name: name.replace(/\.md$/i, ''), file })
+  const visit = async (dir: string, prefix: string, depth: number): Promise<void> => {
+    for (const f of await fs.readdir(dir, { withFileTypes: true }).catch(() => []))
+      if (f.isFile() && /\.md$/i.test(f.name)) add(path.join(dir, f.name), prefix + f.name)
+      else if (f.isDirectory() && depth && !f.name.startsWith('.')) await visit(path.join(dir, f.name), `${prefix}${f.name}${sep}`, depth - 1)
   }
-  return [...out]
+  for (const spec of specs) {
+    if (isObj(spec)) {
+      for (const [name, v] of Object.entries(spec)) {
+        const file = isObj(v) ? await within(root, v.source) : undefined
+        out.set(`${name}:`, file ? { name, file } : { name, text: isObj(v) && typeof v.content === 'string' ? v.content : '' })
+      }
+      continue
+    }
+    const p = await within(root, spec)
+    if (p && !/\.md$/i.test(p)) await visit(p, '', 4)
+    else if (p && (await exists(p))) add(p, path.basename(p))
+  }
+  return [...out.values()]
 }
 
-function hooksIn(v: unknown): PluginHook[] {
-  const events = isObj(v) && isObj(v.hooks) ? v.hooks : undefined
-  const out: PluginHook[] = []
-  for (const [event, groups] of Object.entries(events ?? {}))
+/** Gli hook di una mappa evento → gruppi, con la definizione intera di ognuno. */
+function hooksIn(events: unknown): (PluginHook & { def: unknown })[] {
+  const out: (PluginHook & { def: unknown })[] = []
+  for (const [event, groups] of Object.entries(isObj(events) ? events : {}))
     for (const g of list(groups)) {
       if (!isObj(g)) continue
       for (const h of list(g.hooks)) {
         if (!isObj(h)) continue
-        const run = [h.command, h.commandWindows, h.url, h.prompt].filter((x) => typeof x === 'string' && x).join(' · ')
-        out.push({ event, ...(typeof g.matcher === 'string' && g.matcher ? { matcher: g.matcher } : {}), run: run || String(h.type ?? '?') })
+        const str = (...v: unknown[]) => v.filter((x) => typeof x === 'string' && x).join(' ')
+        const run = [str(h.command, ...list(h.args)), str(h.commandWindows), str(h.url), str(h.prompt)].filter(Boolean).join(' · ')
+        out.push({ event, ...(typeof g.matcher === 'string' && g.matcher ? { matcher: g.matcher } : {}), run: run || JSON.stringify(h), def: h })
       }
     }
   return out
+}
+const wrapped = (v: unknown): v is Json & { hooks: Json } => isObj(v) && isObj(v.hooks)
+
+/**
+ * Hook dichiarati nel manifest e nella cartella predefinita. In un file la mappa sta sotto «hooks». Scritta nel manifest, Claude la vuole
+ * senza quell'involucro e la somma al file predefinito; Codex la vuole con l'involucro, al posto di quel file, e se non la riconosce
+ * torna lì. Verificato con i due client: le forme miste, che Codex interpreta a modo suo, si mostrano tutte.
+ */
+async function hookMaps(root: string, app: ScopeAppId, specs: unknown[], fallback: boolean): Promise<{ events: unknown[]; modules: unknown[] }> {
+  const std = ['./hooks/hooks.json']
+  const paths = specs.filter((x) => typeof x === 'string')
+  const inline = specs.filter(isObj)
+  const strange = inline.some((x) => !wrapped(x))
+  const mixed = !!paths.length && !!inline.length
+  const useStd = app === 'claude' || (fallback && (!specs.length || strange || mixed))
+  const files = (await fromManifest(root, [...(useStd ? std : []), ...paths])).filter(isObj)
+  const own = app === 'claude' ? inline : inline.flatMap((x) => (wrapped(x) ? [x.hooks] : mixed || inline.some(wrapped) ? [x] : []))
+  return { events: [...files.map((x) => x.hooks), ...own], modules: files.flatMap((x) => list(x.modules)) }
 }
 
 /** Un file indicato nel manifest, o il contenuto scritto direttamente lì. */
@@ -135,41 +180,90 @@ export async function pluginParts(root: string, app: ScopeAppId, entry?: Json, v
     if (!manifest) return undefined
   }
   const claude = app === 'claude'
-  // In Claude le cartelle indicate si aggiungono a quelle standard e valgono anche quelle della voce del marketplace. In Codex le sostituiscono.
-  const field = (k: string) => [...list(manifest?.[k]), ...(claude && entry && manifest !== entry ? list(entry[k]) : [])]
-  const own = standard ? [] : field('skills')
-  const bases = (await Promise.all((claude || !own.length ? ['./skills', ...own] : own).map((s) => within(root, s)))).filter((x): x is string => !!x && normalize(x) !== normalize(root))
+  // La voce del marketplace si aggiunge al manifest solo in Claude.
+  const own = (k: string) => list(manifest?.[k])
+  const extra = (k: string) => (claude && entry && manifest !== entry ? list(entry[k]) : [])
+  const field = (k: string) => [...own(k), ...extra(k)]
+  const inside = async (specs: unknown[]) => (await Promise.all(specs.map((s) => within(root, s)))).filter((x): x is string => !!x)
+  const isRoot = (p: string) => normalize(p) === normalize(root)
+
+  // Cartelle delle skill: in Claude si aggiungono a skills/, tranne quando il marketplace sceglie dalla sua radice; in Codex la sostituiscono.
+  const listed = standard ? [] : await inside(field('skills'))
+  const picked = claude && !!entry && list(entry.skills).length > 0 && ['.', './'].includes(String(entry.source))
+  const chosen = listed.filter((p) => !isRoot(p))
+  const bases = [...(claude ? !picked : !chosen.length) ? [path.join(root, 'skills')] : [], ...chosen]
+  const skills = await skillDirs(root, bases, !claude && !standard)
+  // La radice stessa è una skill se il manifest la elenca o se il plugin non ha altro posto per le skill.
+  if (claude && (listed.some(isRoot) || (!listed.length && !(await isDir(path.join(root, 'skills'))))) && (await exists(path.join(root, 'SKILL.md')))) skills.push(root)
+
+  // Comandi e agenti elencati nel manifest prendono il posto della cartella predefinita, in tutti e due.
+  const instead = (k: string, dir: string) => [...(own(k).length ? own(k) : [dir]), ...extra(k)]
 
   const openai = isObj(manifest?.extensions) ? manifest.extensions['com.openai'] : undefined
-  const hookSpecs = standard ? [...list(manifest?.hooks), ...(isObj(openai) ? list(openai.hooks) : [])] : field('hooks')
-  const files = claude || (!hookSpecs.length && !standard) ? ['./hooks/hooks.json', ...hookSpecs] : hookSpecs
-  const hooks = (await fromManifest(root, files)).flatMap(hooksIn).filter((h) => claude || CODEX_EVENTS.has(h.event))
+  const maps = await hookMaps(root, app, [...field('hooks'), ...(standard && isObj(openai) ? list(openai.hooks) : [])], !standard)
+  const hooks = maps.events.flatMap(hooksIn).filter((h) => claude || CODEX_EVENTS.has(h.event))
 
-  const servers: ParsedMcp[] = []
-  for (const json of await fromManifest(root, [...field('mcpServers'), './.mcp.json']))
-    for (const s of parseClaudeMcpMap(json, vars)) if (!servers.some((x) => x.name === s.name)) servers.push(s)
+  // Server con lo stesso nome: in Claude vince l'ultimo dichiarato. In Codex il manifest sostituisce .mcp.json, tranne nelle forme che non riconosce.
+  const declaredServers = field('mcpServers')
+  const only = !claude && !standard && declaredServers.length > 0 && !Array.isArray(manifest?.mcpServers)
+  const servers = new Map<string, PluginParts['servers'][number]>()
+  const rawServers: Json = {}
+  for (const json of await fromManifest(root, [...(only ? [] : ['./.mcp.json']), ...declaredServers])) {
+    const map = isObj(json) && isObj(json.mcpServers) ? json.mcpServers : json
+    for (const s of parseClaudeMcpMap(json, vars)) {
+      if (!claude && servers.has(s.name)) continue
+      const def = (map as Json)[s.name] as Json
+      servers.set(s.name, { ...s, ...(claude && typeof def.headersHelper === 'string' ? { helper: def.headersHelper } : {}) })
+      rawServers[s.name] = def
+    }
+  }
+  const other = claude ? await otherParts(root, field, [...list(isObj(manifest?.experimental) && manifest.experimental.monitors), ...field('monitors')], maps.modules) : []
+  const commands = claude || !standard ? await texts(root, instead('commands', './commands'), claude ? ':' : '-') : []
+  const dependencies = claude ? field('dependencies').map((d) => String(isObj(d) ? [d.name, d.marketplace].filter(Boolean).join('@') : d)) : []
+  const unseen = claude
+    ? [...declaredServers.filter((x) => typeof x === 'string' && (/\.(mcpb|dxt)$/i.test(x) || /^\w+:/.test(x))).map((x) => tr(`il pacchetto MCP ${x}`, `the MCP bundle ${x}`)),
+       ...dependencies.map((d) => tr(`il plugin ${d}`, `the plugin ${d}`))]
+    : []
 
   return {
     declared,
     version: typeof manifest?.version === 'string' ? manifest.version : typeof entry?.version === 'string' ? entry.version : undefined,
-    skills: await skillDirs(root, bases, !claude && !standard),
-    // Codex, installando, trasforma i comandi in skill «source-command-…», tranne che nel formato comune.
-    commands: claude || !standard ? await mdFiles(root, ['./commands', ...field('commands')]) : [],
-    agents: claude ? await mdFiles(root, ['./agents', ...field('agents')]) : [],
-    hooks,
-    servers,
-    other: claude ? await otherParts(root, field) : []
+    skills,
+    // Codex, installando, trasforma i comandi in skill «source-command-…», tranne che nel formato comune. Le mappe non le legge.
+    commands: claude ? commands : commands.filter((c) => c.file),
+    agents: claude ? await texts(root, instead('agents', './agents'), ':') : [],
+    hooks: hooks.map(({ def: _, ...h }) => h),
+    servers: [...servers.values()],
+    other,
+    dependencies,
+    unseen,
+    raw: [hooks, rawServers, other, unseen]
   }
 }
 
-async function otherParts(root: string, field: (k: string) => unknown[]): Promise<PluginParts['other']> {
+async function otherParts(root: string, field: (k: string) => unknown[], monitors: unknown[], modules: unknown[]): Promise<PluginParts['other']> {
   const out: PluginParts['other'] = []
-  for (const json of await fromManifest(root, [...field('lspServers'), './.lsp.json'])) for (const [n, def] of Object.entries(json as Json)) out.push({ name: `LSP ${n}`, def })
-  for (const v of [...field('monitors'), './monitors/monitors.json']) {
-    const file = await within(root, v)
-    for (const m of list(file ? await readJson(file) : v)) if (isObj(m)) out.push({ name: `monitor ${String(m.name ?? '?')}`, def: m })
+  const line = (v: Json) => [v.command, ...list(v.args)].filter((x) => typeof x === 'string').join(' ')
+  for (const m of modules) out.push({ name: tr('modulo degli hook', 'hooks module'), run: typeof m === 'string' ? m : JSON.stringify(m) })
+  for (const json of await fromManifest(root, [...field('lspServers'), './.lsp.json'])) {
+    const map = isObj(json) && isObj(json.lspServers) ? json.lspServers : (json as Json)
+    for (const [n, def] of Object.entries(map)) if (isObj(def)) out.push({ name: `LSP ${n}`, run: line(def) })
   }
-  for (const f of await fs.readdir(path.join(root, 'bin')).catch(() => [])) out.push({ name: `bin/${f}` })
+  for (const v of [...monitors, './monitors/monitors.json']) {
+    const file = await within(root, v)
+    for (const m of list(file ? await readJson(file) : v)) if (isObj(m)) out.push({ name: `monitor ${String(m.name ?? '?')}`, run: line(m) })
+  }
+  const files = async (dir: string) => (await fs.readdir(path.join(root, dir)).catch(() => [])).sort()
+  for (const v of ['./workflows', ...field('workflows')]) {
+    const p = await within(root, v)
+    if (p && /\.\w+$/.test(p)) out.push({ name: `workflow ${path.basename(p)}` })
+    else if (p) for (const f of await files(path.relative(root, p))) out.push({ name: `workflow ${f}` })
+  }
+  for (const f of await files('bin')) out.push({ name: `bin/${f}` })
+  // Con un file di blocco Claude scarica anche i pacchetti del plugin, senza eseguirne gli script.
+  const pkg = await readJson<{ dependencies?: unknown }>(path.join(root, 'package.json'))
+  if (isObj(pkg?.dependencies) && (await Promise.all(['bun.lock', 'npm-shrinkwrap.json', 'package-lock.json'].map((f) => exists(path.join(root, f))))).some(Boolean))
+    out.push({ name: tr('pacchetti npm', 'npm packages'), run: Object.entries(pkg.dependencies).map(([n, v]) => `${n} ${String(v)}`).join(', ') })
   return out
 }
 
@@ -199,15 +293,14 @@ export async function pluginContents(parts: PluginParts, app: ScopeAppId): Promi
     if (app === 'codex' && !(await inContext(dir, text, 'claude'))) exposed.push(name)
   }
   // Anche i comandi entrano nell'elenco che il modello riceve: in Codex come skill.
-  for (const f of parts.commands) {
-    const fm = parseFrontmatter((await readText(f)) ?? '')
-    const name = path.basename(f).replace(/\.md$/i, '')
+  for (const { name, file, text } of parts.commands) {
+    const fm = parseFrontmatter((file ? await readText(file) : text) ?? '')
     if (app === 'codex' || !fm.restricted) weights.push(estimateWeight(`- ${app === 'codex' ? 'source-command-' : ''}${name}: ${fm.description ?? ''}`))
   }
   return {
     skills: skills.sort((a, b) => a.localeCompare(b)),
-    commands: parts.commands.map((f) => path.basename(f).replace(/\.md$/i, '')).sort(),
-    agents: parts.agents.map((f) => path.basename(f).replace(/\.md$/i, '')).sort(),
+    commands: parts.commands.map((c) => c.name).sort(),
+    agents: parts.agents.map((a) => a.name).sort(),
     hooks: [...new Set(parts.hooks.map((h) => h.event))],
     servers: parts.servers.map((s) => s.name),
     ...(weights.length ? { weight: addWeights(weights) } : {}),
@@ -216,8 +309,7 @@ export async function pluginContents(parts: PluginParts, app: ScopeAppId): Promi
 }
 
 /** Impronta di ciò che un plugin esegue: hook, server MCP e comandi. Le skill possono cambiare da una versione all'altra. */
-export const partsHash = (p: PluginParts): string =>
-  sha256(stableStringify({ h: p.hooks, s: p.servers.map((s) => [s.name, mcpShapeHash(s.def)]).sort(), c: p.commands.map((f) => path.basename(f)).sort(), o: p.other }))
+export const partsHash = (p: PluginParts): string => sha256(stableStringify([p.raw, p.commands.map((c) => c.name).sort()]))
 
 // ---------------- Marketplace registrati ----------------
 
@@ -262,6 +354,9 @@ async function marketSource(kind: unknown, value: unknown, ref: unknown): Promis
   }
   return {}
 }
+
+/** Gli indirizzi web che Claude tratta come repository: gli altri per lui sono il file di un marketplace. */
+const gitForClaude = (source: string): boolean => !/^https?:/.test(source) || /\.git$|\/_git\//.test(source) || /^https:\/\/(www\.)?(github|gitlab)\.com\//.test(source)
 
 export async function claudeMarkets(home: string): Promise<Map<string, Market>> {
   const out = new Map<string, Market>()
@@ -324,6 +419,13 @@ export async function marketEntry(root: string, app: ScopeAppId, id: string): Pr
   return tr(`il marketplace non ha un file per ${agent}`, `the marketplace has no file for ${agent}`)
 }
 
+/** La voce del marketplace di un plugin installato, che in Claude si aggiunge al manifest. Vuota se non si trova: chi l'ha installato lo ha riconosciuto. */
+export async function installedEntry(app: ScopeAppId, id: string, markets: Map<string, Market>): Promise<Json> {
+  const root = markets.get(id.split('@')[1])?.root
+  const e = root && PLUGIN_ID.test(id) ? await marketEntry(root, app, id) : ''
+  return typeof e === 'string' ? {} : e.entry
+}
+
 export interface NativeSource {
   /** Cosa registrare nell'altro agente, se il marketplace lì manca. */
   add?: Market['add']
@@ -347,6 +449,7 @@ export async function nativeSource(to: ScopeAppId, id: string, dir: string | und
   const there = dest.get(market)
   if (!here?.add || !here.key) return tr('il suo marketplace non ha una sorgente che si possa registrare altrove', 'its marketplace has no source that can be registered elsewhere')
   if (there && there.key !== here.key) return tr(`${agent} ha già un altro marketplace con questo nome`, `${agent} already has another marketplace with this name`)
+  if (to === 'claude' && !there && !gitForClaude(here.add.source)) return tr('Claude non riconosce l’indirizzo del suo marketplace', "Claude doesn't recognize its marketplace address")
   const base = there?.root ?? here.root
   if (!base) return tr('la copia del marketplace non si legge', "the marketplace copy can't be read")
   const entry = await marketEntry(base, to, id)
@@ -354,7 +457,8 @@ export async function nativeSource(to: ScopeAppId, id: string, dir: string | und
   const root = entry.dir ?? dir
   const parts = root && (await pluginParts(root, to, entry.entry))
   if (!root || !parts) return tr(`non ha un formato che ${agent} legge`, `it has no format ${agent} can read`)
-  if (!parts.skills.length && !parts.hooks.length && !parts.servers.length && !parts.commands.length && !parts.agents.length)
+  if (parts.unseen.length) return tr(`installa anche ${fmtList(parts.unseen)}, che Poly non può mostrarti prima. Puoi farlo tu da ${agent}`, `it also installs ${fmtList(parts.unseen)}, which Poly can't show you first. You can do it yourself from ${agent}`)
+  if (!parts.skills.length && !parts.hooks.length && !parts.servers.length && !parts.commands.length && !parts.agents.length && !parts.other.length)
     return tr(`${agent} non ne caricherebbe niente`, `${agent} would load nothing from it`)
   return { ...(there ? {} : { add: here.add }), parts, root, entry, declared: entry.own || parts.declared }
 }
