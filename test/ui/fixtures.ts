@@ -76,7 +76,7 @@ export const context = (patch: Partial<Ctx> = {}): Ctx => ({
   profiles: new Map(),
   running: new Set(),
   probes: { stopping: false, notice: '', run: vi.fn(async () => undefined), stop: vi.fn() },
-  saveSettings: vi.fn(async () => {}),
+  saveSettings: vi.fn(async (p) => settings(p)),
   profile: vi.fn(),
   goto: vi.fn(),
   ask: vi.fn(),

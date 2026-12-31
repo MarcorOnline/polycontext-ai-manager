@@ -16,6 +16,8 @@ export let paths: ResolvedPaths
 export let engine: SyncEngine
 export let probes: SkillProbeResult[]
 export let profiles: McpProfileResult[]
+/** Comandi `claude` e `codex` finti: li mette il test che ne ha bisogno. */
+export const clients: Partial<Record<'claude' | 'codex', (args: string[], cwd: string) => Promise<{ ok: boolean; out: string }>>> = {}
 export const ids = (p: SyncPlan) => p.actions.map(a => a.id)
 export const H = {
   root: () => path.join(home, 'polycontext'),
@@ -37,7 +39,8 @@ beforeEach(async () => {
   for (const dir of [H.c(), H.d()]) await fs.mkdir(path.join(dir, '.git', 'info'), { recursive: true })
   profiles = []
   probes = []
-  engine = new SyncEngine({ userData: path.join(home, 'userData'), getSettings: () => settings, getProjects: () => [H.c(), H.d()], getPaths: async () => paths, getProbes: () => probes, getProfiles: () => profiles })
+  engine = new SyncEngine({ userData: path.join(home, 'userData'), getSettings: () => settings, getProjects: () => [H.c(), H.d()], getPaths: async () => paths, getProbes: () => probes, getProfiles: () => profiles,
+    runClaude: (a, cwd) => clients.claude!(a, cwd), runCodex: (a, cwd) => clients.codex!(a, cwd) })
   await engine.init()
 })
 

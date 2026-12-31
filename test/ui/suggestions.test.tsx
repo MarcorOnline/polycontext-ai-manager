@@ -18,7 +18,7 @@ async function projects(list: RepoSuggestion[]) {
   api.getSuggestions.mockResolvedValue({
     computedAt: '2026-01-01T00:00:00Z',
     rules: { file: '/finto/rules.yaml', exists: true, builtin: false, rules: [{ name: 'poco-uso', unused: 30 }, { name: 'tecnologia' }] },
-    byRepo: { [repo]: list }, user: [], stuck: {}
+    byRepo: { [repo]: list }, user: [], align: [], stuck: {}
   })
   api.planScope.mockResolvedValue(plan({ actions: [action('spegni'), action('altro')] }))
   await mount(<Projects ctx={context()} inv={smallInventory()} />)

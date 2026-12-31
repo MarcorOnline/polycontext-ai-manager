@@ -163,7 +163,7 @@ export interface ResolvedPaths {
     codex: string[]
   }
   /**
-   * Altri strumenti di coding installati (sola lettura, tranne i server MCP dell'archivio in OpenCode): presenti solo se esiste la loro cartella.
+   * Altri strumenti di coding installati (sola lettura, tranne i server MCP dell'archivio, vedi TOOL_TARGETS): presenti solo se esiste la loro cartella.
    * Come CLAUDE_CONFIG_DIR, anche OPENCODE_CONFIG_DIR e COPILOT_HOME descrivono questo processo, non le app: si ignorano.
    */
   tools?: {

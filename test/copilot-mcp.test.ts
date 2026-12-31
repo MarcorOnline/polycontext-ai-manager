@@ -89,7 +89,7 @@ beforeAll(async () => {
     computedAt: new Date().toISOString(),
     rules: { source: 'default', rules: [], errors: [] } as unknown as SuggestionsResult['rules'],
     byRepo: { [repoA()]: [sug(repoA())], [repoB()]: [sug(repoB())] },
-    user: [],
+    align: [], user: [],
     stuck: {}
   }
   const src: CopilotSource = {
@@ -111,6 +111,7 @@ beforeAll(async () => {
       const plan =
         req.kind === 'references' ? await engine.planReferences(req.repo, req.only, req.remove, req.target) :
         req.kind === 'share' ? await engine.planShare(inv, req.app, req.instances, req.repo) :
+        req.kind === 'plugin' ? await engine.planPlugin(inv, req.id) :
         req.kind === 'target' ? await engine.planTarget(req.key, req.app, req.on) :
         req.kind === 'scope' ? await engine.planScope(req.changes) : req.kind === 'adopt' ? await engine.planAdopt(req.requests) : req.kind === 'unmanage'
               ? await engine.planUnmanage(req.keys)
@@ -302,6 +303,19 @@ describe('strumenti di proposta del copilota', () => {
       expect(await engine.autoApplyBlock(plan.id)).toBeTruthy()
       await expect(fs.stat(path.join(home, '.agents', 'skills', 'bozze'))).rejects.toThrow()
       await expect(run('proponi_mirroring', { titolo: 'Pdf su Codex', da: 'claude', nomi: ['pdf'] })).rejects.toThrow(/plugin/)
+
+      // Con il marketplace registrato lo stesso plugin si può installare in Codex: il mirroring rimanda lì.
+      const market = path.join(home, '.claude', 'plugins', 'marketplaces', 'negozio')
+      await write(path.join(market, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'negozio', plugins: [{ name: 'officina', source: './officina' }] }))
+      await fs.cp(dir, path.join(market, 'officina'), { recursive: true })
+      await write(path.join(home, '.claude', 'plugins', 'known_marketplaces.json'), JSON.stringify({ negozio: { source: { source: 'github', repo: 'negozio/plugins' }, installLocation: market } }))
+      inv = (await scan({ roots: [path.join(home, 'repos')], excludeDirs: [], maxDepth: 2 }, paths)).inventory
+      await expect(run('proponi_mirroring', { titolo: 'Bozze anche su Codex', da: 'claude', nomi: ['bozze'] })).rejects.toThrow(/proponi_plugin/)
+      await run('proponi_plugin', { titolo: 'Officina anche in Codex', plugin: 'plugin:officina@negozio' })
+      const native = proposed.at(-1)!
+      expect(native.req).toEqual({ kind: 'plugin', id: 'officina@negozio' })
+      expect(native.plan.kind).toBe('plugin')
+      expect(await engine.autoApplyBlock(native.plan.id)).toContain('installa')
     } finally {
       inv = before
       await fs.rm(path.join(home, '.claude', 'plugins'), { recursive: true })

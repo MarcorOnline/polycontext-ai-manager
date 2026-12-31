@@ -5,17 +5,19 @@ import { applyReference, replaceReference } from './skillReferences'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { ItemDefault, LinkMode, McpTargetId, SyncAction, SyncItemKind, SyncTargetId } from '@shared/types'
+import { targetApp } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { exists, expandHome, isDir, readText } from '../core/fsutil'
 import { copyItem, fingerprint, inspect, isHardlinkOf, itemHash, linkDir, linkFile, move, pointsTo, removeLink, samePath } from './fsops'
 import {
   defHash,
   entryFp,
+  extrasOf,
   fromTarget,
   literalSecrets,
   mcpFile,
   normalizeDef,
-  openCodeOnly,
+  onlyThere,
   readDef,
   readEntry,
   readJsonPath,
@@ -32,25 +34,31 @@ import {
 } from './mcp'
 import { deniesMcp } from './claudeSettings'
 import { executeFileEdit, fileEditFp, restoreDocText, restoreDocValue } from './configEdit'
-import { setExcluded } from './repo'
+import { excludeRef, gitLayout, projectOf, setExcluded } from './repo'
 import { claudeInstallations } from './plugins'
-import { withDefault, type RepoEdit } from './scope'
-import { mirrorLinks, sameInstall } from './planRemove'
+import { isActive, isUserFile, removedWhenOff, repoRulesKey, withDefault, type RepoEdit } from './scope'
+import { isMirrored, isReference, mirrorTarget } from './mirror'
+import { bothStale, executeInstall, installStale, isPluginKey } from './planPlugins'
+import { mirrorLinks, projectLinks, sameInstall } from './planRemove'
 import { readSkillToggle, writeSkillToggle } from './userDefaults'
-import { BackupSession, MANIFEST_FILE, readBackup, type StateFile } from './store'
-import { INSTR_FILE, parseKey, targetPath, openCodeOnlyText, hasTarget, noOpenCode, importRef, type SyncEngineOptions, type Ctx } from './context'
+import { BackupSession, loadManifest, MANIFEST_FILE, readBackup, type SavedMirror, type StateFile } from './store'
+import { INSTR_FILE, SKILL_TARGETS, parseKey, targetPath, onlyThereText, hasTarget, noTarget, importRef, type SyncEngineOptions, type Ctx } from './context'
 import { mcpSources } from './candidates'
 import { editFp, type Internal } from './plan'
 import { checkReferenceRepo } from './planBridge'
 
 interface ExecEnv {
-  opts: Pick<SyncEngineOptions, 'userData' | 'runClaude'>
+  opts: Pick<SyncEngineOptions, 'userData' | 'runClaude' | 'runCodex'>
   state: StateFile
   backupsRoot: string
 }
 
 export async function isStale(c: Ctx, a: SyncAction, int: Internal): Promise<string | undefined> {
   if (int.fileEdit) return (await fileEditFp(int.fileEdit)) !== int.fileEdit.fp ? tr('il file è cambiato dopo l’anteprima', 'the file changed after the preview') : undefined
+  if (int.install) return installStale(c, int.install)
+  const gone = int.both && (await bothStale(c, int.both))
+  if (gone) return gone
+  if (int.pluginEntry && !samePath(path.dirname(a.path), c.root)) return tr('l’archivio è cambiato dopo l’anteprima', 'the library changed after the preview')
   if (int.uninstall) {
     const now = await claudeInstallations(c.paths).catch(() => undefined)
     if (!now) return tr('installed_plugins.json non è più leggibile', 'installed_plugins.json is no longer readable')
@@ -66,12 +74,13 @@ export async function isStale(c: Ctx, a: SyncAction, int: Internal): Promise<str
     return undefined
   }
   if (int.mcp) {
-    if (!hasTarget(c, int.mcp.t)) return noOpenCode(int.mcp.name)
+    if (!hasTarget(c, int.mcp.t)) return noTarget(int.mcp.name, int.mcp.t)
     if (int.mcp.t === 'mcp-opencode' && a.op !== 'restore' && !samePath(a.path, targetPath(c.paths, int.mcp.t, int.mcp.name)))
       return tr('OpenCode ora usa un altro file per questo server', 'OpenCode now uses another file for this server')
     const cur = await readEntry(int.mcp.t, a.path, int.mcp.name).catch(() => undefined)
     return entryFp(cur) !== int.fp ? tr('la voce è cambiata dopo l’anteprima', 'the entry changed after the preview') : undefined
   }
+  if (int.project && !(await isDir(int.project))) return tr('il progetto non c’è più', 'the project no longer exists')
   if (int.sourceFp !== undefined && int.source && (await fingerprint(int.source)) !== int.sourceFp) return tr('la sorgente è cambiata dopo l’anteprima', 'the source changed after the preview')
   if (int.fp !== undefined && (await fingerprint(a.path)) !== int.fp) return tr('il percorso è cambiato dopo l’anteprima', 'the path changed after the preview')
   return undefined
@@ -95,7 +104,7 @@ async function linkTarget(state: StateFile, c: Ctx, key: string, t: SyncTargetId
   if ((await inspect(ssot)).kind === 'missing') throw new Error(tr("l'elemento non è nell'archivio", 'the item is not in the library'))
   const mode = kind === 'skill' ? await linkDir(ssot, p) : await linkFile(ssot, p)
   // Una copia del riferimento resterebbe indietro e l'agente la prenderebbe per una skill sua.
-  if (mode === 'copy' && kind === 'skill' && /<!-- PolyContext skill reference /.test((await readText(path.join(ssot, 'SKILL.md'))) ?? '')) {
+  if (mode === 'copy' && kind === 'skill' && isReference(await readText(path.join(ssot, 'SKILL.md')))) {
     await fs.rm(p, { recursive: true, force: true })
     throw new Error(tr('impossibile creare il collegamento (junction o symlink) in questa cartella', 'unable to create the link (junction or symlink) in this folder'))
   }
@@ -109,6 +118,18 @@ export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal
   if (int.restoreReference) {
     await checkReferenceRepo(c, path.dirname(path.dirname(path.dirname(a.path))))
     return replaceReference(env.opts.userData, a.path, int.restoreReference.expected, int.restoreReference.next, session)
+  }
+  if (a.op === 'install') {
+    await executeInstall(env.opts, c, int.install!, session)
+    // Il comando può durare minuti: le modifiche fatte intanto a polycontext.yaml restano.
+    c.manifest = (await loadManifest(c.root)) ?? c.manifest
+    return
+  }
+  if (isPluginKey(a.itemKey) && (a.op === 'adopt' || a.op === 'unmanage')) {
+    const id = a.itemKey.slice(7)
+    if (a.op === 'adopt') (c.manifest.plugins ??= {})[id] = { targets: ['claude', 'codex'] }
+    else delete c.manifest.plugins?.[id]
+    return
   }
   if (a.op === 'edit') return executeFileEdit(int.fileEdit!, session)
   if (a.op === 'scope') {
@@ -133,7 +154,10 @@ export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal
       return
     }
     case 'mirror': {
-      await session.keepCopy(a.path)
+      // Una skill scritta da altri si sposta con tutti i suoi file; un riferimento da aggiornare è un file solo.
+      const text = await readText(a.path)
+      if (text !== undefined && !isReference(text)) await session.stash(path.dirname(a.path))
+      else await session.keepCopy(a.path)
       await writeMirror(path.dirname(a.path), int.mirror!.text)
       return
     }
@@ -186,13 +210,20 @@ export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal
       return
     case 'unmanage': {
       const { kind, name, ssot } = ssotOf(c, a.itemKey)
-      if (kind === 'skill' && c.manifest.skills[name]?.mirror) {
+      if (kind === 'skill' && (await isMirrored(c, name))) {
         // Il riferimento serve solo all'archivio: via i collegamenti e la cartella, l'originale resta al suo agente.
-        for (const p of await mirrorLinks(c, name)) await removeLink(p)
-        await session.stash(ssot)
+        // Due destinazioni possono essere la stessa cartella: il secondo collegamento è già sparito con il primo.
+        for (const p of await mirrorLinks(c, name)) if ((await inspect(p)).kind === 'link') await removeLink(p)
+        const having = (k: 'on' | 'off') => Object.keys(c.manifest.repos).filter((r) => c.manifest.repos[r][k]?.includes(a.itemKey))
+        await session.stash(ssot, { entry: c.manifest.skills[name], on: having('on'), off: having('off') })
         return forgetSkill(env.state, c, name)
       }
       const entry = kind === 'skill' ? c.manifest.skills[name] : c.manifest.instructions[name]
+      if (kind === 'skill')
+        for (const p of await projectLinks(c, name)) {
+          await removeLink(p)
+          await copyItem(ssot, p)
+        }
       for (const t of entry?.targets ?? []) {
         if (t === 'claude-md') continue
         const p = targetPath(c.paths, t, name)
@@ -208,8 +239,8 @@ export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal
           await fs.rename(tmp, p)
         }
       }
-      if (kind === 'skill') delete c.manifest.skills[name]
-      else delete c.manifest.instructions[name]
+      if (kind === 'skill') return forgetSkill(env.state, c, name)
+      delete c.manifest.instructions[name]
       delete env.state.items[a.itemKey]
       return
     }
@@ -238,20 +269,41 @@ export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal
       if (occ.kind === 'link') await removeLink(e.originalPath)
       else if (occ.kind !== 'missing') await session.stash(e.originalPath)
       if (e.kind === 'link') {
-        const isDirTarget = await isDir(e.linkTarget ?? '')
+        // Le skill dell'archivio sono sempre cartelle, anche se quella a cui punta il collegamento adesso manca.
+        const inLibrary = samePath(path.dirname(e.linkTarget ?? ''), path.join(c.root, 'skills'))
+        const isDirTarget = inLibrary || (await isDir(e.linkTarget ?? ''))
         await fs.mkdir(path.dirname(e.originalPath), { recursive: true })
         await fs.symlink(e.linkTarget!, e.originalPath, isDirTarget ? (process.platform === 'win32' ? 'junction' : 'dir') : 'file')
+        if (inLibrary && !isUserFile(c.paths, e.originalPath)) {
+          // In un progetto torna anche escluso da git, come quando Poly l'ha creato.
+          const dir = path.dirname(e.originalPath)
+          const ex = excludeRef(await gitLayout(dir), dir, e.originalPath)
+          if (ex) await setExcluded(ex, true)
+          await restoreInProject(c, path.basename(e.linkTarget!), e.originalPath)
+        }
       } else {
         await move(path.join(b.dir, e.stored!), e.originalPath)
+        if (e.skill) await restoreMirror(env.state, c, path.basename(e.originalPath), e.skill)
       }
       // La destinazione ripristinata esce dalla gestione: altrimenti il riallineamento la ricollegherebbe subito.
       for (const [name, s] of Object.entries(c.manifest.skills)) {
-        s.targets = s.targets.filter((t) => !samePath(targetPath(c.paths, t, name), e.originalPath))
-        if (!s.targets.length) delete c.manifest.skills[name]
+        const t = SKILL_TARGETS.find((x) => samePath(targetPath(c.paths, x, name), e.originalPath))
+        if (!t) continue
+        if (s.mirror && e.kind === 'link' && samePath(e.linkTarget ?? '', path.join(c.root, 'skills', name))) {
+          // Il collegamento di una skill in mirroring è di Poly, e a livello utente vale per tutti: torna in gestione.
+          if (!s.targets.includes(t)) s.targets.push(t)
+          if (t === 'agents') delete s.sharedCodex
+          delete s.default
+        } else if (s.targets.includes(t)) {
+          s.targets = s.targets.filter((x) => x !== t)
+          if (!s.targets.length && !s.mirror) delete c.manifest.skills[name]
+        }
       }
       for (const [name, s] of Object.entries(c.manifest.instructions)) {
-        s.targets = s.targets.filter((t) => !samePath(targetPath(c.paths, t, name), e.originalPath))
-        if (!s.targets.length) delete c.manifest.instructions[name]
+        const left = s.targets.filter((t) => !samePath(targetPath(c.paths, t, name), e.originalPath))
+        if (left.length === s.targets.length) continue
+        s.targets = left
+        if (!left.length) delete c.manifest.instructions[name]
       }
       return
     }
@@ -261,6 +313,39 @@ export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal
 async function writeMirror(dir: string, text: string): Promise<void> {
   await fs.mkdir(dir, { recursive: true })
   await fs.writeFile(path.join(dir, 'SKILL.md'), text)
+}
+
+/** Un mirroring tolto dall'archivio torna com'era: voce del manifest, eccezioni nei progetti e collegamenti a livello utente. */
+async function restoreMirror(state: StateFile, c: Ctx, name: string, saved: SavedMirror): Promise<void> {
+  if (c.manifest.skills[name]) return
+  const k = `skill:${name}`
+  c.manifest.skills[name] = saved.entry
+  for (const v of ['on', 'off'] as const)
+    for (const r of saved[v]) {
+      const rules = (c.manifest.repos[repoRulesKey(c.manifest, r) ?? r] ??= {})
+      rules[v] = [...(rules[v] ?? []).filter((x) => x !== k), k]
+    }
+  if (saved.entry.default === 'off') return
+  for (const t of saved.entry.targets) {
+    const p = targetPath(c.paths, t, name)
+    if ((await inspect(p)).kind === 'missing') await linkTarget(state, c, k, t, p)
+  }
+}
+
+/** Il collegamento di una skill in mirroring torna in un progetto: tornano anche la destinazione e l'eccezione che lo tenevano. */
+async function restoreInProject(c: Ctx, name: string, p: string): Promise<void> {
+  const s = c.manifest.skills[name]
+  const repo = projectOf(p)
+  if (!s?.mirror || !repo) return
+  const t = mirrorTarget(s.mirror.from)
+  if (!s.targets.includes(t)) s.targets.push(t)
+  if (t === 'agents') delete s.sharedCodex
+  const k = `skill:${name}`
+  const { project } = await gitLayout(repo)
+  if (isActive(c.manifest, k, project)) return
+  const rules = (c.manifest.repos[repoRulesKey(c.manifest, project) ?? project] ??= {})
+  rules.off = rules.off?.filter((x) => x !== k)
+  rules.on = [...(rules.on ?? []), k]
 }
 
 /** La skill esce dall'archivio con le sue eccezioni nei progetti. */
@@ -340,12 +425,12 @@ async function executeMcp(state: StateFile, c: Ctx, a: SyncAction, int: Internal
       const t = a.target as McpTargetId
       const cur = await readEntry(t, a.path, name)
       if (!cur) throw new Error(tr('la voce non esiste più', 'the entry no longer exists'))
-      if (t === 'mcp-opencode' && openCodeOnly(cur)) throw new Error(openCodeOnlyText())
+      if (onlyThere(t, cur)) throw new Error(onlyThereText(t))
       const dflt = c.manifest.mcp[name]?.default
       const incoming = fromTarget(t, cur)
       // Con un default esplicito enabled e disabled li decide PolyContext, non fanno parte della definizione.
       if (dflt && incoming.codex) delete incoming.codex.enabled
-      if (dflt && incoming.opencode) delete incoming.opencode.disabled
+      if (dflt) for (const k of ['opencode', 'copilot'] as const) delete incoming[k]?.disabled
       const secrets = literalSecrets(incoming)
       if (secrets.length) throw new Error(tr(`contiene un segreto in chiaro (${secrets.join(', ')})`, `contains a plain-text secret (${secrets.join(', ')})`))
       const old = await readDef(ssot)
@@ -353,9 +438,8 @@ async function executeMcp(state: StateFile, c: Ctx, a: SyncAction, int: Internal
         ...viewFor(incoming, 'core'),
         // Claude non ha cwd: modificando da Claude non lo si perde.
         cwd: t === 'mcp-claude' ? old?.cwd : incoming.cwd,
-        claude: t === 'mcp-claude' ? incoming.claude : old?.claude,
-        codex: t === 'mcp-codex' ? incoming.codex : old?.codex,
-        opencode: t === 'mcp-opencode' ? incoming.opencode : old?.opencode
+        ...extrasOf(old),
+        [targetApp(t)]: incoming[targetApp(t)]
       })
       await session.stash(ssot)
       await writeDef(ssot, merged)
@@ -364,7 +448,7 @@ async function executeMcp(state: StateFile, c: Ctx, a: SyncAction, int: Internal
       for (const other of c.manifest.mcp[name]?.targets ?? []) {
         if (other === t || !hasTarget(c, other)) continue
         const file = targetPath(c.paths, other, name)
-        if (dflt === 'off' && other === 'mcp-claude') continue
+        if (dflt === 'off' && removedWhenOff(other)) continue
         const e = await readEntry(other, file, name).catch(() => undefined)
         if (old && e && !sameEntry(other, e, withDefault(old, other, dflt))) continue
         await session.keepMcpEntry(file, other, name, e)

@@ -22,6 +22,9 @@ export const tr = (it: string, en: string): string => (current === 'en' ? en : i
 /** Locale per date e numeri (`toLocaleString`, `Intl`). */
 export const locale = (): string => (current === 'en' ? 'en-US' : 'it-IT')
 
+/** «a, b e c» nella lingua corrente. */
+export const fmtList = (items: string[]): string => new Intl.ListFormat(locale(), { type: 'conjunction' }).format(items)
+
 /** Automatica: italiano se è la prima lingua del sistema, altrimenti inglese. */
 export function pickLang(setting: LangSetting | undefined, system: readonly string[]): Lang {
   if (setting === 'it' || setting === 'en') return setting

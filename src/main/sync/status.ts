@@ -9,10 +9,10 @@ import { isTracked } from '../core/gitIndex'
 import { originText, rewroteThroughLink, skillOrigin } from '../scanner/origin'
 import { findImports } from '../scanner/parsers'
 import { dirHash, fileHash, inspect, isHardlinkOf, itemHash, pointsTo, samePath } from './fsops'
-import { defHash, fromTarget, literalSecrets, mcpFile, openCodeOnly, readClaudeServers, readDef, readEntry, sameEntry, unsupported, viewHash, type McpDef } from './mcp'
-import { isActive, isUserFile, withDefault } from './scope'
+import { defHash, fromTarget, literalSecrets, mcpFile, onlyThere, readClaudeServers, readDef, readEntry, sameEntry, unsupported, viewHash, type McpDef } from './mcp'
+import { isActive, isUserFile, removedWhenOff, withDefault } from './scope'
 import type { StateFile, ItemRecord } from './store'
-import { NOT_A_PROJECT, targetPath, openCodeOnlyText, codexAlternative, tilde, hasTarget, noOpenCode, type Ctx } from './context'
+import { NOT_A_PROJECT, targetPath, onlyThereText, codexAlternative, tilde, hasTarget, noTarget, type Ctx } from './context'
 
 /**
  * Skill dell'archivio che un installatore (o una copia a mano) ha rimesso nei progetti:
@@ -143,12 +143,12 @@ export async function checkMcp(state: StateFile, c: Ctx, name: string, targets: 
   const out: TargetStatus[] = []
   for (const t of targets) {
     if (!hasTarget(c, t)) {
-      notes.push(noOpenCode(name))
+      notes.push(noTarget(name, t))
       continue
     }
     const p = targetPath(c.paths, t, name)
-    if (dflt === 'off' && t === 'mcp-claude') {
-      // Spento di default: Claude lo riceve solo nelle voci dei progetti che lo accendono.
+    if (dflt === 'off' && removedWhenOff(t)) {
+      // Spento di default in un'app senza interruttore: Claude lo riceve solo nelle voci dei progetti che lo accendono.
       const cur = await readEntry(t, p, name).catch(() => undefined)
       if (cur) out.push({ target: t, path: p, state: 'off-default', detail: tr('voce utente da togliere: il server è spento di default', 'user entry to remove: the server is off by default') })
     } else out.push({ target: t, path: p, ...(await classifyMcp(t, p, name, def && withDefault(def, t, dflt), ssotHash, rec)) })
@@ -188,7 +188,7 @@ async function classifyMcp(
   const actual = fromTarget(t, entry)
   const h = viewHash(actual, t)
   if (sameEntry(t, entry, def)) return { state: 'ok' }
-  if (t === 'mcp-opencode' && openCodeOnly(entry)) return { state: 'conflict', detail: openCodeOnlyText() }
+  if (onlyThere(t, entry)) return { state: 'conflict', detail: onlyThereText(t) }
   const trec = rec?.targets[t]
   if (trec && trec.hash === h) return { state: 'outdated', detail: tr("l'archivio è più recente", 'the library is newer') }
   const secrets = literalSecrets(actual)

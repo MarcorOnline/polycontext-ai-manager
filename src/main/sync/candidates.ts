@@ -4,7 +4,8 @@ import { nativeMatcher } from '../core/native'
 import { referenceRoot } from './skillReferences'
 import fsSync, { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { AdoptCandidate, AdoptCopy, McpTargetId, SyncTargetId } from '@shared/types'
+import type { AdoptCandidate, AdoptCopy, McpTargetId, McpToolAppId, SyncTargetId } from '@shared/types'
+import { installerName, isMcpToolApp, isToolTarget, TOOL_TARGETS } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { isDir, normalize, readText } from '../core/fsutil'
 import { isTracked } from '../core/gitIndex'
@@ -12,13 +13,13 @@ import { originText, skillOrigin } from '../scanner/origin'
 import { openCodeConfigFiles } from '../paths/resolver'
 import { parseFrontmatter } from '../scanner/parsers'
 import { dirHash, fileHash, inspect, samePath } from './fsops'
-import { fromTarget, isCodexInternal, literalSecrets, openCodeOnly, readClaudeServers, readCodexServers, readOpenCodeServers, unsupported, viewHash, type McpDef } from './mcp'
+import { fromTarget, hasSse, isCodexInternal, literalSecrets, onlyThere, readClaudeServers, readCodexServers, readOpenCodeServers, readTargetServers, unsupported, viewHash, type McpDef } from './mcp'
 import { isBlueprints } from '@shared/inventorySets'
 import { isUserFile } from './scope'
-import { SKILL_TARGETS, INSTR_TARGETS, MCP_TARGETS, NOT_A_PROJECT, targetPath, openCodeOnlyText, tilde, hasTarget, ctx, type Ctx, type CtxOptions } from './context'
+import { SKILL_TARGETS, INSTR_TARGETS, MCP_TARGETS, NOT_A_PROJECT, targetPath, onlyThereText, tilde, hasTarget, ctx, type Ctx, type CtxOptions } from './context'
 
 const SKIP_SKILL_DIRS = new Set(['synced', '.system', '.trash', '.staging'])
-type McpSourceKind = 'claude' | 'codex' | 'opencode' | 'project' | 'orca' | 'mcpjson'
+type McpSourceKind = 'claude' | 'codex' | McpToolAppId | 'project' | 'orca' | 'mcpjson'
 
 export interface McpSource {
   copy: AdoptCopy
@@ -26,7 +27,7 @@ export interface McpSource {
   kind: McpSourceKind
   /** kind project: la cartella del progetto in ~/.claude.json; kind mcpjson: il progetto del .mcp.json. */
   project?: string
-  /** Voce di OpenCode che non si può portare nell'archivio senza cambiarne il senso (openCodeOnly). */
+  /** Voce di uno strumento aggiuntivo che non si può portare nell'archivio senza cambiarne il senso (onlyThere). */
   lossy?: boolean
 }
 
@@ -71,7 +72,7 @@ export async function computeCandidates(opts: CtxOptions, pick?: { skill: string
     }
   }
   const out: AdoptCandidate[] = []
-  const local = await projectSkillCopies(c, pick)
+  const { copies: local, managed } = await projectSkillCopies(c, pick ? (pick.repo ? [pick.repo] : []) : (await opts.getProjects?.()) ?? [], pick?.skill)
   for (const name of [...new Set([...byName.keys(), ...local.keys()])].sort((a, b) => a.localeCompare(b))) {
     const user = byName.get(name) ?? []
     const here = local.get(name) ?? []
@@ -111,8 +112,6 @@ export async function computeCandidates(opts: CtxOptions, pick?: { skill: string
             `copied into ${inst.length} ${inst.length > 1 ? 'projects' : 'project'}${variants > 1 ? `, ${variants} different versions` : ''}${user.length ? ' and also for the user' : ''}`
           )
         )
-      const origins = [...new Set(installed.map((x) => x.origin).filter(Boolean))]
-      if (origins.length) notes.push(tr(`installata da ${origins.join(', ')}`, `installed by ${origins.join(', ')}`))
       const authored = here.filter((x) => x.authored)
       if (authored.length) {
         const repos = authored.map((x) => path.basename(x.project!)).join(', ')
@@ -134,6 +133,10 @@ export async function computeCandidates(opts: CtxOptions, pick?: { skill: string
           )
         )
       if (!user.length) projects.splice(0, projects.length, ...inst)
+    }
+    for (const [installer, dirs] of managed.get(name) ?? []) {
+      const where = dirs.length > 1 ? tr(`${dirs.length} progetti`, `${dirs.length} projects`) : path.basename(dirs[0])
+      notes.push(tr(`in ${where} la gestisce ${installer}: lì resta com’è`, `managed by ${installer} in ${where}: it stays as it is there`))
     }
     out.push({
       key: `skill:${name}`,
@@ -174,13 +177,19 @@ export async function computeCandidates(opts: CtxOptions, pick?: { skill: string
   return out.filter(item => item.kind === 'skill' || !item.copies.some(x => native(item.kind === 'instructions' ? 'instructions:' + x.realPath : item.key, x.path)))
 }
 
+/** Gli installatori che tengono aggiornata questa skill nei progetti: lì resta, in archivio non va. */
+export async function skillInstallers(c: Ctx, name: string): Promise<string[]> {
+  return [...((await projectSkillCopies(c, (await c.opts.getProjects?.()) ?? [], name)).managed.get(name)?.keys() ?? [])]
+}
+
 /**
  * Skill nelle cartelle dei progetti (.claude/skills, .agents/skills), per nome.
  * Restano fuori la home (lì sono le cartelle utente), l'archivio, le cartelle di backup e i collegamenti all'archivio.
+ * managed: quelle messe da un installatore, che le aggiorna lui e non si adottano (nome → installatore → progetti).
  */
-async function projectSkillCopies(c: Ctx, pick?: { skill: string; repo?: string }): Promise<Map<string, AdoptCopy[]>> {
+async function projectSkillCopies(c: Ctx, projects: string[], only?: string): Promise<{ copies: Map<string, AdoptCopy[]>; managed: Map<string, Map<string, string[]>> }> {
   const out = new Map<string, AdoptCopy[]>()
-  const projects = pick ? (pick.repo ? [pick.repo] : []) : (await c.opts.getProjects?.()) ?? []
+  const managed = new Map<string, Map<string, string[]>>()
   for (const proj of projects) {
     if (samePath(proj, c.paths.home) || isUserFile(c.paths, proj) || NOT_A_PROJECT.test(path.basename(proj))) continue
     const rel = path.relative(c.root, proj)
@@ -194,7 +203,7 @@ async function projectSkillCopies(c: Ctx, pick?: { skill: string; repo?: string 
         continue
       }
       for (const e of ents) {
-        if (pick && e.name !== pick.skill) continue
+        if (only && e.name !== only) continue
         if (e.name.startsWith('.') || SKIP_SKILL_DIRS.has(e.name) || c.manifest.skills[e.name]) continue
         if (!e.isDirectory() && !e.isSymbolicLink()) continue
         const full = path.join(dir, e.name)
@@ -212,8 +221,17 @@ async function projectSkillCopies(c: Ctx, pick?: { skill: string; repo?: string 
         const list = out.get(e.name) ?? []
         // .claude/skills e .agents/skills che puntano alla stessa cartella skills/ del repo: una copia sola.
         if (list.some((x) => samePath(x.realPath, real))) continue
-        const origin = originText(await skillOrigin(full, (await readText(md)) ?? '', proj))
+        const text = (await readText(md)) ?? ''
+        // Con un collegamento per skill il manifest dell'installatore sta accanto alla cartella vera.
+        const origin = originText((await skillOrigin(full, text, proj)) ?? (await skillOrigin(real, text, proj)))
         if (isBlueprints(origin)) continue
+        if (origin) {
+          const by = managed.get(e.name) ?? new Map<string, string[]>()
+          const dirs = by.get(installerName(origin)) ?? []
+          if (!dirs.includes(proj)) dirs.push(proj)
+          managed.set(e.name, by.set(installerName(origin), dirs))
+          continue
+        }
         const tracked = (await isTracked(full)) || (!samePath(real, full) && (await isTracked(real)))
         // Installata: la cartella vera sta in .claude/skills o .agents/skills, oppure è un collegamento. Altrimenti è la sorgente del repo (skills/).
         const authored = !e.isSymbolicLink() && !/[\\/]\.(claude|agents)[\\/]skills$/i.test(path.dirname(real))
@@ -225,7 +243,6 @@ async function projectSkillCopies(c: Ctx, pick?: { skill: string; repo?: string 
           mtime: mtime.toISOString(),
           linked: e.isSymbolicLink(),
           project: proj,
-          ...(origin ? { origin } : {}),
           ...(tracked ? { tracked } : {}),
           ...(authored ? { authored } : {})
         })
@@ -233,7 +250,7 @@ async function projectSkillCopies(c: Ctx, pick?: { skill: string; repo?: string 
       }
     }
   }
-  return out
+  return { copies: out, managed }
 }
 
 /** Tutte le definizioni MCP trovate nelle configurazioni (Orca in sola lettura), per nome. */
@@ -287,8 +304,17 @@ export async function mcpSources(c: Ctx): Promise<Map<string, McpSource[]>> {
       for (const [n, e] of Object.entries(servers ?? {})) {
         if (!samePath(targetPath(c.paths, 'mcp-opencode', n), f)) continue
         const def = fromTarget('mcp-opencode', e)
-        add(n, { copy: copy(f, `mcp.${n}`, m, def, 'mcp-opencode'), def, kind: 'opencode', lossy: openCodeOnly(e) })
+        add(n, { copy: copy(f, `mcp.${n}`, m, def, 'mcp-opencode'), def, kind: 'opencode', lossy: onlyThere('mcp-opencode', e) })
       }
+    }
+  }
+  for (const t of ['mcp-cursor', 'mcp-copilot'] as const) {
+    if (!hasTarget(c, t)) continue
+    const f = targetPath(c.paths, t, '')
+    const m = await mtime(f)
+    for (const [n, e] of Object.entries((await readTargetServers(t, f).catch(() => undefined)) ?? {})) {
+      const def = fromTarget(t, e)
+      add(n, { copy: copy(f, `mcpServers.${n}`, m, def, t), def, kind: TOOL_TARGETS[t], lossy: onlyThere(t, e) })
     }
   }
   // .mcp.json dei progetti (spesso versionati): restano fuori la home, l'archivio, le cartelle di backup
@@ -325,9 +351,9 @@ export async function mcpSources(c: Ctx): Promise<Map<string, McpSource[]>> {
   return byName
 }
 
-/** Le destinazioni proposte per un server: Codex non ha SSE, OpenCode solo se c'è e se il server si traduce fedelmente. */
+/** Le destinazioni proposte per un server: Codex non ha SSE, gli strumenti aggiuntivi solo se ci sono e se il server si traduce fedelmente. */
 export function faithfulTargets(c: Ctx, def: McpDef): McpTargetId[] {
-  return MCP_TARGETS.filter((t) => (t === 'mcp-opencode' ? hasTarget(c, t) && !unsupported(def, t).length : !(t === 'mcp-codex' && def.transport === 'sse')))
+  return MCP_TARGETS.filter((t) => (isToolTarget(t) ? hasTarget(c, t) && !unsupported(def, t).length : hasSse(t) || def.transport !== 'sse'))
 }
 
 async function mcpCandidates(c: Ctx): Promise<AdoptCandidate[]> {
@@ -339,9 +365,9 @@ async function mcpCandidates(c: Ctx): Promise<AdoptCandidate[]> {
     const clean = srcs.filter((s) => !s.lossy && !literalSecrets(s.def).length)
     const first = clean[0] ?? srcs[0]
     const notes: string[] = []
-    // Nessuna voce utente in Claude, Codex o OpenCode: si propone spento di default, acceso solo nei progetti che lo definiscono.
+    // Nessuna voce utente nelle app: si propone spento di default, acceso solo nei progetti che lo definiscono.
     const projects: string[] = []
-    if (!srcs.some((s) => s.kind === 'claude' || s.kind === 'codex' || s.kind === 'opencode'))
+    if (!srcs.some((s) => s.kind === 'claude' || s.kind === 'codex' || isMcpToolApp(s.kind)))
       for (const s of srcs) if (s.project && (await isDir(s.project)) && !projects.some((x) => samePath(x, s.project!))) projects.push(s.project)
     const where = (x: string) => (samePath(x, c.paths.home) ? tr('~ (la home)', '~ (home)') : tilde(x, c.paths.home))
     if (projects.length) {
@@ -378,7 +404,7 @@ async function mcpCandidates(c: Ctx): Promise<AdoptCandidate[]> {
       copies: srcs.map((s) => s.copy),
       identical: new Set(srcs.map((s) => s.copy.hash)).size === 1,
       defaultTargets: faithfulTargets(c, first.def),
-      blocked: clean.length ? undefined : !literalSecrets(first.def).length ? openCodeOnlyText() : tr(`contiene un segreto in chiaro (${literalSecrets(first.def).join(', ')}): spostalo in una variabile d'ambiente, poi riprova`, `contains a plain-text secret (${literalSecrets(first.def).join(', ')}): move it to an environment variable, then try again`),
+      blocked: clean.length ? undefined : !literalSecrets(first.def).length ? onlyThereText(first.copy.target as McpTargetId) : tr(`contiene un segreto in chiaro (${literalSecrets(first.def).join(', ')}): spostalo in una variabile d'ambiente, poi riprova`, `contains a plain-text secret (${literalSecrets(first.def).join(', ')}): move it to an environment variable, then try again`),
       notes,
       ...(projects.length ? { projects } : {})
     })

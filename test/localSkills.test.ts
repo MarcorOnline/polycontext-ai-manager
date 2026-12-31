@@ -4,10 +4,14 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { Settings, SyncPlan } from '../src/shared/types'
+import { installerSkills } from '../src/shared/installers'
+import { inventorySets } from '../src/shared/inventorySets'
+import type { Inventory, Settings, SyncPlan } from '../src/shared/types'
+import { type CopilotSource, copilotTools } from '../src/main/copilot/tools'
 import { isTracked } from '../src/main/core/gitIndex'
 import { DEFAULT_SETTINGS } from '../src/main/core/settings'
 import type { ResolvedPaths } from '../src/main/paths/resolver'
+import { scan } from '../src/main/scanner'
 import { skillOrigin } from '../src/main/scanner/origin'
 import { SyncEngine } from '../src/main/sync/engine'
 import { inspect } from '../src/main/sync/fsops'
@@ -24,7 +28,9 @@ const H = {
   loose: () => path.join(home, 'repos', 'loose'),
   solo: () => path.join(home, 'repos', 'solo'),
   authored: () => path.join(home, 'repos', 'authored'),
-  backup: () => path.join(home, 'repos', 'backup-skill-copie-20261204')
+  backup: () => path.join(home, 'repos', 'backup-skill-copie-20261204'),
+  kitA: () => path.join(home, 'repos', 'kit-a'),
+  kitB: () => path.join(home, 'repos', 'kit-b')
 }
 const ids = (p: SyncPlan) => p.actions.map((a) => a.id)
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, stdio: 'pipe' })
@@ -65,7 +71,7 @@ beforeAll(async () => {
     userData: path.join(home, 'userData'),
     getSettings: () => settings,
     getPaths: async () => paths,
-    getProjects: () => [H.tracked(), H.loose(), H.solo(), H.authored(), H.backup(), home]
+    getProjects: () => [H.tracked(), H.loose(), H.solo(), H.authored(), H.backup(), H.kitA(), H.kitB(), home]
   })
   await engine.init()
 })
@@ -179,6 +185,98 @@ describe('skill locali da portare fuori', () => {
     expect((await inspect(path.join(home, '.claude', 'skills', 'gemella'))).kind).toBe('link')
     for (const r of [H.tracked(), H.loose()]) expect((await inspect(path.join(r, '.claude', 'skills', 'gemella'))).kind).toBe('missing')
     expect(await fs.readFile(path.join(H.root(), 'skills', 'gemella', 'SKILL.md'), 'utf8')).toMatch(/^corpo/m)
+  })
+})
+
+describe('skill di un installatore: restano nei progetti', () => {
+  const same = (a: string[] | undefined, b: string[]) => expect(a?.map((p) => p.toLowerCase()).sort()).toEqual(b.map((p) => p.toLowerCase()).sort())
+  let inv: Inventory
+
+  // Due progetti con le stesse skill versionate in git: speckit-* da spec-kit, le altre dal manifest di acme-kit.
+  beforeAll(async () => {
+    for (const [proj, version] of [[H.kitA(), '1.1.0'], [H.kitB(), '1.2.0']]) {
+      const dir = path.join(proj, '.claude', 'skills')
+      for (const n of ['speckit-piano', 'speckit-prove']) {
+        await fs.mkdir(path.join(dir, n), { recursive: true })
+        await fs.writeFile(path.join(dir, n, 'SKILL.md'), `---\nname: ${n}\ndescription: prova ${n}\nmetadata:\n  author: "github-spec-kit"\n---\ncorpo\n`)
+      }
+      await fs.mkdir(path.join(proj, '.specify'))
+      await fs.writeFile(path.join(proj, '.specify', 'init-options.json'), JSON.stringify({ speckit_version: version }))
+      const files: Record<string, string> = {}
+      for (const n of ['acme-rivedi', 'mista', 'in-due', 'quasi']) {
+        await skill(dir, n)
+        files[`${n}/SKILL.md`] = createHash('sha256').update(await fs.readFile(path.join(dir, n, 'SKILL.md'))).digest('hex')
+      }
+      await fs.writeFile(path.join(dir, '.acme-kit.json'), JSON.stringify({ app: 'acme-kit', version: '2.0.0', files }))
+      git(proj, 'init', '-q')
+      git(proj, 'add', '.')
+      git(proj, 'commit', '-qm', 'skill')
+    }
+    await fs.appendFile(path.join(H.kitB(), '.claude', 'skills', 'acme-rivedi', 'SKILL.md'), 'ritocco\n')
+    // Copie scritte a mano con gli stessi nomi: per l'utente, in due progetti, in uno solo.
+    await skill(path.join(home, '.claude', 'skills'), 'mista', 'scritta a mano')
+    for (const p of [H.loose(), H.solo()]) await skill(path.join(p, '.claude', 'skills'), 'in-due', 'scritta a mano')
+    await skill(path.join(H.solo(), '.claude', 'skills'), 'quasi', 'scritta a mano')
+    // Skill in .agents/skills con il manifest lì, e .claude/skills con un collegamento a ciascuna.
+    for (const p of [H.kitA(), H.kitB()]) {
+      const agents = path.join(p, '.agents', 'skills')
+      await skill(agents, 'collegata')
+      await fs.writeFile(path.join(agents, '.acme-kit.json'), JSON.stringify({ app: 'acme-kit', files: { 'collegata/SKILL.md': 'x' } }))
+      await fs.symlink(path.join(agents, 'collegata'), path.join(p, '.claude', 'skills', 'collegata'), 'junction')
+    }
+    inv = (await scan({ roots: [path.join(home, 'repos')], excludeDirs: [], maxDepth: 2 }, paths)).inventory
+  })
+
+  it('non sono candidate, nemmeno versionate in git o ritoccate, e si vedono come gestite', async () => {
+    const keys = (await engine.candidates()).map((c) => c.key)
+    for (const n of ['speckit-piano', 'speckit-prove', 'acme-rivedi', 'collegata']) expect(keys).not.toContain(`skill:${n}`)
+    const list = installerSkills(inv)
+    expect(list.map((x) => [x.installer, x.skills])).toEqual([
+      ['acme-kit', ['acme-rivedi', 'collegata', 'in-due', 'mista', 'quasi']],
+      ['spec-kit', ['speckit-piano', 'speckit-prove']]
+    ])
+    for (const x of list) same(x.projects, [H.kitA(), H.kitB()])
+    // Quelle già in archivio seguono le regole di sempre; un server MCP con lo stesso nome non c'entra.
+    const library = [{ kind: 'skill' as const, name: 'speckit-piano' }, { kind: 'mcp' as const, name: 'speckit-prove' }]
+    expect(installerSkills(inv, library)[1].skills).toEqual(['speckit-prove'])
+  })
+
+  it('accanto a una copia dell’utente si propone solo quella', async () => {
+    const c = (await sourceOf('skill:mista'))!
+    expect(c.copies.map((x) => x.target)).toEqual(['claude'])
+    expect(c.projects).toBeUndefined()
+    expect(c.notes).toEqual(['in 2 progetti la gestisce acme-kit: lì resta com’è'])
+    const plan = await engine.planAdopt([{ key: c.key, sourcePath: c.copies[0].realPath, targets: ['claude'] }])
+    expect(plan.actions.map((a) => a.op).sort()).toEqual(['adopt', 'replace'])
+    expect(plan.actions.some((a) => a.path.toLowerCase().includes('kit-'))).toBe(false)
+  })
+
+  it('per le copie scritte a mano nei progetti valgono le regole di sempre', async () => {
+    const c = (await sourceOf('skill:in-due'))!
+    same(c.projects, [H.loose(), H.solo()])
+    same(c.copies.map((x) => x.project!), [H.loose(), H.solo()])
+    expect(c.identical).toBe(true)
+    expect(c.notes!.join('\n')).toMatch(/copiata in 2 progetti\n[\s\S]*in 2 progetti la gestisce acme-kit/)
+    expect(await sourceOf('skill:quasi')).toBeUndefined() // a mano in un progetto solo
+  })
+
+  it('chieste per chiave o dalla vista Agenti si rifiutano con il motivo', async () => {
+    const dir = path.join(H.kitA(), '.claude', 'skills', 'speckit-piano')
+    const plan = await engine.planAdopt([{ key: 'skill:speckit-piano', sourcePath: dir, targets: ['claude'] }])
+    expect(plan.actions).toEqual([])
+    expect(plan.warnings).toEqual(['skill:speckit-piano: nei progetti la gestisce e la aggiorna spec-kit, quindi non va in archivio'])
+    const repo = inv.projects.find((p) => p.path.toLowerCase() === H.kitA().toLowerCase())!.path
+    const { columns } = inventorySets(inv, new Map(), await engine.getStatus(), repo)
+    const pack = columns.find((c) => c.app === 'claude')!.packages.find((p) => p.name === 'speckit-piano')!
+    expect(pack.reason).toBe('Gestita da spec-kit nel progetto: la aggiorna lui.')
+    await expect(engine.planShare(inv, 'claude', pack.entries[0].inst.id, repo)).rejects.toThrow(/Gestita da spec-kit/)
+    expect((await inspect(dir)).kind).toBe('dir')
+  })
+
+  it('il copilota le vede a parte, fuori dal conto dei candidati', async () => {
+    const src = { inventory: () => inv, adoptCandidates: () => engine.candidates(), syncStatus: () => engine.getStatus() } as unknown as CopilotSource
+    const r = (await copilotTools(src).find((t) => t.name === 'candidati_adozione')!.run({ chiave: 'skill:speckit-piano' })) as Record<string, unknown>
+    expect(r).toMatchObject({ totale: 0, candidati: [], gestiteDaInstallatori: [{ installatore: 'spec-kit', skill: ['speckit-piano'], progetti: 2 }] })
   })
 })
 

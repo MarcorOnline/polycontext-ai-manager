@@ -36,7 +36,8 @@ import { ConfigPathError, configRoots, readConfig, type ConfigScope } from '../s
 import { DocEditError } from '../sync/docEdit'
 import { isProbeEngine, presentApps, PROBE_ENGINES, USAGE_DAYS, type EditOp } from '@shared/types'
 import { entityWeight, historySince, inProject, isLoaded, shadowText, mcpUseCounts, mcpWeight, measuredStart, usageName } from '@shared/budget'
-import { shareRoute } from '@shared/inventorySets'
+import { installerSkills } from '@shared/installers'
+import { pluginOf, shareRoute } from '@shared/inventorySets'
 import { BUILTIN_KEEP, keepMatcher } from '@shared/keep'
 import { projectKey, skillMatrix } from '@shared/skillProbe'
 import { validSkillName } from '../usage/skillListings'
@@ -121,7 +122,7 @@ export class WithImages {
 export const FILE_LIMIT = 20_000
 
 const KINDS = ['skill', 'mcp', 'instructions', 'plugin'] as const
-const TARGETS = ['claude', 'agents', 'codex', 'codex-agents', 'claude-md', 'mcp-claude', 'mcp-codex', 'mcp-opencode'] as const
+const TARGETS = ['claude', 'agents', 'codex', 'codex-agents', 'claude-md', 'mcp-claude', 'mcp-codex', 'mcp-opencode', 'mcp-cursor', 'mcp-copilot'] as const
 
 const list = z.array(z.string().min(1)).min(1).max(40)
 const WHEN = z
@@ -436,7 +437,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
         "Elenca skill, server MCP (e connettori di claude.ai), istruzioni e plugin rilevati, con stato (ok, collegato, duplicato, divergente), app che li vedono, livello (macchina, utente, progetto) e peso in token. Filtri facoltativi; 'progetto' tiene solo gli elementi che stanno dentro quel progetto (per ciò che è acceso in un repo usa interruttori_progetto).",
       input: {
         tipo: z.enum(KINDS).optional(),
-        app: z.enum(APPS).optional().describe('claude, codex, orca-claude, orca-codex; opencode, cursor, copilot, antigravity se installati (in sola lettura, tranne i server MCP dell\'archivio in OpenCode)'),
+        app: z.enum(APPS).optional().describe('claude, codex, orca-claude, orca-codex; opencode, cursor, copilot, antigravity se installati (in sola lettura, tranne i server MCP dell\'archivio in OpenCode, Cursor e Copilot)'),
         progetto: z.string().optional().describe('percorso di un progetto, come in panoramica'),
         stato: z.enum(['ok', 'linked', 'duplicate', 'divergent']).optional().describe('duplicate e divergent senza le segnalazioni che l’utente ha scelto di ignorare'),
         ignorati: z.boolean().optional().describe('solo le segnalazioni ignorate dall’utente, con motivo e data'),
@@ -705,7 +706,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'suggerimenti',
       description:
-        "I suggerimenti che PolyContext calcola già senza agente: per progetto (accendere o spegnere elementi secondo rules.yaml e l'uso) e per l'utente (elementi mai usati in nessun repo), con il motivo, l'effetto stimato sui token e le modifiche che servirebbero. Contiene anche le regole attive ed eventuali errori in rules.yaml.",
+        "I suggerimenti che PolyContext calcola già senza agente: per progetto (accendere o spegnere elementi secondo rules.yaml e l'uso) e per l'utente (elementi mai usati in nessun repo), con il motivo, l'effetto stimato sui token e le modifiche che servirebbero. allineamenti: plugin accesi in Claude e non in Codex, o viceversa, che l'altro agente può installare, con cosa caricherebbe e quanti token pesa (mirrored: le sue skill oggi in mirroring; ignored: l'utente ha scelto di lasciarlo così, non riproporlo). Contiene anche le regole attive ed eventuali errori in rules.yaml.",
       input: { progetto: z.string().optional().describe('percorso di un progetto: solo i suoi suggerimenti') },
       async run(a) {
         const r = await src.suggestions()
@@ -719,7 +720,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
           calcolati: r.computedAt,
           regole: r.rules,
           perProgetto: Object.fromEntries(Object.entries(byRepo).map(([k, v]) => [k, slim(v)])),
-          ...(project ? {} : { perUtente: slim(r.user) }),
+          ...(project ? {} : { perUtente: slim(r.user), allineamenti: r.align }),
           bloccati: r.stuck
         }
       }
@@ -801,7 +802,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'candidati_adozione',
       description:
-        "Gli elementi che PolyContext potrebbe portare nell'archivio: skill, istruzioni e server MCP presenti in più posti o solo nei progetti, con le copie, se sono identiche, le destinazioni proposte e i motivi di blocco. Senza argomenti esclude quelli che l'utente ha scelto di ignorare e dà solo il numero di copie: con 'chiave' anche le copie, una per una.",
+        "Gli elementi che PolyContext potrebbe portare nell'archivio: skill, istruzioni e server MCP presenti in più posti o solo nei progetti, con le copie, se sono identiche, le destinazioni proposte e i motivi di blocco. gestiteDaInstallatori elenca a parte le skill di progetto che aggiorna il loro installatore (es. spec-kit): restano nei progetti, non proporre di portarle in archivio. Senza argomenti esclude quelli che l'utente ha scelto di ignorare e dà solo il numero di copie: con 'chiave' anche le copie, una per una.",
       input: {
         tipo: z.enum(['skill', 'instructions', 'mcp']).optional(),
         chiave: z.string().optional().describe('un solo candidato, es. skill:pdf'),
@@ -811,9 +812,14 @@ function baseTools(src: CopilotSource): CopilotTool[] {
         const list = (await src.adoptCandidates()).filter(
           (c) => (a.ignorati === true || !c.ignored || c.key === a.chiave) && (!a.tipo || c.kind === a.tipo) && (!a.chiave || c.key === a.chiave)
         )
+        const inv = src.inventory()
+        const managed = (!inv || (a.tipo && a.tipo !== 'skill') ? [] : installerSkills(inv, (await src.syncStatus()).items))
+          .map((x) => ({ installatore: x.installer, skill: x.skills.filter((n) => !a.chiave || a.chiave === `skill:${n}`), progetti: x.projects.length }))
+          .filter((x) => x.skill.length)
         return {
           totale: list.length,
           nativi: nativeItems(src).filter(e => (!a.chiave || e.chiave === a.chiave) && (!a.tipo || e.chiave.startsWith(a.tipo + ':'))),
+          ...(managed.length ? { gestiteDaInstallatori: managed } : {}),
           candidati: list.map((c) => ({
             chiave: c.key,
             identiche: c.identical,
@@ -828,7 +834,6 @@ function baseTools(src: CopilotSource): CopilotTool[] {
               ...(x.label ? { dove: x.label } : {}),
               hash: x.hash.slice(0, 12),
               modificata: x.mtime,
-              ...(x.origin ? { installatoDa: x.origin } : {}),
               ...(x.tracked ? { inGit: true } : {}),
               ...(x.authored ? { sorgenteDelRepo: true } : {})
             }))
@@ -854,7 +859,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'proponi_interruttori',
       description:
-        "Prepara un piano per accendere o spegnere elementi: in un progetto (eccezione del repo) o come default per tutti. Vale per gli elementi gestiti dall'archivio (skill:, mcp:) e per plugin e skill fuori dall'archivio. Per i server MCP OpenCode segue solo il default, non le eccezioni dei progetti. Come il pulsante Applica della vista Progetti. Il piano compare nella chat in anteprima e lo applica l'utente.",
+        "Prepara un piano per accendere o spegnere elementi: in un progetto (eccezione del repo) o come default per tutti. Vale per gli elementi gestiti dall'archivio (skill:, mcp:) e per plugin e skill fuori dall'archivio. Per i server MCP OpenCode, Cursor e Copilot seguono solo il default, non le eccezioni dei progetti. Come il pulsante Applica della vista Progetti. Il piano compare nella chat in anteprima e lo applica l'utente.",
       input: {
         ...planFields,
         modifiche: z
@@ -922,7 +927,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'proponi_mirroring',
       description:
-        "Prepara un piano per portare nell'archivio in mirroring skill distribuite da claude.ai o da un plugin (Claude o Codex), come trascinarle nell'archivio nella vista Agenti. L'originale resta dov'è: in archivio va un riferimento, che PolyContext rigenera da solo quando l'originale cambia, e la skill arriva agli altri agenti. Da Claude: Codex, Orca · Codex, OpenCode, Cursor, Copilot e Antigravity. Da Codex: Claude, Orca · Claude, OpenCode e Cursor. Hook e server MCP del plugin restano fuori. Con progetto, solo per skill attive soltanto lì. Per toglierle usa proponi_fine_gestione. Per i file locali usa proponi_adozione. Lo applica sempre l'utente.",
+        "Prepara un piano per portare nell'archivio in mirroring skill distribuite da claude.ai o da un plugin (Claude o Codex), come trascinarle nell'archivio nella vista Agenti. L'originale resta dov'è: in archivio va un riferimento, che PolyContext rigenera da solo quando l'originale cambia, e la skill arriva agli altri agenti. Da Claude: Codex, Orca · Codex, OpenCode, Cursor, Copilot e Antigravity. Da Codex: Claude, Orca · Claude, OpenCode e Cursor. Hook e server MCP del plugin restano fuori. Con progetto, solo per skill attive soltanto lì. Per toglierle usa proponi_fine_gestione. Per i file locali usa proponi_adozione; per un plugin che l'altro agente può installare, proponi_plugin. Lo applica sempre l'utente.",
       input: {
         ...planFields,
         da: z.enum(['claude', 'codex']).describe("l'agente che ha già le skill"),
@@ -939,6 +944,8 @@ function baseTools(src: CopilotSource): CopilotTool[] {
             const loc = locs.get(i.locationId)
             return i.kind === 'skill' && i.name.toLowerCase() === n.toLowerCase() && isLoaded(i) && (!i.native || i.synced) && shareRoute(i) === 'mirror' && loc?.consumers.includes(app) && (!loc.project || loc.project === repo)
           })
+          const native = !found && inv.instances.find((i) => i.kind === 'skill' && i.name.toLowerCase() === n.toLowerCase() && shareRoute(i) === 'install' && locs.get(i.locationId)?.consumers.includes(app))
+          if (native) throw new ToolError(tr(`"${n}" fa parte di ${pluginOf(native)}, che ogni agente può installare per conto suo: usa proponi_plugin.`, `"${n}" is part of ${pluginOf(native)}, which each agent can install on its own: use proponi_plugin.`))
           if (!found) throw new ToolError(tr(`"${n}" non è una skill di claude.ai o di un plugin attiva in ${app}: controlla con elenca_elementi.`, `"${n}" is not an active claude.ai or plugin skill in ${app}: check with elenca_elementi.`))
           return found.id
         })
@@ -946,13 +953,22 @@ function baseTools(src: CopilotSource): CopilotTool[] {
       }
     },
     {
+      name: 'proponi_plugin',
+      description:
+        "Prepara il piano per avere un plugin sia in Claude sia in Codex: dove manca lo installa dal marketplace già registrato nell'altro agente, e in archivio va solo la voce. L'anteprima dice origine, skill, hook, server MCP, token in più e comandi esatti; dopo l'installazione verificata toglie il mirroring e le copie doppie. Vale per il plugin intero, per l'utente (non per un progetto). Se c'è già in tutti e due registra solo la voce. Porta codice di terzi e avvia un comando: lo applica sempre e solo l'utente, e gli hook in Codex vanno poi approvati da lui con /hooks. Non vale per i plugin di claude.ai (proponi_mirroring) né per quelli inclusi nelle app. Gli id sono in suggerimenti › allineamenti o in elenca_elementi con tipo plugin.",
+      input: { ...planFields, plugin: z.string().min(3).max(200).describe('id del plugin, <nome>@<marketplace>') },
+      async run(a) {
+        return planReply(await propose(a, { kind: 'plugin', id: String(a.plugin).replace(/^plugin:/, '') }))
+      }
+    },
+    {
       name: 'proponi_destinazione',
       description:
-        "Prepara un piano per aggiungere o togliere un'app a un elemento già nell'archivio, come il cerchio della vista Elementi: skill verso claude o codex, server MCP verso claude, codex o opencode (file utente di OpenCode). Se nell'app c'è già una voce diversa il piano si rifiuta: va confrontata in Elementi → Archivio e backup. OpenCode segue solo il valore generale, senza eccezioni per progetto. Lo applica sempre l'utente.",
+        "Prepara un piano per aggiungere o togliere un'app a un elemento già nell'archivio, come il cerchio della vista Elementi: skill verso claude o codex, server MCP verso claude, codex, opencode, cursor o copilot (il file utente dello strumento, se è installato). Se nell'app c'è già una voce diversa il piano si rifiuta: va confrontata in Elementi → Archivio e backup. OpenCode, Cursor e Copilot seguono solo il valore generale, senza eccezioni per progetto. Lo applica sempre l'utente.",
       input: {
         ...planFields,
         chiave: z.string().describe('skill:<nome> o mcp:<nome> di un elemento gestito, come in stato_sincronizzazione'),
-        app: z.enum(['claude', 'codex', 'opencode']),
+        app: z.enum(['claude', 'codex', 'opencode', 'cursor', 'copilot']),
         aggiungi: z.boolean().describe("true aggiunge l'app, false la toglie")
       },
       async run(a) {
@@ -971,7 +987,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'proponi_rimozione',
       description:
-        "Prepara un piano per togliere server MCP dell'archivio da tutte le app: il file dell'archivio e le eccezioni per repo, le voci utente in ~/.claude.json, ~/.codex/config.toml e nella configurazione di OpenCode, le voci per progetto in ~/.claude.json e le eccezioni nei .codex/config.toml dei repo, tutto con il backup. Solo server MCP gestiti (chiavi mcp:<nome> di stato_sincronizzazione). Le copie nei profili di Orca e le definizioni locali diverse dall'archivio restano: il piano lo dice negli avvisi. Per smettere di sincronizzarlo lasciandolo nelle app usa proponi_fine_gestione; per non caricarlo in un repo basta spegnerlo (proponi_interruttori).",
+        "Prepara un piano per togliere server MCP dell'archivio da tutte le app: il file dell'archivio e le eccezioni per repo, le voci utente in ~/.claude.json, ~/.codex/config.toml e nei file di OpenCode, Cursor e Copilot, le voci per progetto in ~/.claude.json e le eccezioni nei .codex/config.toml dei repo, tutto con il backup. Solo server MCP gestiti (chiavi mcp:<nome> di stato_sincronizzazione). Le copie nei profili di Orca e le definizioni locali diverse dall'archivio restano: il piano lo dice negli avvisi. Per smettere di sincronizzarlo lasciandolo nelle app usa proponi_fine_gestione; per non caricarlo in un repo basta spegnerlo (proponi_interruttori).",
       input: { ...planFields, chiavi: z.array(z.string()).min(1).max(20).describe('chiavi mcp:<nome> di server gestiti, come in stato_sincronizzazione') },
       async run(a) {
         return planReply(await propose(a, { kind: 'remove', keys: a.chiavi as string[] }))

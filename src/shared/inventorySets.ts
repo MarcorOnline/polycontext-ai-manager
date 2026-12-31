@@ -1,14 +1,16 @@
 import { appBudget, instMap, locMap, type AppBudget, type ProfileMap } from './budget'
-import { tr } from './i18n'
-import { APP_LABELS, isToolApp, presentApps, type AppId, type Instance, type Inventory, type ManagedItemStatus, type SyncStatus } from './types'
+import { fmtList, tr } from './i18n'
+import { APP_LABELS, installerName, isToolApp, presentApps, TARGET_APP_NAMES, type AppId, type Instance, type Inventory, type ManagedItemStatus, type ManagedPluginStatus, type SyncStatus } from './types'
 
 type Entry = AppBudget['items'][number]
 export interface Package {
   key: string
   name: string
-  kind: 'skill' | 'mcp' | 'instructions'
+  kind: 'skill' | 'mcp' | 'instructions' | 'plugin'
   entries: (Entry & { app: AppId })[]
   managed?: ManagedItemStatus
+  /** Plugin installato da ogni agente: entries sono le skill e i server che porta in ognuno, o il plugin stesso se ha solo hook. */
+  plugin?: ManagedPluginStatus
   native?: boolean
   shadow?: boolean
   differs?: boolean
@@ -17,8 +19,12 @@ export interface Package {
   route?: ShareRoute
 }
 
-/** Come si porta in archivio: spostando i file, con un riferimento all'originale, o con un collegamento nel solo progetto. */
-export type ShareRoute = 'move' | 'mirror' | 'project'
+/**
+ * Come una capacità arriva agli altri agenti, scelta solo qui (shareRoute), nell'ordine:
+ * project: skill di team, con un collegamento nel solo progetto; install: il suo plugin esiste anche per l'altro agente, che lo
+ * installa dal marketplace; mirror: in archivio va un riferimento all'originale; move: file locali, che passano all'archivio.
+ */
+export type ShareRoute = 'project' | 'install' | 'mirror' | 'move'
 
 export const isBlueprints = (origin?: string) => /^(?:[\w.-]+-)?blueprints(?: |,|$)/i.test(origin ?? '')
 
@@ -26,7 +32,32 @@ export const isBlueprints = (origin?: string) => /^(?:[\w.-]+-)?blueprints(?: |,
 export const shareSource = (i: Instance): string | undefined =>
   i.kind === 'skill' && !isBlueprints(i.origin) && (i.source?.startsWith('plugin:') || (i.source === 'claude.ai' && i.synced)) ? i.source : undefined
 
-export const shareRoute = (i: Instance): ShareRoute => (isBlueprints(i.origin) ? 'project' : shareSource(i) ? 'mirror' : 'move')
+/** Un plugin su ogni agente, oppure dove manca o è spento. */
+export function pluginText({ state, agents }: ManagedPluginStatus): string {
+  const names = (f: (a: ManagedPluginStatus['agents'][number]) => boolean) => fmtList(agents.filter(f).map((a) => TARGET_APP_NAMES[a.app]))
+  if (state === 'missing') return tr(`Su ogni agente, ma manca in ${names((a) => !a.installed)}`, `On every agent, but missing in ${names((a) => !a.installed)}`)
+  if (state === 'off') return tr(`Su ogni agente, ma spento in ${names((a) => !a.enabled)}`, `On every agent, but off in ${names((a) => !a.enabled)}`)
+  return tr('Installato su ogni agente', 'Installed on every agent')
+}
+
+/** La tecnica di un elemento dell'archivio, in parole semplici. */
+export const techniqueText = (p: Package): string =>
+  p.plugin ? pluginText(p.plugin)
+    : p.managed?.mirror ? tr(`In mirroring da ${TARGET_APP_NAMES[p.managed.mirror.from]}`, `Mirrored from ${TARGET_APP_NAMES[p.managed.mirror.from]}`)
+      : p.managed ? tr('Custodito da Poly', 'Kept by Poly') : tr('Collegata solo in questo progetto', 'Linked in this project only')
+
+/** I plugin che arrivano con le app: non si condividono e non si propongono. */
+export const bundledPlugin = (id: string): boolean => /@(openai-bundled|openai-primary-runtime)$/.test(id)
+
+/** L'id del plugin di cui fa parte, o che è. */
+export const pluginOf = (i: Pick<Instance, 'kind' | 'name' | 'source'>): string | undefined =>
+  i.kind === 'plugin' ? i.name : i.source?.startsWith('plugin:') ? i.source.slice(7) : undefined
+
+export const shareRoute = (i: Instance): ShareRoute =>
+  isBlueprints(i.origin) ? 'project' : pluginOf(i) && i.support && i.support.status !== 'absent' ? 'install' : shareSource(i) ? 'mirror' : 'move'
+
+/** Un nome di skill che tutti gli agenti accettano, e che va bene anche come cartella su Windows. */
+export const validSkillName = (name: string) => /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(name) && !/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name)
 
 /** Chi ha installato un pacchetto: il plugin, claude.ai o l'organizzazione. Senza, sono file locali. */
 export function installedFrom(i?: Instance): string | undefined {
@@ -39,9 +70,14 @@ export function adoptionBlock({ inst, loc }: Entry, app: AppId, repo?: string) {
   if (inst.source === 'poly-reference') return tr('Riferimento di Poly alla skill originale.', 'Poly reference to the original skill.')
   const route = shareRoute(inst)
   if (route !== 'move' && app !== 'claude' && app !== 'codex') return tr('Sorgente in sola lettura.', 'Read-only source.')
+  const plugin = pluginOf(inst)
+  if (plugin && bundledPlugin(plugin)) return tr('Fa parte dell’app: non si condivide.', 'It is part of the app: it is not shared.')
+  if (route === 'install') return undefined
   if (route === 'project') return repo ? undefined : tr('Per condividerla seleziona il progetto che la contiene.', 'To share it, select the project that contains it.')
   if (inst.native && !inst.synced) return tr('Elemento nativo', 'Native item')
-  if (route === 'mirror') return loc.readonly || inst.linked ? tr('Sorgente in sola lettura.', 'Read-only source.') : undefined
+  if (route === 'mirror') return loc.readonly || inst.linked ? tr('Sorgente in sola lettura.', 'Read-only source.')
+    : validSkillName(inst.name) ? undefined : tr('Il nome della skill ha caratteri che gli altri agenti non accettano.', 'The skill name has characters that other agents do not accept.')
+  if (inst.kind === 'skill' && inst.origin) return tr(`Gestita da ${installerName(inst.origin)} nel progetto: la aggiorna lui.`, `Managed by ${installerName(inst.origin)} in the project, which updates it.`)
   if (inst.kind === 'instructions') return loc.level === 'user' && !loc.readonly && (app === 'claude' || app === 'codex')
     ? tr('Puoi confrontare e centralizzare le istruzioni globali in Elementi → Archivio e backup.', 'Compare and centralize global instructions in Items → Library and backups.')
     : tr('File di istruzioni in sola lettura.', 'Read-only instruction file.')
@@ -95,6 +131,12 @@ export function inventorySets(inv: Inventory, profiles: ProfileMap, status: Sync
   const personalKeys = new Set<string>()
   const hashes = new Map<string, Set<string>>()
   const nameKey = (kind: string, name: string) => kind + ':' + name.toLowerCase()
+  const plugins = new Map<string, Package>()
+  for (const plugin of status.plugins ?? []) {
+    const p: Package = { key: plugin.key, kind: 'plugin', name: plugin.name, plugin, entries: [] }
+    library.push(p)
+    plugins.set(plugin.id, p)
+  }
   for (const managed of status.items) {
     const { key, kind, name } = managed
     const p: Package = { key, kind, name, managed, entries: [] }
@@ -145,7 +187,12 @@ export function inventorySets(inv: Inventory, profiles: ProfileMap, status: Sync
     for (const entry of budget.items) {
       const { inst, loc } = entry
       const { kind, name } = inst
-      if (kind === 'plugin') continue
+      const plugin = plugins.get(pluginOf(inst) ?? '')
+      if (plugin) {
+        plugin.entries.push({ ...entry, app })
+        active.add(plugin.key)
+        continue
+      }
       // Local and user files often share a name by design. Only a verified target
       // or a link to the source belongs in Poly. Keep project wrappers visible.
       if (kind === 'instructions') {
@@ -183,19 +230,28 @@ export function inventorySets(inv: Inventory, profiles: ProfileMap, status: Sync
       if (!owner && !inst.source?.startsWith('plugin:') && (app === 'orca-claude' || app === 'orca-codex'))
         for (const p of library) if (nameKey(p.kind, p.name) === id) viaOrca.add(p.key)
       if (!owner || inst.native) {
-        const reason = adoptionBlock(entry, app, repo) ?? (names.has(id)
+        const route = shareRoute(inst)
+        // Con il plugin intero un nome già in archivio non lo blocca: lo dice l'anteprima.
+        const reason = adoptionBlock(entry, app, repo) ?? (route !== 'install' && names.has(id)
           ? tr('Poly ha già un pacchetto con questo nome. Confronta le copie in Elementi → Archivio e backup.', 'A package in Poly has this name. Review the copies in Items → Library and backups.') : undefined)
-        const route = kind === 'skill' ? shareRoute(inst) : undefined
         const twin = route === 'mirror' && (app === 'claude' || app === 'codex') && taken[app].has(name.toLowerCase())
           ? tr(`${app === 'claude' ? 'Codex' : 'Claude'} ha già una skill con questo nome.`, `${app === 'claude' ? 'Codex' : 'Claude'} already has a skill with this name.`) : undefined
         packages.push({ key: app + ':' + inst.id, kind, name, entries: [{ ...entry, app }], reason: reason ?? twin, route })
       }
     }
+    const locs = locMap(inv)
+    for (const [id, p] of plugins) {
+      if (inv.instances.some(i => i.source === 'plugin:' + id)) continue
+      const inst = inv.instances.find(i => i.kind === 'plugin' && i.name === id && i.enabled && locs.get(i.locationId)?.consumers.includes(app))
+      if (!inst) continue
+      p.entries.push({ inst, loc: locs.get(inst.locationId)!, app })
+      active.add(p.key)
+    }
     return { app, packages: packages.sort(byName), active, viaOrca, budget }
   })
   for (const p of [...library, ...columns.flatMap(c => c.packages)]) {
     const key = nameKey(p.kind, p.name)
-    if (p.managed?.mirror || p.key.startsWith('reference:')) continue
+    if (p.managed?.mirror || p.plugin || p.key.startsWith('reference:')) continue
     p.native = !!p.entries.length && p.entries.every(e => e.inst.native)
     p.shadow = nativeKeys.has(key) && personalKeys.has(key)
     p.differs = (!p.native || p.shadow) && (hashes.get(key)?.size ?? 0) > 1

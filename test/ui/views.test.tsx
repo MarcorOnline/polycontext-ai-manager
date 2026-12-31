@@ -102,8 +102,8 @@ describe.each(['it', 'en'] as Lang[])('viste in %s', (lang) => {
     expect(text(note('orca-codex')).trim()).toBe(['Da Poly · 0 collegati su 2', 'From Poly · 0 of 2 linked'][n])
     await click(note('orca-claude'))
     const library = text(document.querySelector('#inv-library')!)
-    expect(library).toContain(['appuntiTramite Orca', 'appuntiVia Orca'][n])
-    expect(library).toContain(['altroNon attivo', 'altroInactive'][n])
+    expect(library).toContain(['appuntiCustodito da PolyTramite Orca', 'appuntiKept by PolyVia Orca'][n])
+    expect(library).toContain(['altroCustodito da PolyNon attivo', 'altroKept by PolyInactive'][n])
   })
 
   it('aprire l’app non scarica, non installa e non applica niente', async () => {

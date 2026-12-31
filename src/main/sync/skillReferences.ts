@@ -5,7 +5,7 @@ import { parse as parseYaml } from 'yaml'
 import { promises as fs } from 'node:fs'
 import { tr } from '@shared/i18n'
 import { appBudget, claudePluginState, claudePluginStates, shadowText } from '@shared/budget'
-import { isBlueprints } from '@shared/inventorySets'
+import { isBlueprints, validSkillName } from '@shared/inventorySets'
 import { skillMatrix } from '@shared/skillProbe'
 import type { BridgeTarget, Instance, Location, McpProfileResult, PlanItemInfo, SkillProbeResult } from '@shared/types'
 import { exists, listDirs, readJson, readText, sha256 } from '../core/fsutil'
@@ -31,7 +31,6 @@ export interface Reference {
   next?: { source: string; hash: string; label: string; text: string; dir: string; recommended: boolean }
 }
 
-export const valid = (name: string) => /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(name) && !/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name)
 const inside = (root: string, file: string) => {
   const rel = path.relative(root, file)
   return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel)
@@ -192,7 +191,7 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     const k = key(inst.name)
     if (loc.level === 'project') locals.add(k)
     if (loc.readonly || inst.linked || inst.source === 'system' || (inst.native && !inst.synced && !bp(inst)) || (inst.source === 'claude.ai' && !inst.synced)) continue
-    if (!valid(inst.name) || (loc.consumers.includes('codex') && disabled(k, inst.path))) continue
+    if (!validSkillName(inst.name) || (loc.consumers.includes('codex') && disabled(k, inst.path))) continue
     const group = groups.get(k) ?? []
     group.push(inst)
     groups.set(k, group)
@@ -212,7 +211,7 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
     const candidates = locals.has(k) ? group.filter(i => locs.get(i.locationId)?.level === 'project') : group
     const s = candidates[0]
     const name = old ? path.basename(old) : group[0]?.name
-    if (!name || !valid(name)) continue
+    if (!name || !validSkillName(name)) continue
     if (sourceIds) {
       const match = remove ? inv.instances.find(i => i.path === old)?.referenceTo : s?.id
       if (!match || !sourceIds.includes(match) || (!remove && old)) {
@@ -313,7 +312,7 @@ export async function references(paths: ResolvedPaths, data: string, repo: strin
 
 function targetApp(repo: string, target: string) {
   const app = targets.find(a => samePath(path.dirname(target), skills(repo, a)))
-  if (!app || !valid(path.basename(target))) throw new Error(tr('Percorso di destinazione non valido.', 'Invalid target path.'))
+  if (!app || !validSkillName(path.basename(target))) throw new Error(tr('Percorso di destinazione non valido.', 'Invalid target path.'))
   return app
 }
 

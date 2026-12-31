@@ -2,7 +2,7 @@
   {
     "repo": "microsoft/TokenEconomizer",
     "reviewed": {
-      "date": "2026-12-25",
+      "date": "2026-12-31",
       "commit": "7cdeb264383e9600445b1d86a6d5a4304a540ead",
       "release": "v0.1.0"
     },
@@ -72,13 +72,13 @@
   {
     "repo": "stablyai/orca",
     "reviewed": {
-      "date": "2026-12-30",
-      "commit": "57e7b94d19a9082842ebb55cf8b352cdd977a525"
+      "date": "2026-12-31",
+      "commit": "f262a79a86c0efb9df44557207d90820134e6144"
     },
     "watch": [
       {
         "path": "src/main/claude-accounts/profiles/setup/claude-profile-state.ts",
-        "sha": "a6f0acda89d58c26e919fd17e21ea2ca63194104",
+        "sha": "9318a595b4ce0c5f2d26d7b6ef1c170dcb4e5d57",
         "taken": true,
         "why": "Non un'idea ma un comportamento da cui dipendiamo: quali server di ~/.claude.json Orca copia nei profili Claude, e che quelli utente non li toglie.",
         "ours": [
@@ -89,7 +89,7 @@
       },
       {
         "path": "src/main/claude-accounts/profiles/setup/claude-profile-copied-servers.ts",
-        "sha": "85e66fa4f189b0cc7947b672693c35d377490a94",
+        "sha": "d7214bbf0eb652edf5447b3e8db45909c8063d05",
         "taken": true,
         "why": "Le impronte con cui Orca riconosce e toglie le copie dei server di progetto.",
         "ours": [
@@ -129,6 +129,16 @@
           "src/main/sync/orcaMcp.ts",
           "test/orcaSim.ts",
           "docs/INTERRUTTORI.md (Orca e i server MCP)"
+        ]
+      },
+      {
+        "path": "src/shared/worktree/creation/create-preparation.ts",
+        "sha": "0ca9cf837c3d4aea0f431b209aeffa67960d7190",
+        "taken": true,
+        "why": "Il nome della cartella in cui Orca prepara i worktree prima di spostarli: lì PolyContext non scrive.",
+        "ours": [
+          "src/main/sync/repo.ts",
+          "docs/INTERRUTTORI.md (worktree in .orca-preparing)"
         ]
       }
     ]

@@ -8,7 +8,8 @@ import { appBudget, installedHere, isClaudeLocal, pluginNameOf, pluginOffReason,
 import { tr } from '@shared/i18n'
 import { Collector } from './collector'
 import { projectInstalls, scanCursorPlugins, type PluginEntry } from './cursorPlugins'
-import { classifySyncedSkill, pluginSkills, syncedPlugins } from './synced'
+import { claudeMarkets, installedEntry, codexMarkets, pluginParts, pluginSupport } from './pluginParts'
+import { classifySyncedSkill, syncedPlugins } from './synced'
 import { parseClaudeMcpMap, parseCodexToml, parseMcpServersFile, parseOpenCodeMcp, type CodexConfig, type ParsedMcp } from './parsers'
 
 export interface ScanOptions {
@@ -162,6 +163,8 @@ export async function scan(opts: ScanOptions, paths?: ResolvedPaths): Promise<Sc
     if (codex) drift.push(...compareCodexHomes(mainCodex, orcaCodex))
   }
 
+  if (claude && codex) await markSupport(c, P.claude.home, mainCodex)
+
   if (Object.keys(T).length) {
     phase({ step: 'tools' })
     await scanTools(c, T)
@@ -312,6 +315,15 @@ type ToolDirs = NonNullable<ResolvedPaths['tools']>
 
 const parseCursorMcp = (json: unknown) => parseMcpServersFile(json, { ignoreDisabled: true })
 
+/** `disabledMcpServers` delle impostazioni di Copilot CLI: quelle utente valgono ovunque, quelle in .github/copilot del progetto solo lì (verificato con la CLI 1.0.129 il 31/12/2026). */
+async function copilotOff(file: string): Promise<Set<string>> {
+  const list = ((await readJsonc(file)) as { disabledMcpServers?: unknown } | undefined)?.disabledMcpServers
+  return new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [])
+}
+const markCopilotOff = (list: ReturnType<typeof parseMcpServersFile>, off: Set<string>) =>
+  list.map((m) => (off.has(m.name) ? { ...m, enabled: false, disabledReason: tr('spento nelle impostazioni di Copilot', 'disabled in the Copilot settings') } : m))
+const parseCopilotMcp = (json: unknown) => parseMcpServersFile(json, { ignoreEnabled: true })
+
 /** Nome della cartella di un progetto in ~/.cursor/projects: il percorso con ogni gruppo di caratteri non alfanumerici diventato "-" (verificato con la CLI il 12/12/2026). */
 export function cursorProjectSlug(dir: string): string {
   return dir.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
@@ -347,7 +359,8 @@ async function scanTools(c: Collector, T: ToolDirs): Promise<void> {
     const d = T.copilot
     await c.instructions(path.join(d, 'copilot-instructions.md'), own('copilot', 'base', `GitHub Copilot · ${shortHome(d)}`, d))
     await c.skillsDir(path.join(d, 'skills'), own('copilot', 'skills', 'GitHub Copilot · skills/', path.join(d, 'skills')))
-    await mcpFile('copilot', path.join(d, 'mcp-config.json'), 'GitHub Copilot · mcp-config.json', parseMcpServersFile)
+    const off = await copilotOff(path.join(d, 'settings.json'))
+    await mcpFile('copilot', path.join(d, 'mcp-config.json'), 'GitHub Copilot · mcp-config.json', (json) => markCopilotOff(parseCopilotMcp(json), off))
   }
   if (T.antigravity) {
     const d = T.antigravity
@@ -494,6 +507,7 @@ async function scanClaudeHome(
   const all = new Map<string, PluginEntry | PluginEntry[]>(Object.entries(installed?.plugins ?? {}))
   for (const [id, plugin] of synced) all.set(id, plugin)
   const found = new Map<string, { plugin: Instance; children: Instance[] }>()
+  const markets = await claudeMarkets(home)
   for (const [id, raw] of all) {
     const entries = Array.isArray(raw) ? raw : [raw]
     const installedIn = projectInstalls(entries)
@@ -508,12 +522,13 @@ async function scanClaudeHome(
     const children: Instance[] = []
     if (await isDir(dir)) {
       const pluginLoc = c.location(`user:${app}:plugin:${id}:${home}`, `${label} · plugin ${id}`, 'user', dir, consumers, readonly, undefined, account)
-      const skills = await pluginSkills(c, dir, pluginLoc, id)
+      const parts = await readPlugin(c, dir, 'claude', id, markets)
+      const skills = await pluginSkills(c, parts.skills, pluginLoc, id)
       if (cloud) for (const s of skills) {
         s.synced = true
         s.organization = cloud.organization
       }
-      const mcp = c.mcp(await pluginMcp(dir, 'claude'), pluginLoc, `plugin:${id}`)
+      const mcp = c.mcp(parts.servers, pluginLoc, `plugin:${id}`)
       children.push(...skills, ...mcp)
       if (cloud?.required) for (const ch of children) ch.requiredPlugin = true
       if (!enabled) for (const ch of children) {
@@ -539,12 +554,38 @@ async function scanClaudeHome(
   return res
 }
 
-async function pluginMcp(dir: string, client: 'codex' | 'claude') {
-  const manifest = await readJson<{ mcpServers?: unknown }>(path.join(dir, '.' + client + '-plugin', 'plugin.json'))
-  const vars = { CLAUDE_PLUGIN_ROOT: dir, PLUGIN_ROOT: dir }
-  const inline = parseClaudeMcpMap(manifest?.mcpServers, vars)
-  const file = parseClaudeMcpMap(await readJson(path.join(dir, '.mcp.json')), vars)
-  return [...inline, ...file.filter(s => !inline.some(i => i.name === s.name))]
+/** Le parti di un plugin installato, con la voce del suo marketplace. Un formato che non conosciamo si segnala e il resto della scansione va avanti. */
+async function readPlugin(c: Collector, dir: string, app: 'claude' | 'codex', id: string, markets: Awaited<ReturnType<typeof claudeMarkets>>) {
+  const parts = await pluginParts(dir, app, await installedEntry(app, id, markets), { CLAUDE_PLUGIN_ROOT: dir, PLUGIN_ROOT: dir })
+  if (!parts) c.issue(dir, tr(`plugin ${id}: formato del manifest non riconosciuto, il contenuto non si legge`, `plugin ${id}: unknown manifest format, its contents can't be read`))
+  return parts ?? { skills: [], servers: [] }
+}
+
+async function pluginSkills(c: Collector, dirs: string[], loc: Location, id: string): Promise<Instance[]> {
+  const out: Instance[] = []
+  for (const dir of dirs) {
+    const inst = await c.skill(dir, loc, { source: 'plugin:' + id })
+    if (inst) out.push(inst)
+  }
+  return out
+}
+
+/** Per ogni plugin di Claude e di Codex, se lo stesso si può avere anche nell'altro. Vale per gli agenti dell'utente, non per i profili di Orca. */
+async function markSupport(c: Collector, claudeHome: string, codex: CodexHomeScan): Promise<void> {
+  const markets = { claude: await claudeMarkets(claudeHome), codex: await codexMarkets(codex.home, codex.cfg) }
+  const of = (app: 'claude' | 'codex') => c.instances.filter((i) => i.locationId.startsWith(`user:${app}:plugin`))
+  const all = { claude: of('claude'), codex: of('codex') }
+  for (const [app, to] of [['claude', 'codex'], ['codex', 'claude']] as const) {
+    const there = new Set(all[to].filter((i) => i.kind === 'plugin' && !i.installedIn).map((i) => i.name))
+    for (const p of all[app].filter((i) => i.kind === 'plugin')) {
+      // Un plugin installato solo in alcuni progetti nell'altro agente varrebbe ovunque.
+      p.support = p.installedIn ? { status: 'absent', reason: tr('è installato solo in alcuni progetti', 'it is installed only in some projects') }
+        : there.has(p.name) ? { status: 'installed' }
+        : await pluginSupport(to, p.name, p.path, markets[app], markets[to])
+      const { status, reason } = p.support
+      for (const i of all[app]) if (i.source === `plugin:${p.name}`) i.support = { status, ...(reason ? { reason } : {}) }
+    }
+  }
 }
 
 // ---------------- Codex home ----------------
@@ -579,14 +620,15 @@ async function scanCodexHome(c: Collector, home: string, app: AppId, label: stri
 
   // Plugin: cache/<marketplace>/<nome>/<versione>/
   const pluginsLoc = c.location(`user:${app}:plugins:${home}`, `${label} · plugin`, 'user', path.join(home, 'plugins'), consumers, readonly, undefined, account)
+  const markets = await codexMarkets(home, res.cfg)
   for (const p of res.cfg?.plugins ?? []) {
     const [name, market] = p.id.split('@')
     const dir = await latestVersionDir(path.join(home, 'plugins', 'cache', market ?? '', name))
     const children: Instance[] = []
     if (dir) {
       const pluginLoc = c.location(`user:${app}:plugin:${p.id}:${home}`, `${label} · plugin ${p.id}`, 'user', dir, consumers, readonly, undefined, account)
-      children.push(...(await pluginSkills(c, dir, pluginLoc, p.id, true)))
-      children.push(...c.mcp(await pluginMcp(dir, 'codex'), pluginLoc, `plugin:${p.id}`))
+      const parts = await readPlugin(c, dir, 'codex', p.id, markets)
+      children.push(...(await pluginSkills(c, parts.skills, pluginLoc, p.id)), ...c.mcp(parts.servers, pluginLoc, `plugin:${p.id}`))
       if (!p.enabled) for (const ch of children) {
         ch.enabled = false
         ch.disabledReason = pluginOffReason()
@@ -597,7 +639,7 @@ async function scanCodexHome(c: Collector, home: string, app: AppId, label: stri
   return res
 }
 
-async function latestVersionDir(dir: string): Promise<string | undefined> {
+export async function latestVersionDir(dir: string): Promise<string | undefined> {
   const subs = await listDirs(dir)
   if (!subs.length) return undefined
   const withTime = await Promise.all(subs.map(async (s) => ({ s, t: (await fs.stat(s)).mtimeMs })))
@@ -659,13 +701,19 @@ async function scanProject(
   // spengono gli stessi server, altrimenti una per ogni profilo.
   const mcpJson = path.join(dir, '.mcp.json')
   const hasMcpJson = await exists(mcpJson)
+  const copilotRepoFile = path.join(dir, '.github', 'copilot', 'settings.json')
+  const copilotRepoOff = T.copilot ? await copilotOff(copilotRepoFile) : new Set<string>()
+  const copilotAllOff = T.copilot ? new Set([...copilotRepoOff, ...(await copilotOff(path.join(T.copilot, 'settings.json')))]) : copilotRepoOff
   if (hasMcpJson) {
     const parsed = parseClaudeMcpMap(await readJson(mcpJson), { CLAUDE_PROJECT_DIR: dir })
     const seenBy = async (s: StateFile) => markOff(parsed, await claudeMcpOff(dir, s, findClaudeProject(s.state, dir), true))
     const main = await seenBy(claudeFile)
     const orca = await Promise.all(orcaStates.map(async (s) => ({ account: s.account!, mcp: await seenBy(s) })))
     const same = orca.every((o) => o.mcp.every((m, i) => m.enabled === main[i].enabled))
-    c.mcp(main, loc('mcp-json', '.mcp.json', mcpJson, [...(same ? claudeApps : (['claude'] as const)), ...tools('copilot')]))
+    // Copilot legge lo stesso file: una posizione sua solo se ne spegne qualcuno.
+    const copilotOwn = parsed.some((m) => copilotAllOff.has(m.name))
+    c.mcp(main, loc('mcp-json', '.mcp.json', mcpJson, [...(same ? claudeApps : (['claude'] as const)), ...(copilotOwn ? [] : tools('copilot'))]))
+    if (copilotOwn) c.mcp(markCopilotOff(parsed, copilotAllOff), loc('mcp-json:copilot', '.mcp.json · GitHub Copilot', mcpJson, ['copilot']))
     if (!same) for (const { account, mcp } of orca) {
       const id = account.slice(0, 8)
       c.mcp(mcp, loc(`mcp-json:orca-claude:${account}`, tr(`.mcp.json · Orca · Claude (profilo ${id})`, `.mcp.json · Orca · Claude (profile ${id})`), mcpJson, ['orca-claude'], account))
@@ -693,7 +741,7 @@ async function scanProject(
   await toolMcp('cursor', '.cursor/mcp.json', 'cursor-mcp', (json) =>
     parseCursorMcp(json).map((m) => (cursorOff.has(m.name) ? { ...m, enabled: false, disabledReason: tr('spento per il progetto in Cursor', 'disabled for the project in Cursor') } : m))
   )
-  if (!hasMcpJson) await toolMcp('copilot', '.github/mcp.json', 'github-mcp', parseMcpServersFile)
+  if (!hasMcpJson) await toolMcp('copilot', '.github/mcp.json', 'github-mcp', (json) => markCopilotOff(parseCopilotMcp(json), copilotAllOff))
   await toolMcp('antigravity', '.agents/mcp_config.json', 'antigravity-mcp', parseMcpServersFile)
   // MCP di progetto (Codex): .codex/config.toml, letto solo se il progetto è trusted
   const codexToml = path.join(dir, '.codex', 'config.toml')
@@ -717,7 +765,8 @@ async function scanProject(
     locationIds: [...new Set(locIds)].filter((id) => c.instances.some((i) => i.locationId === id)),
     overrides: [
       ...(await projectOverrides(dir, claudeFile.state, orcaStates, trusted.has(key))),
-      ...[...cursorOff].map((name): ProjectOverride => ({ apps: ['cursor'], kind: 'mcp', name, value: 'off', file: cursorOffFile }))
+      ...[...cursorOff].map((name): ProjectOverride => ({ apps: ['cursor'], kind: 'mcp', name, value: 'off', file: cursorOffFile })),
+      ...[...copilotRepoOff].map((name): ProjectOverride => ({ apps: ['copilot'], kind: 'mcp', name, value: 'off', file: copilotRepoFile }))
     ]
   }
 }

@@ -4,10 +4,10 @@ import type { ManagedItemStatus, McpTargetId, SyncStatus } from '@shared/types'
 import { tr } from '@shared/i18n'
 import type { ResolvedPaths } from '../paths/resolver'
 import { fingerprint, inspect, pointsTo, samePath } from './fsops'
-import type { Mirror } from './mirror'
-import { entryFp, readEntry } from './mcp'
+import { suspendedMirrors, type Mirror } from './mirror'
+import { entryFp, onlyThere, readEntry } from './mcp'
 import { analyzeRepo, claudeResidues } from './scope'
-import { tilde, ctx, scopeCtx } from './context'
+import { offDetail, tilde, ctx, scopeCtx } from './context'
 import { newPlan, push, pushEdit, type Internal, type PlanRecord, type PlanEnv } from './plan'
 
 export async function buildRealign(env: PlanEnv & { mirrors: Map<string, Mirror> }, st: SyncStatus, paths: ResolvedPaths): Promise<PlanRecord> {
@@ -20,6 +20,14 @@ export async function buildRealign(env: PlanEnv & { mirrors: Map<string, Mirror>
       push(rec, { op: 'mirror', itemKey: item.key, path: file, detail: tr(`Aggiorna il mirroring di ${item.name} da ${mirror.label}`, `Refresh the mirroring of ${item.name} from ${mirror.label}`), auto: true, backup: true },
         { fp: await fingerprint(file), mirror: { source: { from: mirror.from, source: mirror.source }, text: mirror.text } })
       if (item.ssotMissing) continue
+    }
+    if (mirror?.rewritten) {
+      const file = path.join(item.ssotPath, 'SKILL.md')
+      if (mirror.text)
+        push(rec, { id: `conflict:${item.key}:mirror`, op: 'mirror', itemKey: item.key, path: file, detail: tr(`Torna al mirroring di ${item.name} da ${mirror.label}: la versione scritta in archivio va nel backup`, `Go back to mirroring ${item.name} from ${mirror.label}: the version written in the library goes to the backup`), auto: false, backup: true },
+          { fp: await fingerprint(file), mirror: { source: { from: mirror.from, source: mirror.source }, text: mirror.text } })
+      rec.plan.warnings.push(`${item.name}: ${mirror.problem}`)
+      continue
     }
     if (mirror?.problem) rec.plan.warnings.push(tr(`${item.name}: mirroring fermo. ${mirror.problem}`, `${item.name}: mirroring paused. ${mirror.problem}`))
     else if (item.ssotMissing) {
@@ -96,18 +104,17 @@ export async function buildRealign(env: PlanEnv & { mirrors: Map<string, Mirror>
   return rec
 }
 
-export const suspendedMirrors = (mirrors: Map<string, Mirror>): Set<string> => new Set([...mirrors].filter(([, m]) => m.problem).map(([name]) => name))
-
 async function realignMcp(rec: PlanRecord, item: ManagedItemStatus, home: string): Promise<void> {
   const name = item.name
   for (const t of item.targets) {
     const target = t.target as McpTargetId
     const short = tilde(t.path, home)
     const base = { itemKey: item.key, target, path: t.path }
-    const int: Internal = { fp: entryFp(await readEntry(target, t.path, name).catch(() => undefined)), mcp: { t: target, name } }
+    const cur = await readEntry(target, t.path, name).catch(() => undefined)
+    const int: Internal = { fp: entryFp(cur), mcp: { t: target, name } }
     switch (t.state) {
       case 'off-default':
-        push(rec, { ...base, op: 'unlink', detail: tr(`Togli ${name} da ${short}: è spento di default, Claude lo riceve solo nei progetti che lo accendono`, `Remove ${name} from ${short}: it's off by default, Claude gets it only in the projects that turn it on`), auto: true, backup: true }, int)
+        push(rec, { ...base, op: 'unlink', detail: offDetail(target, name, short), auto: true, backup: true }, int)
         break
       case 'missing':
         push(rec, { ...base, op: 'link', detail: tr(`Aggiungi ${name} a ${short}`, `Add ${name} to ${short}`), auto: true, backup: false }, int)
@@ -125,7 +132,7 @@ async function realignMcp(rec: PlanRecord, item: ManagedItemStatus, home: string
         }
         const group = `conflict:${item.key}:${target}`
         push(rec, { ...base, id: `${group}:push`, op: 'push', detail: tr(`${short}: tieni la versione di ${name} dell'archivio (quella attuale va nel backup)`, `${short}: keep the library version of ${name} (the current one goes to the backup)`), auto: false, backup: true }, { ...int, group })
-        if (!/in chiaro|plain-text|solo OpenCode|only OpenCode/.test(t.detail ?? ''))
+        if (!/in chiaro|plain-text/.test(t.detail ?? '') && !(cur && onlyThere(target, cur)))
           push(rec, { ...base, id: `${group}:pull`, op: 'pull', detail: tr(`${short}: tieni questa versione di ${name} e portala nelle altre app`, `${short}: keep this version of ${name} and bring it to the other apps`), auto: false, backup: true }, { ...int, group })
         break
       }

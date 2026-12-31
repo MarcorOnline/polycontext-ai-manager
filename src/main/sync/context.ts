@@ -2,7 +2,8 @@
 // le destinazioni con i loro percorsi e la regola che decide se una destinazione si può toccare (hasTarget).
 import type { Diagnostics } from '../core/diagnostics'
 import path from 'node:path'
-import type { InstructionsTargetId, McpTargetId, McpProfileResult, Settings, SkillProbeResult, SkillTargetId, SyncItemKind, SyncTargetId } from '@shared/types'
+import type { InstructionsTargetId, McpTargetId, McpToolTargetId, McpProfileResult, Settings, SkillProbeResult, SkillTargetId, SyncItemKind, SyncTargetId } from '@shared/types'
+import { isToolTarget, targetApp, TARGET_APP_NAMES, TOOL_TARGETS } from '@shared/types'
 import { tr } from '@shared/i18n'
 import type { ResolvedPaths } from '../paths/resolver'
 import { openCodeFileOf, shadowedOpenCodeFile } from './openCodeFile'
@@ -11,11 +12,12 @@ import { emptyManifest, loadManifest, type Manifest } from './store'
 
 export const SKILL_TARGETS: SkillTargetId[] = ['claude', 'agents', 'codex']
 export const INSTR_TARGETS: InstructionsTargetId[] = ['codex-agents', 'claude-md']
-export const MCP_TARGETS: McpTargetId[] = ['mcp-claude', 'mcp-codex', 'mcp-opencode']
+export const TOOL_TARGET_IDS = Object.keys(TOOL_TARGETS) as McpToolTargetId[]
+export const MCP_TARGETS: McpTargetId[] = ['mcp-claude', 'mcp-codex', ...TOOL_TARGET_IDS]
+export const isMcpTarget = (t: SyncTargetId): t is McpTargetId => (MCP_TARGETS as SyncTargetId[]).includes(t)
 export const INSTR_FILE = 'instructions/AGENTS.md'
 
-/** Cartelle di progetto che non sono progetti veri: copie di backup (es. backup-skill-copie-20261204). */
-export const NOT_A_PROJECT = /backup/i
+export { NOT_A_PROJECT } from '@shared/installers'
 
 export interface SyncEngineOptions {
   getProbes?: () => SkillProbeResult[]
@@ -28,10 +30,15 @@ export interface SyncEngineOptions {
   getProjects?: () => string[] | Promise<string[]>
   /**
    * Esegue il Claude Code installato (`claude <args>` nella cartella cwd). Serve solo ad applicare un piano di
-   * disinstallazione, quindi solo su clic dell'utente. Nei test è un comando finto.
+   * disinstallazione o di installazione di un plugin, quindi solo su clic dell'utente. Nei test è un comando finto.
    */
-  runClaude?: (args: string[], cwd: string) => Promise<{ ok: boolean; out: string }>
+  runClaude?: RunClient
+  /** Lo stesso con il Codex installato, solo per installare un plugin. */
+  runCodex?: RunClient
 }
+
+/** install: scarica da un marketplace, quindi ha più tempo e git non può chiedere credenziali. */
+export type RunClient = (args: string[], cwd: string, opts?: { install?: boolean }) => Promise<{ ok: boolean; out: string }>
 
 /** Le opzioni che servono a leggere lo stato e a preparare un piano. */
 export type CtxOptions = Pick<SyncEngineOptions, 'userData' | 'getSettings' | 'getPaths' | 'getProjects'>
@@ -71,11 +78,21 @@ export function targetPath(paths: ResolvedPaths, t: SyncTargetId, name: string):
       // Senza la cartella di OpenCode la destinazione non esiste: hasTarget la esclude prima di arrivare qui.
       if (!paths.tools?.opencode) throw new Error(tr('OpenCode non è installato', 'OpenCode is not installed'))
       return openCodeFileOf(paths.tools.opencode, name)
+    case 'mcp-cursor':
+    case 'mcp-copilot': {
+      const dir = paths.tools?.[TOOL_TARGETS[t]]
+      if (!dir) throw new Error(tr(`${TARGET_APP_NAMES[TOOL_TARGETS[t]]} non è installato`, `${TARGET_APP_NAMES[TOOL_TARGETS[t]]} is not installed`))
+      return path.join(dir, t === 'mcp-cursor' ? 'mcp.json' : 'mcp-config.json')
+    }
   }
 }
 
-export const openCodeOnlyText = (): string =>
-  tr('usa {file:…}, ${…} o una forma che solo OpenCode capisce', 'uses {file:…}, ${…} or a shape only OpenCode understands')
+/** Il motivo di onlyThere (mcp.ts): la voce non entra nell'archivio. */
+export function onlyThereText(t: McpTargetId): string {
+  const app = TARGET_APP_NAMES[targetApp(t)]
+  const what = t === 'mcp-opencode' ? '{file:…}, ${…}' : t === 'mcp-copilot' ? '$NOME' : '${userHome}'
+  return tr(`usa ${what} o una forma che solo ${app} capisce`, `uses ${what.replace('NOME', 'NAME')} or a shape only ${app} understands`)
+}
 
 /** Le due cartelle Codex si escludono per evitare copie della stessa skill in entrambe. */
 export function codexAlternative(targets: SyncTargetId[]): SkillTargetId | undefined {
@@ -90,13 +107,24 @@ export function tilde(p: string, home: string): string {
   return !rel.startsWith('..') && !path.isAbsolute(rel) ? `~/${rel.split(path.sep).join('/')}` : p
 }
 
-/** OpenCode è una destinazione solo se è installato e non è nascosto: altrimenti non si scrive e non si toglie nulla. */
+/** Uno strumento aggiuntivo è una destinazione solo se è installato e non è nascosto: altrimenti non si scrive e non si toglie nulla. */
 export function hasTarget(c: Pick<Ctx, 'opts' | 'paths'>, t: SyncTargetId): boolean {
-  return t !== 'mcp-opencode' || (!!c.paths.tools?.opencode && !c.opts.getSettings().hiddenTools?.includes('opencode'))
+  if (!isToolTarget(t)) return true
+  const app = TOOL_TARGETS[t]
+  return !!c.paths.tools?.[app] && !c.opts.getSettings().hiddenTools?.includes(app)
 }
 
-export function noOpenCode(name: string): string {
-  return tr(`${name}: OpenCode è nascosto o non installato, la sua configurazione non viene toccata`, `${name}: OpenCode is hidden or not installed, its configuration is left alone`)
+export function noTarget(name: string, t: SyncTargetId): string {
+  const app = TARGET_APP_NAMES[targetApp(t)]
+  return tr(`${name}: ${app} è nascosto o non installato, la sua configurazione non viene toccata`, `${name}: ${app} is hidden or not installed, its configuration is left alone`)
+}
+
+/** Spento per tutti in un'app senza interruttore: la voce utente si toglie, e solo Claude ha le voci per progetto. */
+export function offDetail(t: McpTargetId, name: string, short: string): string {
+  const app = TARGET_APP_NAMES[targetApp(t)]
+  return t === 'mcp-claude'
+    ? tr(`Togli ${name} dai server utente di Claude (${short}): resta solo nei progetti che lo accendono`, `Remove ${name} from Claude's user servers (${short}): it stays only in the projects that turn it on`)
+    : tr(`Togli ${name} dai server utente di ${app} (${short}), che non ha un interruttore: torna quando lo riaccendi per tutti`, `Remove ${name} from ${app}'s user servers (${short}), which has no switch: it comes back when you turn it on for everyone`)
 }
 
 /** Le destinazioni da nominare: quelle disponibili. */
@@ -119,7 +147,7 @@ export async function ctx(opts: CtxOptions): Promise<Ctx> {
 }
 
 export function scopeCtx(c: Ctx, manifest = c.manifest): ScopeCtx {
-  return { root: c.root, manifest, paths: c.paths, short: (p) => tilde(p, c.paths.home), openCode: hasTarget(c, 'mcp-opencode'), orca: !c.opts.getSettings().hiddenTools?.includes('orca') }
+  return { root: c.root, manifest, paths: c.paths, short: (p) => tilde(p, c.paths.home), tools: TOOL_TARGET_IDS.filter((t) => hasTarget(c, t)), orca: !c.opts.getSettings().hiddenTools?.includes('orca') }
 }
 
 export function importRef(home: string, ssotFile: string): string {

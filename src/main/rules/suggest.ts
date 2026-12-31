@@ -1,8 +1,9 @@
-import { CODEX_BUNDLED_KEY, presentApps, type AppId, type Instance, type Inventory, type ProjectInfo, type ProjectOverride, type RepoSuggestion, type Rule, type RulesInfo, type RuleWhen, type SkillObservation, type SkillUsage, type SuggestionEffect, type SuggestionsResult } from '@shared/types'
+import { CODEX_BUNDLED_KEY, isMcpToolApp, isToolTarget, presentApps, TARGET_APP_NAMES, TOOL_TARGETS, type AppId, type Instance, type Inventory, type McpToolAppId, type ProjectInfo, type ProjectOverride, type RepoSuggestion, type Rule, type RulesInfo, type RuleWhen, type SkillObservation, type SkillUsage, type SuggestionEffect, type SuggestionsResult } from '@shared/types'
 import { appBudget, claudePluginState, claudePluginStates, inProject, mcpUsageKeys, mcpUsageName, usageName } from '@shared/budget'
 import type { Manifest } from '../sync/store'
 import { isActive, overrideOf } from '../sync/scope'
 import { normalize } from '../core/fsutil'
+import { pluginAlignments } from './align'
 import { keyMatches } from './rules'
 import type { Keep } from '@shared/keep'
 import { tr } from '@shared/i18n'
@@ -114,9 +115,13 @@ function pluginUnusedText(skills: string[], servers: string[]): string {
 
 /** Famiglie servite da un server MCP dell'archivio. */
 const mcpFams = (targets: string[]): Family[] => FAMILIES.filter((f) => targets.includes(`mcp-${f}`))
-/** Il server va anche a OpenCode, che segue solo il valore generale e di cui non si legge l'uso. */
-const inOpenCode = (inv: Inventory, targets: string[]): boolean => targets.includes('mcp-opencode') && presentApps(inv).includes('opencode')
-const openCodeStays = (): SuggestionEffect => ({ app: 'opencode', ok: false, detail: tr('OpenCode segue solo il valore generale: non applica le eccezioni per progetto', 'OpenCode only follows the general setting: it does not apply per-project exceptions') })
+/** Gli strumenti aggiuntivi che ricevono il server: seguono solo il valore generale e il loro uso non si legge. */
+const inTools = (inv: Inventory, targets: string[]): McpToolAppId[] => targets.filter(isToolTarget).map((t) => TOOL_TARGETS[t]).filter((a) => presentApps(inv).includes(a))
+const toolsStay = (inv: Inventory, targets: string[]): SuggestionEffect[] =>
+  inTools(inv, targets).map((app) => {
+    const who = TARGET_APP_NAMES[app]
+    return { app, ok: false, detail: tr(`${who} segue solo il valore generale: non applica le eccezioni per progetto`, `${who} only follows the general setting: it does not apply per-project exceptions`) }
+  })
 
 /**
  * Il plugin rientra nella regola sull'uso: indicato come plugin:… in off, o tutte le sue skill indicate (come prima che
@@ -186,7 +191,7 @@ export async function suggest(input: SuggestInput): Promise<SuggestionsResult> {
     if (out.size) byRepo[repo] = [...out.values()]
   }
   const user = usage ? userSuggestions(rules.rules, usage, now, inv, m, keep, ignored).filter(s => !natives.has(s.key.toLowerCase())) : []
-  return { computedAt: new Date(now).toISOString(), rules, byRepo, user, stuck }
+  return { computedAt: new Date(now).toISOString(), rules, byRepo, user, align: pluginAlignments(inv, m, ignored), stuck }
 }
 
 // ---------------- Default per l'utente ----------------
@@ -286,10 +291,13 @@ function userSuggestions(rules: Rule[], usage: SkillUsage, now: number, inv: Inv
           rule: rule.name,
           reason: tr(`mai chiamato in nessuna cartella: ${sessions(total(fams))} ${window} (${famText(fams, ses)})`, `never called in any folder: ${sessions(total(fams))} ${window} (${famText(fams, ses)})`),
           changes: [{ key, value: 'off' }],
-          simulate: [{ apps: [...fams.flatMap((f) => APPS[f]), ...(inOpenCode(inv, e.targets) ? (['opencode'] as const) : [])], kind: 'mcp', name, value: 'off', file: '' }],
+          simulate: [{ apps: [...fams.flatMap((f) => APPS[f]), ...inTools(inv, e.targets)], kind: 'mcp', name, value: 'off', file: '' }],
           effects: [
             ...fams.map((f): SuggestionEffect => ({ app: f, ok: true, detail: tr("spento di default nell'archivio: via la definizione utente, si accende nei repo scelti", 'off by default in the library: user definition removed, turned on in the chosen repos') })),
-            ...(inOpenCode(inv, e.targets) ? [{ app: 'opencode' as const, ok: true, detail: tr("spento ovunque anche in OpenCode, di cui PolyContext non legge l'uso", 'off everywhere in OpenCode too, whose usage PolyContext does not read') }] : [])
+            ...inTools(inv, e.targets).map((app): SuggestionEffect => {
+              const who = TARGET_APP_NAMES[app]
+              return { app, ok: true, detail: tr(`spento ovunque anche in ${who}, di cui PolyContext non legge l'uso`, `off everywhere in ${who} too, whose usage PolyContext does not read`) }
+            })
           ],
           unusedEverywhere: true
         })
@@ -408,7 +416,7 @@ function usageRule(
       const effects: SuggestionEffect[] = fams.map((f) =>
         f === 'claude' ? { app: f, ok: true, detail: claudeMcpOff() } : { app: f, ok: true, detail: codexRepo(false) }
       )
-      if (inOpenCode(inv, e.targets)) effects.push(openCodeStays())
+      effects.push(...toolsStay(inv, e.targets))
       add({
         key,
         kind: 'mcp',
@@ -631,8 +639,8 @@ function staticRule(
             ? { app: 'codex', ok: false, detail: stayOnLibrary() }
             : { app: 'codex', ok: true, detail: kind === 'skill' ? tr('collegamento in .agents/skills del repo', "link in the repo's .agents/skills") : codexRepo(action === 'on') }
         )
-      const apps = effects.filter((x) => x.ok).flatMap((x) => (x.app === 'opencode' ? [] : APPS[x.app]))
-      if (kind === 'mcp' && inOpenCode(inv, targets)) effects.push(openCodeStays())
+      const apps = effects.filter((x) => x.ok).flatMap((x) => (isMcpToolApp(x.app) ? [] : APPS[x.app]))
+      if (kind === 'mcp') effects.push(...toolsStay(inv, targets))
       add({ ...base, key, kind, name, changes: [{ key, repo, value: action }], simulate: [{ apps, kind, name, value: action, file: '' }], effects })
     }
   }

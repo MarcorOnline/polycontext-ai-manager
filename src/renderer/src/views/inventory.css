@@ -101,7 +101,7 @@ button.dist-dot:hover, .default-switch:hover { background: color-mix(in srgb, va
 .inv-pop [role=option] { cursor: pointer; padding: 7px 9px; border-radius: 5px; overflow-wrap: anywhere; }
 .inv-pop [role=option]:hover { background: var(--panel-2); }
 .inv-pop [aria-selected=true] { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
-.inv-pop .small, .inv-hint, .inv-foot, .inv-empty { color: var(--ink-soft); }
+.inv-pop .small, .inv-foot, .inv-empty { color: var(--ink-soft); }
 .inv-search { position: relative; }
 .inv-search input { padding-left: 31px; width: clamp(172px, 22cqw, 290px); }
 .inv-search svg { position: absolute; left: 9px; top: 9px; color: var(--ink-soft); }
@@ -246,14 +246,22 @@ button.dist-dot:hover, .default-switch:hover { background: color-mix(in srgb, va
 .inv-package svg:first-child { color: color-mix(in srgb, var(--tone) 70%, var(--text)); }
 .inv-package > svg:last-child { color: var(--ink-soft); width: 13px; }
 .inv-package i svg:first-child { color: var(--warn); }
-/* Locale: scheda piena. Installata: fascia di chi la distribuisce. In mirroring: tratteggio, l'originale è altrove. */
+/* Locale: scheda piena. Installata: fascia di chi la distribuisce. Su ogni agente: doppio bordo, una copia ciascuno. In mirroring: tratteggio, l'originale è altrove. */
 .inv-package.installed { border-left: 3px solid color-mix(in srgb, var(--tone) 55%, var(--line)); padding-left: 4px; }
 .inv-package.mirror { --tone: var(--link); border-style: dashed; border-color: color-mix(in srgb, var(--tone) 55%, var(--line)); background: color-mix(in srgb, var(--tone) 7%, var(--panel)); }
+.inv-package.everywhere { border: 3px double color-mix(in srgb, var(--tone) 60%, var(--line)); padding: 5px 4px; }
 .inv-key { display: inline-flex; align-items: center; gap: 5px; }
 .inv-key i { width: 18px; height: 12px; border: 1px solid var(--muted); border-radius: 3px; background: var(--panel); }
 .inv-key.installed i { border-left: 3px solid var(--ink-soft); }
+.inv-key.everywhere i { border: 3px double var(--ink-soft); }
 .inv-key.mirror i { border: 1px dashed var(--link); background: color-mix(in srgb, var(--link) 9%, var(--panel)); }
 .inv-key.mirror svg { width: 14px; color: color-mix(in srgb, var(--link) 70%, var(--text)); }
+.inv-align { padding: 0 2px; }
+.inv-align summary { cursor: pointer; font-size: 13px; }
+.inv-align summary span { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.inv-align ul { display: grid; gap: 8px; margin: 8px 0; padding: 0 2px 0 0; list-style: none; max-height: 30vh; overflow: auto; }
+.inv-align li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.inv-align li > div { flex: 1 1 260px; overflow-wrap: anywhere; }
 .inv-foot { display: flex; flex-wrap: wrap; gap: 4px 18px; }
 .inv-done:empty { position: absolute; }
 .project-bridge { width: min(400px, 96vw); }

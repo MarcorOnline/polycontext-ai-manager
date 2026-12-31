@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import {
+  isMcpToolApp,
   TARGET_APP_NAMES,
   APP_LABELS,
   presentApps,
@@ -89,7 +90,7 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
               <p>{tip.reason}</p>
               <h4>{tr('Cosa cambia', 'What changes')}</h4>
               {tip.effects.map((effect) => {
-                const tokens = effect.app === 'opencode' ? 0 : (saved?.[effect.app] ?? 0)
+                const tokens = isMcpToolApp(effect.app) ? 0 : (saved?.[effect.app] ?? 0)
                 return (
                   <p key={effect.app}>
                     <b>{TARGET_APP_NAMES[effect.app]}</b> · {effect.ok

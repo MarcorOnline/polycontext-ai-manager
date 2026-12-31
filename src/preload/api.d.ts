@@ -154,6 +154,8 @@ export interface PolyApi {
   planTarget(key: string, app: TargetAppId, on: boolean): Promise<SyncPlan>
   planReferences(repo: string, remove?: boolean, target?: BridgeTarget, only?: string[], sourceIds?: string[]): Promise<SyncPlan>
   planRealign(): Promise<SyncPlan>
+  /** Un plugin di Claude o di Codex (id del plugin) da installare anche nell'altro agente. */
+  planPlugin(id: string): Promise<SyncPlan>
   planUnmanage(keys: string[]): Promise<SyncPlan>
   /** Server MCP dell'archivio da togliere da tutte le app (voci utente, voci per progetto, eccezioni nei repo). */
   planRemove(keys: string[]): Promise<SyncPlan>

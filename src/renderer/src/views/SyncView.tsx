@@ -4,9 +4,12 @@ import {
   presentApps,
   BRIDGE_ROUTES,
   SYNC_TARGET_LABELS,
+  TARGET_APP_NAMES,
+  TOOL_TARGETS,
   type AdoptCandidate,
   type AdoptRequest,
   type BackupInfo,
+  type McpToolTargetId,
   type PlanItemInfo,
   type ScoutRisk,
   type ScoutVerdict,
@@ -20,6 +23,8 @@ import {
   type TargetState
 } from '@shared/types'
 import { tr } from '@shared/i18n'
+import { installerSkills } from '@shared/installers'
+import { pluginText } from '@shared/inventorySets'
 import type { Ctx } from '../App'
 import { relTime } from '../lib/model'
 import { shortPath } from './InventoryView'
@@ -68,6 +73,7 @@ const OP_LABEL: Record<string, string> = {
   repo: 'repo',
   trust: tr('fiducia Codex', 'Codex trust'),
   user: tr('utente', 'user'),
+  install: tr('installazione', 'installation'),
   uninstall: tr('disinstallazione', 'uninstall'),
   rules: tr('regole', 'rules'),
   remove: tr('rimozione', 'removal'),
@@ -86,7 +92,8 @@ const PLAN_TITLE: Record<SyncPlan['kind'], string> = {
   rules: tr('Regole dei suggerimenti', 'Suggestion rules'),
   remove: tr('Rimuovi dalle app', 'Remove from the apps'),
   install: tr('Installa skill', 'Install skills'),
-  edit: tr('Modifica file', 'Edit files')
+  edit: tr('Modifica file', 'Edit files'),
+  plugin: tr('Plugin su ogni agente', 'Plugin on every agent')
 }
 
 interface Draft {
@@ -116,7 +123,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
   const [error, setError] = useState<string>()
   const [query, setQuery] = useState('')
   const [showIgnored, setShowIgnored] = useState(false)
-  const openCode = !!ctx.inventory && presentApps(ctx.inventory).includes('opencode')
+  const tools = (Object.keys(TOOL_TARGETS) as McpToolTargetId[]).filter((t) => ctx.inventory && presentApps(ctx.inventory).includes(TOOL_TARGETS[t]))
 
   const reloadSide = useCallback(async () => {
     const [l, b] = await Promise.all([window.api.getSyncLog(), window.api.getBackups()])
@@ -181,6 +188,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
         .sort((a, b) => Number(!!a.ignored) - Number(!!b.ignored)),
     [cands, query, showIgnored]
   )
+  const installers = useMemo(() => (ctx.inventory && status ? installerSkills(ctx.inventory, status.items) : []), [ctx.inventory, status])
   const ignoredCount = cands?.filter((c) => c.ignored).length ?? 0
   const ignore = (c: AdoptCandidate) =>
     void run(async () => {
@@ -275,9 +283,9 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
 
       <details className="managed-details">
         <summary>
-          {tr('Dettagli delle destinazioni e fine gestione', 'Destination details and removal')} {status && <span className="muted small">{status.items.length}</span>}
+          {tr('Dettagli delle destinazioni e fine gestione', 'Destination details and removal')} {status && <span className="muted small">{status.items.length + (status.plugins?.length ?? 0)}</span>}
         </summary>
-        {!status?.items.length ? (
+        {!status?.items.length && !status?.plugins?.length ? (
           <div className="empty small">{tr("Nessun elemento gestito. Scegli qui sotto cosa portare nell'archivio.", 'No managed items. Choose below what to bring into the library.')}</div>
         ) : (
           <table className="table">
@@ -289,6 +297,27 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
               </tr>
             </thead>
             <tbody>
+              {status.plugins?.map((p) => (
+                <tr key={p.key} className="trow">
+                  <td>
+                    <span className="tag plugin">plugin</span>
+                    <span className="name">{p.name}</span>
+                    <div className="small muted">{pluginText(p)}</div>
+                    {p.notes.map((n) => <div key={n} className="small muted">{n}</div>)}
+                  </td>
+                  <td>
+                    {p.agents.map((a) => (
+                      <div key={a.app} className="small">
+                        <span className={`status ${STATE_CLASS[a.installed && a.enabled ? 'ok' : 'missing']}`}>{a.installed ? (a.enabled ? tr('installato', 'installed') : tr('spento', 'off')) : tr('manca', 'missing')}</span> {TARGET_APP_NAMES[a.app]}{a.version && ` ${a.version}`}
+                      </div>
+                    ))}
+                  </td>
+                  <td className="num">
+                    {p.state === 'missing' && <button className="btn small" disabled={busy} onClick={() => void openPlan(window.api.planPlugin(p.id))}>{tr('Installa…', 'Install…')}</button>}{' '}
+                    <button className="btn small ghost" disabled={busy} onClick={() => void openPlan(window.api.planUnmanage([p.key]))}>{tr('Smetti di gestire…', 'Stop managing…')}</button>
+                  </td>
+                </tr>
+              ))}
               {status.items.map((i) => (
                 <tr key={i.key} className="trow">
                   <td>
@@ -327,7 +356,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                       <button
                         className="btn small ghost"
                         disabled={busy}
-                        title={tr("Toglie il server dall'archivio, da Claude, Codex, OpenCode e dai repo, con il backup", 'Removes the server from the library, Claude, Codex, OpenCode and the repos, with a backup')}
+                        title={tr("Toglie il server dall'archivio, dalle app in cui l'archivio lo scrive e dai repo, con il backup", 'Removes the server from the library, the apps the library writes it to and the repos, with a backup')}
                         onClick={() => void openPlan(window.api.planRemove([i.key]))}
                       >
                         {tr('Rimuovi dalle app…', 'Remove from the apps…')}
@@ -387,8 +416,8 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
         </div>
         <p className="desc">
           {tr(
-            "Ogni elemento viene copiato nell'archivio e le cartelle delle app diventano collegamenti all'archivio. Per i server MCP l'archivio tiene la definizione e PolyContext scrive solo quella voce in ~/.claude.json, ~/.codex/config.toml e, se c'è, nella configurazione di OpenCode; i token restano nelle variabili d'ambiente. Quello che viene sostituito va nel backup. Prima vedi l'elenco esatto delle operazioni.",
-            'Each item is copied into the library and the app folders become links to the library. For MCP servers the library keeps the definition and PolyContext writes only that entry in ~/.claude.json, ~/.codex/config.toml and, if present, the OpenCode configuration; tokens stay in environment variables. Anything replaced goes to the backup. You see the exact list of operations first.'
+            "Ogni elemento viene copiato nell'archivio e le cartelle delle app diventano collegamenti all'archivio. Per i server MCP l'archivio tiene la definizione e PolyContext scrive solo quella voce in ~/.claude.json, ~/.codex/config.toml e, se ci sono, nelle configurazioni degli altri strumenti; i token restano nelle variabili d'ambiente. Quello che viene sostituito va nel backup. Prima vedi l'elenco esatto delle operazioni.",
+            'Each item is copied into the library and the app folders become links to the library. For MCP servers the library keeps the definition and PolyContext writes only that entry in ~/.claude.json, ~/.codex/config.toml and, if present, the configuration of the other tools; tokens stay in environment variables. Anything replaced goes to the backup. You see the exact list of operations first.'
           )}
         </p>
         <p className="desc">
@@ -403,6 +432,17 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
             "Codex claims to follow linked skills, but some versions didn't load them. Try one skill first, restart Codex and check that it shows up: if it's missing, restore the backup from below."
           )}
         </p>
+        {installers.map(({ installer, skills, projects }) => {
+          const [s, p] = [skills.length, projects.length]
+          return (
+            <p key={installer} className="desc" title={skills.join(', ')}>
+              {tr(
+                `${s} skill ${s > 1 ? 'gestite' : 'gestita'} da ${installer} in ${p} ${p > 1 ? 'progetti' : 'progetto'}: ${s > 1 ? 'le aggiorna lui, non vanno' : 'la aggiorna lui, non va'} in archivio`,
+                `${s} ${s > 1 ? 'skills' : 'skill'} managed by ${installer} in ${p} ${p > 1 ? 'projects' : 'project'}: it updates ${s > 1 ? 'them, they do' : 'it, it does'} not go into the library`
+              )}
+            </p>
+          )
+        })}
         {!cands ? (
           <div className="empty small">{tr('Ricerca in corso…', 'Searching…')}</div>
         ) : !visible.length ? (
@@ -447,10 +487,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                         title={
                           c.ignored
                             ? tr('Torna fra i candidati', 'Back among the candidates')
-                            : tr(
-                                'Non proporlo più (es. copie volute da un installatore): resta fra gli ignorati',
-                                "Don't suggest it again (e.g. copies an installer wants): it stays among the ignored"
-                              )
+                            : tr('Non proporlo più: resta fra gli ignorati', "Don't suggest it again: it stays among the ignored")
                         }
                         onClick={() => ignore(c)}
                       >
@@ -466,7 +503,6 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                           {x.label && <span className="tag">{x.label}</span>}
                           <span className="mono">{shortPath(x.path)}</span>
                           {x.linked && <span className="tag">link</span>}
-                          {x.origin && <span className="tag">{x.origin}</span>}
                           {x.tracked && !x.authored && (
                             <span className="tag" title={tr("Versionata in git: dopo l'applicazione va committata la rimozione", 'Tracked in git: after applying, commit the removal')}>
                               in git
@@ -482,7 +518,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                       ))}
                     </td>
                     <td>
-                      <TargetPicker kind={c.kind} openCode={openCode} value={d.targets} onChange={(targets) => upd(c.key, { targets })} />
+                      <TargetPicker kind={c.kind} tools={tools} value={d.targets} onChange={(targets) => upd(c.key, { targets })} />
                       {!!c.projects?.length && (
                         <label
                           className="row small"
@@ -493,8 +529,8 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                                   'No user link; in the projects a link to the library, excluded from git. The exceptions stay in the manifest'
                                 )
                               : tr(
-                                  "Niente voce utente in Claude, enabled = false in Codex; l'eccezione accesa resta nel manifest. OpenCode non applica le eccezioni: lì resta spento",
-                                  'No user entry in Claude, enabled = false in Codex; the on exception stays in the manifest. OpenCode does not apply exceptions: it stays off there'
+                                  "Niente voce utente in Claude, enabled = false in Codex; l'eccezione accesa resta nel manifest. Gli altri strumenti non applicano le eccezioni: lì resta spento",
+                                  'No user entry in Claude, enabled = false in Codex; the on exception stays in the manifest. The other tools do not apply exceptions: it stays off there'
                                 )
                           }
                         >
@@ -578,7 +614,7 @@ function dedupeReal<T extends { realPath: string; linked: boolean }>(copies: T[]
   return [...copies].sort((a, b) => Number(a.linked) - Number(b.linked))
 }
 
-function TargetPicker({ kind, openCode, value, onChange }: { kind: SyncItemKind; openCode: boolean; value: SyncTargetId[]; onChange: (v: SyncTargetId[]) => void }) {
+function TargetPicker({ kind, tools, value, onChange }: { kind: SyncItemKind; tools: McpToolTargetId[]; value: SyncTargetId[]; onChange: (v: SyncTargetId[]) => void }) {
   const toggle = (t: SyncTargetId, on: boolean) => onChange(on ? [...value, t] : value.filter((x) => x !== t))
   if (kind === 'mcp') {
     return (
@@ -591,12 +627,12 @@ function TargetPicker({ kind, openCode, value, onChange }: { kind: SyncItemKind;
           <input type="checkbox" checked={value.includes('mcp-codex')} onChange={(e) => toggle('mcp-codex', e.target.checked)} />
           {tr('Codex e Orca·Codex', 'Codex and Orca·Codex')}
         </label>
-        {openCode && (
-          <label className="row" title={tr('Segue solo il valore generale: le eccezioni per progetto qui non valgono', 'It only follows the general setting: per-project exceptions do not apply here')}>
-            <input type="checkbox" checked={value.includes('mcp-opencode')} onChange={(e) => toggle('mcp-opencode', e.target.checked)} />
-            OpenCode
+        {tools.map((t) => (
+          <label key={t} className="row" title={tr('Segue solo il valore generale: le eccezioni per progetto qui non valgono', 'It only follows the general setting: per-project exceptions do not apply here')}>
+            <input type="checkbox" checked={value.includes(t)} onChange={(e) => toggle(t, e.target.checked)} />
+            {TARGET_APP_NAMES[TOOL_TARGETS[t]]}
           </label>
-        )}
+        ))}
       </div>
     )
   }
@@ -732,8 +768,9 @@ export function PlanChecklist({ plan, checks, disabled }: { plan: SyncPlan; chec
               </span>
             </label>
             {a.preview && (
-              <details className="plan-preview">
-                <summary className="small">{tr('Testo che verrà scritto', 'Text to be written')}</summary>
+              // Un'installazione avvia un processo e porta codice di terzi: cosa contiene si vede senza aprire niente.
+              <details className="plan-preview" open={a.op === 'install' && plan.kind === 'plugin'}>
+                <summary className="small">{a.op === 'install' ? tr('Cosa contiene e quali comandi partono', 'What it contains and which commands run') : tr('Testo che verrà scritto', 'Text to be written')}</summary>
                 <pre>{a.preview}</pre>
               </details>
             )}

@@ -127,8 +127,9 @@ export function parseOpenCodeMcp(json: unknown): ParsedMcp[] {
  * `mcpServers` di Cursor, Copilot e Antigravity: la forma di Claude, con `type: local` (Copilot) e `serverUrl` (Antigravity) in più.
  * Solo `mcpServers`: senza quella chiave il file non è una mappa di server.
  * ignoreDisabled: Cursor non guarda `disabled` nel file (verificato con la CLI il 12/12/2026), spegne i server per progetto in mcp-disabled.json.
+ * ignoreEnabled: Copilot spegne con `disabled: true`, ma avvia lo stesso un server con `enabled: false` (verificato con la CLI 1.0.129 il 31/12/2026).
  */
-export function parseMcpServersFile(json: unknown, opts: { ignoreDisabled?: boolean } = {}): ParsedMcp[] {
+export function parseMcpServersFile(json: unknown, opts: { ignoreDisabled?: boolean; ignoreEnabled?: boolean } = {}): ParsedMcp[] {
   const servers = json && typeof json === 'object' ? (json as Record<string, unknown>).mcpServers : undefined
   if (!servers || typeof servers !== 'object') return []
   const map: Record<string, unknown> = {}
@@ -137,10 +138,8 @@ export function parseMcpServersFile(json: unknown, opts: { ignoreDisabled?: bool
     const e = { ...(v as Record<string, unknown>) }
     if (typeof e.serverUrl === 'string' && !e.url) e.url = e.serverUrl
     if (e.type === 'local' || e.type === 'stdio') delete e.type
-    if (opts.ignoreDisabled) {
-      delete e.disabled
-      delete e.enabled
-    }
+    if (opts.ignoreDisabled) delete e.disabled
+    if (opts.ignoreDisabled || opts.ignoreEnabled) delete e.enabled
     map[name] = e
   }
   return parseClaudeMcpMap({ mcpServers: map })
@@ -154,6 +153,8 @@ export interface CodexConfig {
   /** [skills.bundled] enabled: false spegne le skill incluse con Codex (skills/.system). */
   bundledSkills: boolean
   trustedProjects: string[]
+  /** [marketplaces.<nome>]: da dove Codex prende i plugin che ha registrato l'utente. */
+  marketplaces?: Record<string, { source_type?: unknown; source?: unknown; ref?: unknown }>
   parseError?: string
 }
 
@@ -212,7 +213,8 @@ export function parseCodexToml(text: string): CodexConfig {
   const trustedProjects = Object.entries((doc.projects ?? {}) as Record<string, Record<string, unknown>>)
     .filter(([, p]) => p?.trust_level === 'trusted')
     .map(([p]) => p)
-  return { mcp, plugins, skillToggles, bundledSkills, trustedProjects }
+  const marketplaces = Object.fromEntries(Object.entries((doc.marketplaces ?? {}) as Record<string, Record<string, unknown>>).filter(([, m]) => m && typeof m === 'object'))
+  return { mcp, plugins, skillToggles, bundledSkills, trustedProjects, marketplaces }
 }
 
 // ---------------- Hash della configurazione MCP (cache del profiler, confronto fra app) ----------------

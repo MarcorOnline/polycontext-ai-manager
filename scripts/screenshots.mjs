@@ -60,7 +60,7 @@ async function buildHome(home, userData, lang) {
   await skill(at('.agents', 'skills'), 'pdf', USER_SKILLS[0][1], steps('pdf', 60) + '\n\nAlways keep the original file.\nCheck the page count after merging.')
   await skill(at('.agents', 'skills'), 'release-notes', USER_SKILLS[3][1], steps('release-notes', 20))
 
-  const plugins = [['team-toolkit', [['incident-report', 'Write an incident report from logs and notes.', 25], ['onboarding-guide', 'Draft an onboarding guide for a new teammate.', 30]]], ['design-kit', [['ui-checklist', 'Check a screen for spacing, contrast and states.', 40]]]]
+  const plugins = [['team-toolkit', [['incident-report', 'Write an incident report from logs and notes.', 25], ['onboarding-guide', 'Draft an onboarding guide for a new teammate.', 30]]], ['design-kit', [['ui-checklist', 'Check a screen for spacing, contrast and states.', 40]]], ['api-lab', [['api-contract', 'Compare an API with its published contract.', 25]]]]
   const installed = {}
   for (const [name, skills] of plugins) {
     const dir = at('.claude', 'plugins', 'cache', 'acme-tools', name, '1.2.0')
@@ -68,6 +68,17 @@ async function buildHome(home, userData, lang) {
     for (const [s, description, n] of skills) await skill(path.join(dir, 'skills'), s, description, steps(s, n))
     installed[`${name}@acme-tools`] = [{ scope: 'user', installPath: dir, version: '1.2.0' }]
   }
+  // Il marketplace offre anche a Codex design-kit (già su tutti e due, in archivio) e api-lab (solo in Claude: si propone). team-toolkit resta in mirroring.
+  const market = at('.claude', 'plugins', 'marketplaces', 'acme-tools')
+  await write(path.join(market, '.claude-plugin', 'marketplace.json'), { name: 'acme-tools', owner: { name: 'Acme' }, plugins: ['design-kit', 'api-lab'].map((name) => ({ name, source: `./${name}` })) })
+  for (const name of ['design-kit', 'api-lab']) {
+    const dir = at('.claude', 'plugins', 'cache', 'acme-tools', name, '1.2.0')
+    await write(path.join(dir, '.codex-plugin', 'plugin.json'), { name, version: '1.2.0', description: `${name} plugin` })
+    if (name === 'api-lab') await write(path.join(dir, '.mcp.json'), { mcpServers: { 'api-mock': { command: 'npx', args: ['-y', '@acme/api-mock'] } } })
+    await fs.cp(dir, path.join(market, name), { recursive: true })
+  }
+  await write(at('.claude', 'plugins', 'known_marketplaces.json'), { 'acme-tools': { source: { source: 'github', repo: 'acme/tools' }, installLocation: market } })
+  await fs.cp(path.join(market, 'design-kit'), at('.codex', 'plugins', 'cache', 'acme-tools', 'design-kit', '1.2.0'), { recursive: true })
   await write(at('.claude', 'plugins', 'installed_plugins.json'), { version: 2, plugins: installed })
   await write(at('.claude', 'settings.json'), { enabledPlugins: Object.fromEntries(Object.keys(installed).map((id) => [id, true])) })
 
@@ -95,6 +106,8 @@ skills:
 instructions: {}
 mcp: {}
 repos: {}
+plugins:
+  design-kit@acme-tools: { targets: [claude, codex] }
 `)
 
   // Server MCP senza segreti: comandi e indirizzi inventati, che nessuno avvia.
@@ -104,7 +117,7 @@ repos: {}
       'docs-search': { type: 'http', url: 'https://mcp.example.com/docs' }
     }
   })
-  await write(at('.codex', 'config.toml'), '[mcp_servers.issues]\ncommand = "npx"\nargs = ["-y", "@acme/issues-mcp"]\n\n[mcp_servers.browser]\ncommand = "npx"\nargs = ["-y", "@acme/browser-mcp"]\n')
+  await write(at('.codex', 'config.toml'), '[plugins."design-kit@acme-tools"]\nenabled = true\n\n[marketplaces.acme-tools]\nsource_type = "git"\nsource = "https://github.com/acme/tools.git"\n\n[mcp_servers.issues]\ncommand = "npx"\nargs = ["-y", "@acme/issues-mcp"]\n\n[mcp_servers.browser]\ncommand = "npx"\nargs = ["-y", "@acme/browser-mcp"]\n')
 
   for (const p of PROJECTS) {
     const dir = path.join(roots, p.name)

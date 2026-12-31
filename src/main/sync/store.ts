@@ -3,8 +3,9 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import YAML from 'yaml'
 import { tr } from '@shared/i18n'
-import type { BackupInfo, InstructionsTargetId, ItemDefault, LinkMode, McpTargetId, MirrorSource, SkillTargetId, SyncLogEntry } from '@shared/types'
+import type { BackupInfo, InstructionsTargetId, ItemDefault, LinkMode, McpTargetId, MirrorSource, ScopeAppId, SkillTargetId, SyncLogEntry } from '@shared/types'
 import { exists } from '../core/fsutil'
+import { PLUGIN_ID } from '../scanner/pluginParts'
 import { inspect, move, removeLink } from './fsops'
 
 // ---------------- Manifest dell'archivio (polycontext.yaml) ----------------
@@ -18,6 +19,8 @@ export interface Manifest {
   skills: Record<string, { targets: SkillTargetId[]; default?: ItemDefault; sharedCodex?: boolean; mirror?: MirrorSource }>
   instructions: Record<string, { file: string; targets: InstructionsTargetId[] }>
   mcp: Record<string, { targets: McpTargetId[]; default?: ItemDefault }>
+  /** Plugin voluti su più agenti, per id (<nome>@<marketplace>): solo l'intenzione, niente comandi, indirizzi o versioni. */
+  plugins?: Record<string, { targets: ScopeAppId[] }>
   /** Eccezioni per repo (percorso del repo principale): chiavi skill:<nome> e mcp:<nome>. */
   repos: Record<string, RepoRules>
 }
@@ -33,18 +36,20 @@ const manifestHeader = (): string =>
     `# PolyContext: elementi gestiti da questo archivio e dove vengono collegati.
 # Destinazioni skill: claude (~/.claude/skills), agents (~/.agents/skills: Codex e Orca·Codex), codex (~/.codex/skills).
 # Destinazioni istruzioni: codex-agents (~/.codex/AGENTS.md), claude-md (import in ~/.claude/CLAUDE.md).
-# Destinazioni MCP: mcp-claude (~/.claude.json, anche Orca·Claude), mcp-codex (~/.codex/config.toml, anche Orca·Codex), mcp-opencode (~/.config/opencode/opencode.json).
+# Destinazioni MCP: mcp-claude (~/.claude.json, anche Orca·Claude), mcp-codex (~/.codex/config.toml, anche Orca·Codex), mcp-opencode (~/.config/opencode/opencode.json), mcp-cursor (~/.cursor/mcp.json), mcp-copilot (~/.copilot/mcp-config.json).
 # default: on (acceso ovunque, se manca) oppure off (acceso solo nei repo elencati in repos.<percorso>.on).
 # repos: eccezioni per repo. on accende un elemento spento di default, off spegne uno acceso.
 # mirror: la skill resta nell'agente che la distribuisce (from), qui c'è solo un riferimento che PolyContext rigenera.
+# plugins: plugin voluti su claude e codex. Ogni agente installa il suo dal marketplace, qui non c'è nessun file.
 `,
     `# PolyContext: items managed by this library and where they are linked.
 # Skill targets: claude (~/.claude/skills), agents (~/.agents/skills: Codex and Orca·Codex), codex (~/.codex/skills).
 # Instructions targets: codex-agents (~/.codex/AGENTS.md), claude-md (import in ~/.claude/CLAUDE.md).
-# MCP targets: mcp-claude (~/.claude.json, also Orca·Claude), mcp-codex (~/.codex/config.toml, also Orca·Codex), mcp-opencode (~/.config/opencode/opencode.json).
+# MCP targets: mcp-claude (~/.claude.json, also Orca·Claude), mcp-codex (~/.codex/config.toml, also Orca·Codex), mcp-opencode (~/.config/opencode/opencode.json), mcp-cursor (~/.cursor/mcp.json), mcp-copilot (~/.copilot/mcp-config.json).
 # default: on (on everywhere, if missing) or off (on only in the repos listed in repos.<path>.on).
 # repos: per-repo exceptions. on turns on an item that is off by default, off turns off one that is on.
 # mirror: the skill stays in the agent that distributes it (from), here is only a reference that PolyContext regenerates.
+# plugins: plugins wanted on claude and codex. Each agent installs its own from the marketplace, there are no files here.
 `
   )
 
@@ -52,10 +57,19 @@ export function emptyManifest(): Manifest {
   return { version: 1, skills: {}, instructions: {}, mcp: {}, repos: {} }
 }
 
+function readPlugins(raw: unknown): Manifest['plugins'] {
+  const out: NonNullable<Manifest['plugins']> = {}
+  for (const [id, v] of Object.entries((raw && typeof raw === 'object' ? raw : {}) as Record<string, { targets?: unknown } | null>)) {
+    const targets = Array.isArray(v?.targets) ? (['claude', 'codex'] as const).filter((t) => (v.targets as unknown[]).includes(t)) : []
+    if (PLUGIN_ID.test(id) && targets.length) out[id] = { targets }
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
 export async function loadManifest(root: string): Promise<Manifest | null> {
   try {
     const raw = YAML.parse(await fs.readFile(path.join(root, MANIFEST_FILE), 'utf8')) as Partial<Manifest> | null
-    return { version: 1, skills: raw?.skills ?? {}, instructions: raw?.instructions ?? {}, mcp: raw?.mcp ?? {}, repos: raw?.repos ?? {} }
+    return { version: 1, skills: raw?.skills ?? {}, instructions: raw?.instructions ?? {}, mcp: raw?.mcp ?? {}, plugins: readPlugins(raw?.plugins), repos: raw?.repos ?? {} }
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw new Error(tr(`${MANIFEST_FILE} non leggibile: ${(e as Error).message}`, `${MANIFEST_FILE} is not readable: ${(e as Error).message}`))
@@ -68,6 +82,7 @@ export async function saveManifest(root: string, m: Manifest): Promise<void> {
     skills: Object.fromEntries(Object.keys(m.skills).sort().map((k) => [k, m.skills[k]])),
     instructions: m.instructions,
     mcp: Object.fromEntries(Object.keys(m.mcp).sort().map((k) => [k, m.mcp[k]])),
+    ...(Object.keys(m.plugins ?? {}).length ? { plugins: Object.fromEntries(Object.entries(m.plugins!).sort(([a], [b]) => a.localeCompare(b))) } : {}),
     repos: Object.fromEntries(
       Object.keys(m.repos ?? {})
         .sort()
@@ -222,6 +237,13 @@ export class SyncLog {
 
 export type ValueFormat = 'json' | 'toml' | 'toml-skill' | 'doc' | 'text'
 
+/** Skill in mirroring tolta dall'archivio: la sua voce nel manifest e i progetti con un'eccezione, che il ripristino rimette. */
+export interface SavedMirror {
+  entry: Manifest['skills'][string]
+  on: string[]
+  off: string[]
+}
+
 interface StoredEntry {
   /** Riferimento di Poly Bridge. Il ripristino vale solo se c'è ancora il link previsto. */
   reference?: { expected?: string }
@@ -241,6 +263,7 @@ interface StoredEntry {
   /** kind 'mcp': voce di un file di configurazione; stored contiene la voce precedente (null se non c'era). */
   mcpName?: string
   mcpTarget?: McpTargetId
+  skill?: SavedMirror
   /** Nome dentro la cartella del backup (assente per i link: basta la destinazione). */
   stored?: string
 }
@@ -273,7 +296,7 @@ export class BackupSession {
   }
 
   /** Libera `p` mettendo da parte ciò che contiene. Nessuna operazione se il percorso è vuoto. */
-  async stash(p: string): Promise<void> {
+  async stash(p: string, skill?: SavedMirror): Promise<void> {
     const o = await inspect(p)
     if (o.kind === 'missing') return
     if (o.kind === 'link') {
@@ -282,7 +305,7 @@ export class BackupSession {
     } else {
       const stored = `${this.entries.length}-${path.basename(p)}`
       await move(p, path.join(this.dir, stored))
-      this.entries.push({ originalPath: p, kind: o.kind, stored })
+      this.entries.push({ originalPath: p, kind: o.kind, stored, ...(skill ? { skill } : {}) })
     }
     await this.flush()
   }

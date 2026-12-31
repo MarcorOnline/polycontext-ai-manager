@@ -26,6 +26,8 @@ export function actionVerb(a: SyncAction): string {
       return tr('Smetti di gestire', 'Stop managing')
     case 'restore':
       return tr('Ripristina', 'Restore')
+    case 'install':
+      return tr('Installa', 'Install')
     case 'uninstall':
       return tr('Disinstalla', 'Uninstall')
     case 'scope':
@@ -84,12 +86,12 @@ export function checkHint(plan: SyncPlan): string {
 export const checkGroup = (a: SyncAction) => (a.id.startsWith('conflict:') ? a.id.replace(/:(push|pull)$/, '') : undefined)
 
 /**
- * Spunte di partenza: le scelte di conflitto partono vuote, nessuna versione si scarta senza una decisione esplicita.
+ * Spunte di partenza: le scelte di conflitto e le operazioni facoltative partono vuote, nessuna versione si scarta senza una decisione esplicita.
  * Nei piani a elementi (installazione di skill) partono vuote le operazioni degli elementi senza spunta.
  */
 export function defaultChecks(plan: SyncPlan): Set<string> {
   const off = new Set(plan.items?.filter((i) => !i.checked).map((i) => i.key))
-  return new Set(plan.actions.filter((a) => !checkGroup(a) && !off.has(a.itemKey)).map((a) => a.id))
+  return new Set(plan.actions.filter((a) => !a.optional && !checkGroup(a) && !off.has(a.itemKey)).map((a) => a.id))
 }
 
 /** Elementi a rischio alto con almeno un'operazione spuntata: chiedono una conferma in più prima di applicare. */
@@ -102,7 +104,7 @@ export const riskyChecked = (plan: SyncPlan, checked: Set<string>): PlanItemInfo
  */
 export function canUndo(p: CopilotPlan): boolean {
   if (p.status !== 'applied' || !p.result?.backupId || p.undo?.result) return false
-  if (p.plan.kind === 'install' || p.plan.kind === 'uninstall' || p.plan.kind === 'restore') return false
+  if (['install', 'plugin', 'uninstall', 'restore'].includes(p.plan.kind)) return false
   const r = p.result
   const ids = new Set(p.appliedIds ?? [])
   const done = p.plan.actions.filter((a) => ids.has(a.id) && !r.failed.some((f) => f.id === a.id) && !r.skipped.some((x) => x.id === a.id))

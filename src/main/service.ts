@@ -7,6 +7,7 @@ import { CommandConsole } from './console/console'
 import { knownSecrets } from './console/mask'
 import { copilotWorkDir, createCopilot, type Copilot, type CopilotDeps } from './copilot/chat'
 import { claudeEnv, findClaude, runClaudeCommand } from './copilot/claudeCode'
+import { runCodexCommand } from './copilot/codex'
 import { approvalOps, ClaudeMcp } from './mcp/claudeMcp'
 import { startCopilotMcp, type CopilotMcp } from './copilot/mcpServer'
 import { analysisPrompt, computeSignal, readLastAnalysis, writeLastAnalysis } from './copilot/signal'
@@ -111,8 +112,9 @@ export class AppService extends EventEmitter<ServiceEvents> {
       getProjects: () => this.inventory?.projects.map((p) => p.path) ?? [],
       getProbes: () => this.skillProbes.recent(),
       getProfiles: () => this.getProfiles(),
-      // Solo per applicare una disinstallazione di plugin, su clic dell'utente.
-      runClaude: (args, cwd) => runClaudeCommand(args, cwd)
+      // Solo per installare o disinstallare un plugin applicando un piano, su clic dell'utente.
+      runClaude: runClaudeCommand,
+      runCodex: runCodexCommand
     })
     this.scout = new Scout(path.join(userData, 'scout'))
     this.claudeMcp = new ClaudeMcp({
@@ -291,12 +293,13 @@ export class AppService extends EventEmitter<ServiceEvents> {
     if ((scanChanged || langChanged || (!prev.onboarded && next.onboarded)) && next.onboarded) void this.scanNow()
     else if (prev.scanIntervalMin !== next.scanIntervalMin) this.schedule()
     if (langChanged) void this.sync.refresh()
-    // Nascondere o mostrare OpenCode cambia le destinazioni dell'archivio (sync/context.ts › hasTarget).
+    // Nascondere o mostrare uno strumento cambia le destinazioni dell'archivio (sync/context.ts › hasTarget).
     if (prev.ssotPath !== next.ssotPath || prev.sync.watch !== next.sync.watch || hiddenChanged) {
       await this.sync.restartWatcher()
       void this.sync.refresh()
     }
-    return next
+    // Durante le attese può essere arrivata un'altra modifica: si risponde con lo stato attuale, non con quello di questa.
+    return this.settings.get()
   }
 
   // ---------------- Uso delle skill (cronologie delle chat, sola lettura) ----------------
@@ -376,7 +379,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     const s = this.settings.get()
     const info = rules ? { file: '', exists: true, rules, builtin: false } : await loadRules(s.ssotPath)
     const inv = this.inventory
-    if (!inv) return { computedAt: new Date().toISOString(), rules: info, byRepo: {}, user: [], stuck: {} }
+    if (!inv) return { computedAt: new Date().toISOString(), rules: info, byRepo: {}, user: [], align: [], stuck: {} }
     const usage = await this.getSkillUsage().catch(() => undefined)
     const manifest = await loadManifest(s.ssotPath).catch(() => null)
     const facts = (this.facts ??= new RepoFacts(s.excludeDirs))
@@ -580,6 +583,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
         return this.sync.planAdopt(req.requests)
       case 'share':
         return this.sync.planShare(this.inventory, req.app, req.instances, req.repo)
+      case 'plugin':
+        return this.sync.planPlugin(this.inventory, req.id)
       case 'unmanage':
         return this.sync.planUnmanage(req.keys)
       case 'remove':

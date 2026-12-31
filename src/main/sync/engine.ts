@@ -29,29 +29,31 @@ import type {
   UninstallRequest,
   EditOp
 } from '@shared/types'
+import { TOOL_TARGETS } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { exists, isDir } from '../core/fsutil'
-import { inspect, probeFileLinkMode, samePath } from './fsops'
+import { fingerprint, inspect, probeFileLinkMode, samePath } from './fsops'
 import type { RepoAccess } from './configFiles'
 import { analyzeRepo, repoRulesKey } from './scope'
 import { BackupSession, commitAll, ensureArchive, listBackups, saveManifest, StateFile, SyncLog } from './store'
-import { SKILL_TARGETS, INSTR_FILE, parseKey, targetPath, tilde, hasTarget, ctx, scopeCtx, type SyncEngineOptions } from './context'
+import { SKILL_TARGETS, TOOL_TARGET_IDS, INSTR_FILE, parseKey, targetPath, tilde, hasTarget, ctx, scopeCtx, type SyncEngineOptions } from './context'
 import { installerChecks, checkSkill, checkInstructions, checkMcp, recordClean } from './status'
 import { orcaMcp, orcaNote } from './orcaMcp'
 import { computeCandidates } from './candidates'
 import { autoApplyBlock, type PlanRecord } from './plan'
 import { referenceChanges, planReferences } from './planBridge'
 import { planShare, planAdopt, planInstall, type InstallItem } from './planAdopt'
-import { buildRealign, suspendedMirrors } from './planRealign'
-import { mirrorItem, readMirrors, type Mirror } from './mirror'
+import { buildRealign } from './planRealign'
+import { mirrorItem, readMirrors, suspendedMirrors, type Mirror } from './mirror'
 import { planTarget, planScope } from './planScope'
+import { isPluginKey, managedPlugins, planPlugin, waitingFor } from './planPlugins'
 import { planUnmanage, planRemove, planUninstall } from './planRemove'
 import { planRules, planEdit, planRestore } from './planFiles'
 import { isStale, execute } from './execute'
 export { targetPath, type SyncEngineOptions } from './context'
 export type { InstallItem } from './planAdopt'
 
-const OP_ORDER: Record<SyncOp, number> = { scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: 5, rules: 0, remove: 0, edit: 5, mirror: 1 }
+const OP_ORDER: Record<SyncOp, number> = { install: -1, scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: 5, rules: 0, remove: 0, edit: 5, mirror: 1 }
 
 type Source = SyncLogEntry['source']
 
@@ -165,6 +167,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       }
       for (const r of base.repos) r.notes.push(...repoNotes(orca, r.repo))
     }
+    const plugins = await managedPlugins(c)
+    if (plugins.length) base.plugins = plugins
     const { reinstalled } = await installerChecks(this.state, c)
     if (reinstalled.length) base.reinstalled = reinstalled
     return base
@@ -173,7 +177,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
   /** Stato degli interruttori di un progetto qualsiasi (anche senza eccezioni registrate). */
   repoScope(repo: string): Promise<RepoScopeStatus> {
     return this.exclusive(async () => {
-      const sc = scopeCtx(await ctx(this.opts))
+      const sc = { ...scopeCtx(await ctx(this.opts)), suspended: suspendedMirrors(this.mirrors) }
       const { status } = await analyzeRepo(sc, repo)
       status.notes.push(...repoNotes(await orcaMcp(sc, { want: (_key, dir) => !!dir && samePath(dir, status.repo) }), status.repo))
       return status
@@ -195,6 +199,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
 
   planShare(inv: Inventory | null, app: string, ids: string | string[], repo?: string): Promise<SyncPlan> {
     return this.exclusive(() => planShare(this.env, inv, app, ids, repo))
+  }
+
+  planPlugin(inv: Inventory | null, id: string): Promise<SyncPlan> {
+    return this.exclusive(() => planPlugin(this.env, inv, id))
   }
 
   planAdopt(reqs: AdoptRequest[]): Promise<SyncPlan> {
@@ -297,8 +305,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         throw new Error(tr('Sorgente, destinazione o plugin cambiati. Ripeti l’anteprima.', 'Source, target or plugins changed. Preview again.'))
     }
     if (rec.libraryRoot) {
-      const adoption = rec.plan.actions.find(a => a.op === 'adopt')
-      if (!adoption || !ids.has(adoption.id) || !samePath(rec.libraryRoot, c.root) || (await inspect(adoption.path)).kind !== 'missing')
+      // Contano solo le skill scelte: togliere la spunta a una non ferma le altre.
+      const adoptions = rec.plan.actions.filter(a => a.op === 'adopt' && ids.has(a.id))
+      const changed = await Promise.all(adoptions.map(async a => (await fingerprint(a.path)) !== (rec.internals.get(a.id)?.fp ?? 'missing')))
+      if (!adoptions.length || !samePath(rec.libraryRoot, c.root) || changed.some(Boolean))
         throw new Error(tr('Verifica l’archivio e conferma l’adozione con una nuova anteprima.', 'Check the library and confirm adoption with a new preview.'))
     }
     const label = {
@@ -311,17 +321,19 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       rules: tr('regole dei suggerimenti', 'suggestion rules'),
       remove: tr('rimozione dalle app', 'removal from the apps'),
       install: tr('installazione di skill', 'skill installation'),
+      plugin: tr('plugin su più agenti', 'plugin on several agents'),
       edit: tr('modifica dei file', 'file changes')
     }[rec.plan.kind]
     if (rec.plan.kind === 'scope' && rec.plan.actions.some((a) => a.op === 'scope') && !rec.plan.actions.some((a) => a.op === 'scope' && ids.has(a.id)))
       throw new Error(tr("Serve anche la modifica dell'archivio: senza, il riallineamento annullerebbe le altre", "The library change is needed too: without it, the realignment would undo the others"))
-    if (rec.plan.kind === 'adopt' || rec.plan.kind === 'install') await ensureArchive(c.root)
+    if (rec.plan.kind === 'adopt' || rec.plan.kind === 'install' || rec.plan.kind === 'plugin') await ensureArchive(c.root)
     this.applying = true
     this.emit('status', { ...(this.last ?? (await this.computeStatus())), busy: true })
     const session = new BackupSession(this.backupsRoot, `${label}${source === 'utente' ? '' : ` (${source === 'scansione' ? tr('scansione', 'scan') : source})`}`)
     const logs: SyncLogEntry[] = []
     const appliedTargets = new Map<string, Set<SyncTargetId>>()
     const groupsDone = new Set<string>()
+    const done = new Set<string>()
     try {
       // Fotografia dell'archivio prima di toccarlo.
       const localReferences = !!rec.references || [...rec.internals.values()].every(i => i.restoreReference || i.restoreHooks)
@@ -354,6 +366,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
               continue
             }
           }
+          if (waitingFor(a, int, done)) {
+            result.skipped.push({ id: a.id, reason: tr("serve prima l'installazione del plugin", 'the plugin has to be installed first') })
+            continue
+          }
           if (rec.plan.targetChange && (result.failed.length || result.skipped.length)) {
             result.skipped.push({ id: a.id, reason: tr('Piano interrotto', 'Plan interrupted') })
             continue
@@ -370,6 +386,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             appliedTargets.set(a.itemKey, s)
           }
           result.applied++
+          done.add(a.id)
         } catch (e) {
           this.opts.diagnostics?.record('sync.action', 'error', { plan: rec.plan.id, source, op: a.op, error: e })
           entry.ok = false
@@ -380,7 +397,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         logs.push(entry)
       }
       // Il manifest elenca solo le destinazioni realmente collegate.
-      for (const a of actions.filter((x) => x.op === 'adopt')) {
+      for (const a of actions.filter((x) => x.op === 'adopt' && !isPluginKey(x.itemKey))) {
         const int = rec.internals.get(a.id)!
         if (result.failed.some((f) => f.id === a.id) || result.skipped.some((s) => s.id === a.id)) continue
         const { kind, name } = parseKey(a.itemKey)
@@ -403,6 +420,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       // Senza archivio (piani di soli plugin o default per l'utente, e il loro ripristino) non c'è un manifest da salvare.
       if (
         (!rec.plan.targetChange || (!result.failed.length && !result.skipped.length)) &&
+        // Con un'installazione non riuscita l'archivio non cambia, e intanto può averlo cambiato l'utente.
+        (rec.plan.kind !== 'plugin' || actions.some((a) => a.op !== 'install' && done.has(a.id))) &&
         !localReferences && actions.some((a) => a.op === 'adopt' || a.op === 'unmanage' || a.op === 'remove' || a.op === 'restore' || (a.op === 'scope' && !result.failed.some((f) => f.id === a.id) && !result.skipped.some((x) => x.id === a.id))) &&
         (await isDir(c.root))
       )
@@ -563,7 +582,8 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     for (const dir of dirs) if (await isDir(dir)) add(dir, true, (f) => /(^|[\\/])(SKILL\.md|[^\\/]+\.json|[^\\/.]+)$/.test(f) && !/(^|[\\/])(\.git|node_modules)([\\/]|$)/.test(f))
     add(paths.codex.home, false, (f) => f === 'AGENTS.md' || f === 'config.toml')
     add(paths.claude.home, false, (f) => f === 'CLAUDE.md')
-    if (hasTarget({ opts: this.opts, paths }, 'mcp-opencode')) add(paths.tools!.opencode!, false, (f) => /^opencode\.jsonc?$/.test(f))
+    for (const t of TOOL_TARGET_IDS)
+      if (hasTarget({ opts: this.opts, paths }, t)) add(paths.tools![TOOL_TARGETS[t]]!, false, (f) => (t === 'mcp-opencode' ? /^opencode\.jsonc?$/.test(f) : f === path.basename(targetPath(paths, t, 'x'))))
     add(path.dirname(paths.claude.stateJson), false, (f) => f === path.basename(paths.claude.stateJson))
   }
 

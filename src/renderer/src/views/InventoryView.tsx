@@ -1,14 +1,14 @@
 import { NativeAction } from './NativeAction'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { tr } from '@shared/i18n'
-import { APP_LABELS, bridgeAvailable, presentApps, targetApp, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location } from '@shared/types'
+import { APP_LABELS, bridgeAvailable, isMcpToolApp, isToolTarget, presentApps, TARGET_APP_NAMES, targetApp, TOOL_TARGETS, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location } from '@shared/types'
 import type { Ctx } from '../App'
 import { useInventoryPlan } from './useInventoryPlan'
 import { activeText, claudePluginState, claudePluginStates, entityCopies, entityWeight, fmtTokens, instanceWeight, instMap, isLoaded, KIND_LABEL, locMap, mcpSchemas, mcpUseCounts, mcpUseOf, reasonText, relTime, shadowText, skillUseCounts, STATUS_LABEL, toolSearchMode, usageName } from '../lib/model'
 import { Connectors } from './ClaudeMcpStatus'
 import { AskButton } from '../copilot/AskButton'
 import { askEntity, askStatus } from '../copilot/prompts'
-import { projectExceptions, shareRoute, syncedWarnings } from '@shared/inventorySets'
+import { pluginOf, pluginText, projectExceptions, shareRoute, syncedWarnings } from '@shared/inventorySets'
 import { ProjectPicker, SetIcon, useSyncStatus } from './InventorySets'
 import './inventory.css'
 
@@ -49,6 +49,8 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const project = inv.projects.find(p => p.path === repo)
   const busy = action.busy || !sync || sync.busy || !!sync.error || failed
   const managed = new Map(sync?.items.filter(i => i.kind !== 'instructions').map(i => [i.key.toLowerCase(), i]))
+  /** Plugin che in archivio è voluto su ogni agente. */
+  const wanted = (e: Entity) => (e.kind === 'plugin' ? sync?.plugins?.find(p => p.id === e.name) : undefined)
   const entities = [...inv.entities]
   const known = new Set(entities.map(e => e.key))
   for (const [key, i] of managed) {
@@ -58,7 +60,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const warnings = syncedWarnings(inv, query)
   const rows = entities.filter((e) => {
     const item = managed.get(e.key)
-    if (managedOnly && !item) return false
+    if (managedOnly && !item && !wanted(e)) return false
     if (kind && e.kind !== kind) return false
     if (status && (status === IGNORED ? !e.ignored : e.status !== status || e.ignored)) return false
     if (app && !e.apps.includes(app) && !item?.destinations?.some(t => targetApp(t) === app)) return false
@@ -128,7 +130,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
             </option>
           ))}
         </select>
-        <label className="row small" title={tr('Skill e MCP locali copiati in più progetti, o generali con copie locali: da portare fuori', 'Local skills and MCP servers copied into several projects, or general ones with local copies: worth moving out')}>
+        <label className="row small" title={tr('Skill e MCP locali copiati in più progetti, o generali con copie locali', 'Local skills and MCP servers copied into several projects, or general ones with local copies')}>
           <input type="checkbox" checked={spreadOnly} onChange={(e) => setSpreadOnly(e.target.checked)} />
           {tr('copiati in più posti', 'copied in several places')}
         </label>
@@ -180,6 +182,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
             const isOpen = open === e.key
             const item = managed.get(e.key)
             const copies = e.instanceIds.map(id => insts.get(id)!)
+            const everywhere = wanted(e)
             const source = e.kind === 'plugin' && e.name.endsWith('@synced')
             const skills = cloud.filter(i => source ? i.source === 'plugin:' + e.name : e.instanceIds.includes(i.id))
             const locked = !item && (source || skills.length > 0 || copies.some(i => i.source?.endsWith('@synced')))
@@ -195,11 +198,13 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
             const reach = enabled
               ? except.length ? tr(`Tutti tranne ${except.length}`, `All but ${except.length}`) : tr('Tutti', 'All')
               : except.length ? tr(`Solo ${except.length}`, `Only ${except.length}`) : tr('Nessuno', 'None')
+            const follow = (item?.destinations ?? []).filter(isToolTarget).map(t => TOOL_TARGETS[t]).filter(a => apps.includes(a)).map(a => APP_LABELS[a])
             const exceptText = except.length ? (enabled ? tr('Spento in: ', 'Off in: ') : tr('Acceso in: ', 'On in: ')) + except.join(', ')
-              + (apps.includes('opencode') && item?.destinations?.includes('mcp-opencode') ? tr('. OpenCode non applica le eccezioni per progetto.', '. OpenCode does not apply per-project exceptions.') : '') : ''
+              + (follow.length ? tr(`. Seguono solo il valore generale: ${follow.join(', ')}.`, `. Only follow the general setting: ${follow.join(', ')}.`) : '') : ''
             const present = presentIn(e, insts, locs)
             // Skill distribuite da claude.ai o da un plugin e non ancora in archivio: si portano lì in mirroring, per tutti gli agenti.
-            const mirrors = skills.map(i => managed.get('skill:' + i.name.toLowerCase())).filter(m => m?.mirror)
+            // Il nome non basta: un altro plugin può avere una skill omonima.
+            const mirrors = skills.map(i => ({ i, m: managed.get('skill:' + i.name.toLowerCase()) })).filter(({ i, m }) => m?.mirror && m.mirror.source === i.source).map(({ m }) => m!)
             const shareable = (from: 'claude' | 'codex') => (e.kind === 'plugin' ? skills : copies)
               .filter(i => i.kind === 'skill' && isLoaded(i) && (!i.native || i.synced) && shareRoute(i) === 'mirror' && locs.get(i.locationId)?.consumers.includes(from) && !managed.has('skill:' + i.name.toLowerCase()))
             const scope = (on: boolean, app?: 'claude' | 'codex') => action.preview(() =>
@@ -215,7 +220,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                   </td>
                   <td className="inv-origin">
                     <span className={`tag ${e.kind}`}>{KIND_LABEL[e.kind]}</span>
-                    {item ? <><strong>Poly</strong>{item.mirror && tr(` · in mirroring da ${item.mirror.label}`, ` · mirrored from ${item.mirror.label}`)}</> : locked ? <span>{source ? 'claude.ai' : (skills[0] ?? copies.find(i => i.source?.startsWith('plugin:') && isLoaded(i)))?.source?.slice(7).split('@')[0] || 'claude.ai'}</span>
+                    {everywhere ? <><strong>Poly</strong> · {pluginText(everywhere)}</> : item ? <><strong>Poly</strong>{item.mirror && tr(` · in mirroring da ${item.mirror.label}`, ` · mirrored from ${item.mirror.label}`)}</> : locked ? <span>{source ? 'claude.ai' : (skills[0] ?? copies.find(i => i.source?.startsWith('plugin:') && isLoaded(i)))?.source?.slice(7).split('@')[0] || 'claude.ai'}</span>
                       : <ScopeTags e={e} insts={insts} locs={locs} />}
                   </td>
                   <td onClick={ev => ev.stopPropagation()}>
@@ -247,7 +252,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                     } else if (locked && a === 'claude' && !shadow) {
                       const msg = tr('Sorgente gestita su claude.ai', 'Source managed on claude.ai') + ' · ' + (active ? tr('attiva', 'active') : tr('spenta', 'off'))
                       cell = <span className={active ? 'check' : 'muted'} role="img" aria-label={label + msg} title={msg}><SetIcon icon="lock" /></span>
-                    } else if (item && (a === 'claude' || a === 'codex' || (a === 'opencode' && item.kind === 'mcp'))) {
+                    } else if (item && (a === 'claude' || a === 'codex' || (isMcpToolApp(a) && item.kind === 'mcp'))) {
                       const on = !!item.destinations?.some(t => targetApp(t) === a)
                       cell = control(on, on ? tr('Rimuovi destinazione', 'Remove destination') : tr('Aggiungi destinazione', 'Add destination'),
                         () => action.preview(() => window.api.planTarget(item.key, a, !on)))
@@ -261,7 +266,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                           : share.length ? tr('Porta in archivio in mirroring: la ricevono tutti gli agenti', 'Mirror in the library: every agent gets it') : tr('Scegli un progetto per collegarla solo lì', 'Choose a project to link it there only')
                         : (on ? tr('Scollega', 'Unlink') : tr('Collega', 'Link')) + ' · ' + names.join(', ') + ' · ' + project.name
                       cell = control(on, msg, () => {
-                        if (!project && on) return action.preview(() => window.api.planUnmanage(mirrors.map(m => m!.key)))
+                        if (!project && on) return action.preview(() => window.api.planUnmanage(mirrors.map(m => m.key)))
                         if (!project && share.length) return action.preview(() => window.api.planShare('claude', share.map(i => i.id)))
                         if (!project) {
                           document.querySelector<HTMLButtonElement>('.distribution .inv-picker button')?.click()
@@ -273,8 +278,12 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       const installed = user.find(i => locs.get(i.locationId)?.consumers.includes(a))
                       const other = a === 'claude' ? 'codex' : 'claude'
                       const origin = user.find(i => i.enabled && locs.get(i.locationId)?.consumers.includes(other))
+                      const plugin = copies.find(i => isLoaded(i) && shareRoute(i) === 'install' && i.support?.status !== 'installed' && locs.get(i.locationId)?.consumers.includes(other))
                       if (toggle && installed) cell = control(installed.enabled, installed.enabled ? tr('Spegni', 'Turn off') : tr('Accendi', 'Turn on'), () => scope(!installed.enabled, a))
-                      else if (!present.has(a) && origin && (e.kind === 'skill' || e.kind === 'mcp'))
+                      else if (!present.has(a) && plugin) {
+                        const id = pluginOf(plugin)!
+                        cell = control(false, tr(`Installa il plugin ${id.split('@')[0]} anche in ${TARGET_APP_NAMES[a]}`, `Install the ${id.split('@')[0]} plugin in ${TARGET_APP_NAMES[a]} too`), () => action.preview(() => window.api.planPlugin(id)))
+                      } else if (!present.has(a) && origin && (e.kind === 'skill' || e.kind === 'mcp'))
                         cell = control(false, tr('Porta in Poly e condividi', 'Move to Poly and share'), () => action.preview(() => window.api.planShare(other, origin.id)))
                       else if (!present.has(a) && e.kind === 'skill' && shareable(other).length)
                         cell = control(false, tr('Porta in archivio in mirroring: la ricevono tutti gli agenti', 'Mirror in the library: every agent gets it'), () => action.preview(() => window.api.planShare(other, shareable(other)[0].id)))
@@ -527,7 +536,7 @@ function presentIn(e: Entity, insts: Map<string, Instance>, locs: Map<string, Lo
 
 /**
  * Portata: generale (utente, macchina, plugin) o locale (solo in alcuni progetti), con chi l'ha installata e se è in git.
- * Locale in più progetti, o generale con copie locali: è il caso da portare fuori (Elementi → Archivio e backup → Da adottare).
+ * Locale in più progetti, o generale con copie locali: è il caso da portare fuori, tranne le copie di un installatore (Elementi → Archivio e backup → Da adottare).
  */
 function ScopeTags({ e, insts, locs }: { e: Entity; insts: Map<string, Instance>; locs: Map<string, Location> }) {
   if (e.native) return <span className="muted">{tr('Nativo', 'Native')}</span>
@@ -555,7 +564,9 @@ function ScopeTags({ e, insts, locs }: { e: Entity; insts: Map<string, Instance>
         ? {
             cls: 'scope spread',
             label: tr(`locale · ${projects.length} progetti`, `local · ${projects.length} projects`),
-            title: tr(`Copiata in ${projects.map(name).join(', ')}: si può portare fuori, una copia invece di ${projects.length}`, `Copied into ${projects.map(name).join(', ')}: can be moved out, one copy instead of ${projects.length}`)
+            title: local.every((i) => i.origin)
+              ? tr(`Copiata in ${projects.map(name).join(', ')} da un installatore, che la aggiorna lì`, `Copied into ${projects.map(name).join(', ')} by an installer, which updates it there`)
+              : tr(`Copiata in ${projects.map(name).join(', ')}: si può portare fuori, una copia invece di ${projects.length}`, `Copied into ${projects.map(name).join(', ')}: can be moved out, one copy instead of ${projects.length}`)
           }
         : { cls: 'scope local', label: `${tr('locale', 'local')} · ${name(projects[0] ?? '')}`, title: tr('Solo in questo progetto', 'Only in this project') }
   else {

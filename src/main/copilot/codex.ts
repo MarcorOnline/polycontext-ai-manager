@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { COPILOT_EFFORTS, type CopilotContext, type CopilotEffort, type CopilotItem, type CopilotModel } from '@shared/types'
 import { tr } from '@shared/i18n'
-import { claudeEnv, command, run, type ClaudeBin, type SetupRun } from './claudeCode'
+import { claudeEnv, command, run, runClient, type ClaudeBin, type SetupRun } from './claudeCode'
 import { MCP_NAME, type CopilotMcp } from './mcpServer'
 
 /**
@@ -41,6 +41,13 @@ export function findCodex(env: NodeJS.ProcessEnv = process.env): string | null {
     }
   }
   return null
+}
+
+/** Un comando del Codex installato. Lo usa solo l'applicazione di un piano che installa un plugin, su clic dell'utente. */
+export async function runCodexCommand(args: string[], cwd: string, opts: { install?: boolean } = {}, env = claudeEnv()): Promise<{ ok: boolean; out: string }> {
+  const bin = findCodex(env)
+  if (!bin) throw new Error(tr('Codex non trovato: installalo dal sito di OpenAI', 'Codex not found: install it from the OpenAI website'))
+  return runClient(bin, args, cwd, opts, env)
 }
 
 /** stdout e stderr insieme: `codex login status` scrive su stderr. */
@@ -92,7 +99,7 @@ const generation = (m: CodexModelInfo) => {
 }
 
 /**
- * I modelli di Codex per l'assistente, come bestModels per Claude: solo quelli dell'ultima generazione (gpt-6.2-*),
+ * I modelli di Codex per l'assistente, come bestModels per Claude: solo quelli dell'ultima generazione,
  * il predefinito per primo; ragionamento ristretto ai livelli comuni ai due motori. Senza numeri di versione restano tutti.
  */
 export function bestCodexModels(list: CodexModelInfo[]): CopilotModel[] {

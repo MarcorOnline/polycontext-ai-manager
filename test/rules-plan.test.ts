@@ -167,6 +167,7 @@ describe('segnale locale del copilota', () => {
     rules: { file: '', exists: false, rules: [], builtin: true },
     byRepo,
     user,
+    align: [],
     stuck: {}
   })
   const cand = (key: string, extra: Partial<AdoptCandidate> = {}): AdoptCandidate => ({ key, kind: 'skill', name: key, copies: [], identical: true, defaultTargets: [], ...extra })

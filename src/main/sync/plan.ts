@@ -2,7 +2,7 @@
 // e i motivi per cui un piano non si applica senza chiedere (autoApplyBlock).
 import type { HookChange } from './bridgeHooks'
 import type { Reference } from './skillReferences'
-import type { BridgeTarget, ItemDefault, McpTargetId, MirrorSource, SyncAction, SyncPlan, SyncTargetId } from '@shared/types'
+import type { BridgeTarget, ItemDefault, McpTargetId, MirrorSource, ScopeAppId, SyncAction, SyncPlan, SyncTargetId } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { defaultChecks } from '@shared/plans'
 import { normalize } from '../core/fsutil'
@@ -31,6 +31,8 @@ export interface Internal {
   replaceAll?: boolean
   group?: string
   backupId?: string
+  /** Ripristino di un collegamento in un progetto: se la cartella non c'è più, non si ricrea. */
+  project?: string
   entryIndex?: number
   /** Voce MCP: fp è l'impronta della voce, non del file (che Claude riscrive di continuo). */
   mcp?: { t: McpTargetId; name: string }
@@ -47,6 +49,14 @@ export interface Internal {
   repos?: string[]
   /** uninstall: l'installazione da togliere, i file che il comando cambia (copiati nel backup) e la cartella da cui lanciarlo. */
   uninstall?: { inst: ClaudeInstallation; files: string[]; cwd: string }
+  /** install: il plugin da installare nell'agente `to`, con l'impronta di ciò che esegue e il marketplace da registrare. from: la copia dell'altro agente. */
+  install?: { id: string; to: ScopeAppId; from?: string; hash: string; add?: { source: string; ref?: string } }
+  /** adopt di un plugin: solo la voce nel manifest. */
+  pluginEntry?: boolean
+  /** Id dell'operazione che deve riuscire prima di questa. */
+  needs?: string
+  /** Il plugin che deve essere ancora installato e acceso in Claude e Codex quando si applica. */
+  both?: string
   /** rules: il testo di rules.yaml da scrivere (l'impronta del file di partenza è in fp). */
   rulesText?: string
   /** adopt e mirror: il riferimento da scrivere in archivio al posto di una copia. */
@@ -56,6 +66,8 @@ export interface Internal {
   /** edit: la modifica a un file di configurazione (proponi_modifica), con l'impronta di quello che cambia. */
   fileEdit?: FileEdit
 }
+
+export type Gate = Pick<Internal, 'needs' | 'both'>
 
 export interface PlanRecord {
   references?: { target: BridgeTarget; repo: string; only?: string[]; remove: boolean; sourceIds?: string[] }
@@ -93,7 +105,7 @@ export function push(rec: PlanRecord, a: Omit<SyncAction, 'id'> & { id?: string 
 }
 
 /** fp: impronta attesa al momento di applicare, se diversa da quella di adesso (es. 'missing' dove il piano toglie prima la copia). */
-export async function pushEdit(c: Ctx, rec: PlanRecord, e: PlannedEdit, fp?: string): Promise<void> {
+export async function pushEdit(c: Ctx, rec: PlanRecord, e: PlannedEdit, fp?: string, extra: Gate = {}): Promise<void> {
   const ed = e.edit
   const where = ed.kind === 'link' || ed.kind === 'unlink' ? ed.path : ed.file
   const sub =
@@ -117,7 +129,7 @@ export async function pushEdit(c: Ctx, rec: PlanRecord, e: PlannedEdit, fp?: str
     if (!rec.plan.warnings.includes(w)) rec.plan.warnings.push(w)
     return
   }
-  push(rec, { id, op: e.op, itemKey: e.itemKey, path: where, detail: e.detail, auto: e.auto, backup: ed.kind !== 'link' && ed.kind !== 'unlink' }, { edit: ed, editFp: fp ?? (await editFp(ed)) })
+  push(rec, { id, op: e.op, itemKey: e.itemKey, path: where, detail: e.detail, auto: e.auto, backup: ed.kind !== 'link' && ed.kind !== 'unlink' }, { edit: ed, editFp: fp ?? (await editFp(ed)), ...extra })
 }
 
 /**
@@ -130,7 +142,7 @@ export async function autoApplyBlock(env: PlanEnv, planId: string): Promise<stri
   const rec = env.plans.get(planId)
   if (!rec) return tr('l’anteprima è scaduta', 'the preview has expired')
   const kind = rec.plan.kind
-  if (kind === 'install' || kind === 'uninstall') return tr('installa o disinstalla qualcosa', 'it installs or uninstalls something')
+  if (kind === 'install' || kind === 'plugin' || kind === 'uninstall') return tr('installa o disinstalla qualcosa', 'it installs or uninstalls something')
   if (kind === 'restore') return tr('è un ripristino', 'it is a restore')
   if (rec.repoAccessRequested) return tr('la modifica richiede il tuo consenso sul progetto', 'this project change needs your approval')
   if (rec.references) return tr('la condivisione delle skill richiede conferma', 'skill sharing requires confirmation')

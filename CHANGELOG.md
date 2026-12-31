@@ -2,6 +2,50 @@
 
 What changes for people using PolyContext, newest first. Cosa cambia per chi usa PolyContext, dalla versione più recente.
 
+## 0.32.0
+
+### English
+
+- **Plugins on every agent.** The library now records what you want on each agent, and Poly picks how to get it there. If a plugin works in both Claude and Codex, drag any part of it to the library: Poly installs the whole plugin in the agent that lacks it, from the same marketplace. The preview shows the source, skills, hooks, MCP servers, extra tokens and exact commands. If what gets downloaded differs from the preview, Poly uninstalls it right away.
+- Skills from claude.ai, and from plugins the other agent can’t install, still go to mirroring. Poly now says why a plugin can’t be installed there. If it becomes available later, Poly suggests the switch and ends mirroring only once the installation is verified.
+- **Agents → Plugins on one agent only** lists plugins that are on in one agent and available for the other, with their token cost. **Fine as it is** puts a suggestion away.
+- Every item in the library says how it reaches the agents: “Installed on every agent”, “Mirrored from Claude” or “Kept by Poly”. A plugin is a single entry, with its state and version on each agent.
+- Skills an installer such as spec-kit copies into your projects are no longer offered for the library. They show up as managed by that installer.
+- Plugins are read with the same rules Claude and Codex use, so skills in subfolders and commands that Codex turns into skills are now counted.
+- **Library MCP servers also reach Cursor and GitHub Copilot CLI**, if installed. In **Items**, managed MCP servers have a circle for each of them. New servers you bring into the library have these destinations already selected when nothing is lost in translation. Each change goes through a preview and a backup, and touches only that server’s entry.
+- Like OpenCode, Cursor and Copilot only follow the general setting. Turning a server off for everyone removes its entry, and turning it on again puts it back.
+- A server that only exists in Cursor or Copilot can now be brought into the library.
+- PolyContext now reads the MCP servers turned off in the GitHub Copilot settings, for all projects or a single one.
+- Settings: hiding several tools in a row no longer loses a choice. Number fields show the value actually saved, and leaving one empty no longer saves zero.
+- **Probe → Skills**: the “Choice not saved” warning goes away once a choice is saved.
+- **Mirroring, safer with your files.** Removing a mirrored skill from the library shows a preview first when it would change a project’s Claude settings. Realign no longer offers to move a Codex skill of yours that has the same name. If an installer writes its own skill over Poly’s reference, Poly keeps it and asks which one you want.
+- In **Items**, the dot of a plugin no longer ends the mirroring of a skill with the same name from another plugin.
+- Restoring a backup brings mirroring back as it was, including for a single project. It no longer drops other skills from the library.
+- Poly no longer recreates the folder of a project you deleted or renamed, and leaves alone the worktrees Orca is still preparing.
+- “Stop managing” a skill that is on in some projects only now leaves a normal copy there, instead of a link to the library.
+- One skill with an unsupported name no longer stops a whole plugin from being mirrored, and you can untick any skill in the preview. Poly also leaves out skills when Claude and Codex share the same skills folder.
+
+### Italiano
+
+- **Plugin su ogni agente.** L’archivio ora registra cosa vuoi su ogni agente, e Poly sceglie come portarcelo. Se un plugin funziona sia in Claude sia in Codex, trascinane in archivio una qualsiasi parte: Poly installa il plugin intero nell’agente che non lo ha, dallo stesso marketplace. L’anteprima mostra origine, skill, hook, server MCP, token in più e comandi esatti. Se quello che si scarica è diverso dall’anteprima, Poly lo disinstalla subito.
+- Le skill di claude.ai, e dei plugin che l’altro agente non può installare, vanno ancora in mirroring. Poly ora dice perché un plugin lì non si può installare. Se più avanti diventa disponibile, Poly propone il passaggio e termina il mirroring solo a installazione verificata.
+- **Agenti → Plugin presenti in un agente solo** elenca i plugin accesi in un agente e disponibili per l’altro, con il peso in token. **Va bene così** mette via la proposta.
+- Ogni elemento dell’archivio dice come arriva agli agenti: «Installato su ogni agente», «In mirroring da Claude» o «Custodito da Poly». Un plugin è una voce sola, con stato e versione in ogni agente.
+- Le skill che un installatore come spec-kit copia nei progetti non sono più proposte per l’archivio. Compaiono come gestite da quell’installatore.
+- I plugin si leggono con le stesse regole di Claude e Codex: ora contano anche le skill nelle sottocartelle e i comandi che Codex trasforma in skill.
+- **I server MCP dell’archivio arrivano anche a Cursor e GitHub Copilot CLI**, se installati. In **Elementi** i server MCP in archivio hanno un cerchio per ognuno. Per i server nuovi che porti in archivio queste destinazioni sono già spuntate, quando la traduzione non perde niente. Ogni modifica passa da anteprima e backup e tocca solo la voce di quel server.
+- Come OpenCode, Cursor e Copilot seguono solo il valore generale. Spegnere un server per tutti toglie la sua voce, riaccenderlo la rimette.
+- Un server che c’è solo in Cursor o in Copilot ora si può portare in archivio.
+- PolyContext legge i server MCP spenti nelle impostazioni di GitHub Copilot, per tutti i progetti o per uno solo.
+- Impostazioni: nascondere più strumenti di seguito non perde più una scelta. I campi numerici mostrano il valore salvato davvero, e lasciarne uno vuoto non salva più zero.
+- **Sonda → Skill**: l’avviso «Scelta non salvata» sparisce quando una scelta viene salvata.
+- **Mirroring più attento ai tuoi file.** Togliere dall’archivio una skill in mirroring passa dall’anteprima se cambia le impostazioni di Claude di un progetto. Riallinea non propone più di spostare una tua skill di Codex con lo stesso nome. Se un installatore scrive una sua skill al posto del riferimento di Poly, Poly la tiene e ti chiede quale vuoi.
+- In **Elementi** il pallino di un plugin non termina più il mirroring di una skill omonima di un altro plugin.
+- Ripristinare un backup rimette il mirroring com’era, anche per un solo progetto. Non fa più uscire altre skill dall’archivio.
+- Poly non ricrea più la cartella di un progetto cancellato o rinominato, e non tocca i worktree che Orca sta ancora preparando.
+- «Smetti di gestire» una skill accesa solo in alcuni progetti ora lascia lì una copia normale, non un collegamento all’archivio.
+- Una skill con un nome non supportato non blocca più il mirroring di tutto il plugin, e nell’anteprima puoi togliere la spunta a qualsiasi skill. Poly lascia fuori le skill anche quando Claude e Codex usano la stessa cartella.
+
 ## 0.31.0
 
 ### English
