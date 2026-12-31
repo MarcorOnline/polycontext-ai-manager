@@ -386,12 +386,33 @@ export interface RepoSuggestion {
   ignored?: boolean
 }
 
+/** Un plugin acceso in un agente e installabile anche nell'altro: si propone di averlo in tutti e due. */
+export interface PluginAlignment {
+  /** align|<id del plugin>, per lasciarlo così. */
+  id: string
+  plugin: string
+  name: string
+  from: ScopeAppId
+  to: ScopeAppId
+  /** Non ha una versione fatta per `to`, che però ne legge il formato. */
+  compatible: boolean
+  /** Cosa caricherebbe `to`. */
+  loads: Omit<PluginContents, 'weight'>
+  /** Token in più a ogni sessione di `to`. */
+  tokens: number
+  /** Le sue skill che oggi arrivano a `to` in mirroring: installandolo il mirroring finisce. */
+  mirrored: string[]
+  ignored?: boolean
+}
+
 export interface SuggestionsResult {
   computedAt: string
   rules: RulesInfo
   byRepo: Record<string, RepoSuggestion[]>
   /** Elementi mai usati in nessun repo: da spegnere per l'utente (default), non repo per repo. */
   user: RepoSuggestion[]
+  /** Plugin che un agente ha e l'altro potrebbe installare. */
+  align: PluginAlignment[]
   /** Skill mai usate nel repo che nessun interruttore per repo può spegnere (Codex fuori dall'archivio). */
   stuck: Record<string, { app: 'codex'; names: string[] }>
 }
@@ -1184,6 +1205,8 @@ export type CopilotPlanRequest =
   | { kind: 'adopt'; requests: AdoptRequest[] }
   /** Skill di claude.ai o di un plugin da tenere in archivio in mirroring (istanze dell'inventario). */
   | { kind: 'share'; app: 'claude' | 'codex'; instances: string[]; repo?: string }
+  /** Un plugin di Claude o di Codex da avere in tutti e due: ognuno installa il suo dal marketplace. */
+  | { kind: 'plugin'; id: string }
   | { kind: 'unmanage'; keys: string[] }
   | { kind: 'remove'; keys: string[] }
   | { kind: 'realign' }

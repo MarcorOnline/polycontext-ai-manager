@@ -3,6 +3,7 @@ import { appBudget, claudePluginState, claudePluginStates, inProject, mcpUsageKe
 import type { Manifest } from '../sync/store'
 import { isActive, overrideOf } from '../sync/scope'
 import { normalize } from '../core/fsutil'
+import { pluginAlignments } from './align'
 import { keyMatches } from './rules'
 import type { Keep } from '@shared/keep'
 import { tr } from '@shared/i18n'
@@ -190,7 +191,7 @@ export async function suggest(input: SuggestInput): Promise<SuggestionsResult> {
     if (out.size) byRepo[repo] = [...out.values()]
   }
   const user = usage ? userSuggestions(rules.rules, usage, now, inv, m, keep, ignored).filter(s => !natives.has(s.key.toLowerCase())) : []
-  return { computedAt: new Date(now).toISOString(), rules, byRepo, user, stuck }
+  return { computedAt: new Date(now).toISOString(), rules, byRepo, user, align: pluginAlignments(inv, m, ignored), stuck }
 }
 
 // ---------------- Default per l'utente ----------------

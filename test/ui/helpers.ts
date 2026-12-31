@@ -158,7 +158,7 @@ export function fakeApi() {
     getSuggestions: vi.fn(async () => ({
       computedAt: '2026-01-01T00:00:00Z',
       rules: { file: '/finto/rules.yaml', exists: false, rules: [], builtin: true },
-      byRepo: {}, user: [], stuck: {}
+      byRepo: {}, user: [], align: [], stuck: {}
     })),
     ignoreSuggestion: done(),
     ignoreStatus: done(),
@@ -208,6 +208,7 @@ export function fakeApi() {
     planReferences: vi.fn(async () => plan()),
     planRealign: vi.fn(async () => plan()),
     planUnmanage: vi.fn(async () => plan()),
+    planPlugin: vi.fn(async () => plan()),
     planRemove: vi.fn(async () => plan()),
     planRestore: vi.fn(async () => plan()),
     planUninstall: vi.fn(async () => plan()),

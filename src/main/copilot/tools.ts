@@ -37,7 +37,7 @@ import { DocEditError } from '../sync/docEdit'
 import { isProbeEngine, presentApps, PROBE_ENGINES, USAGE_DAYS, type EditOp } from '@shared/types'
 import { entityWeight, historySince, inProject, isLoaded, shadowText, mcpUseCounts, mcpWeight, measuredStart, usageName } from '@shared/budget'
 import { installerSkills } from '@shared/installers'
-import { shareRoute } from '@shared/inventorySets'
+import { pluginOf, shareRoute } from '@shared/inventorySets'
 import { BUILTIN_KEEP, keepMatcher } from '@shared/keep'
 import { projectKey, skillMatrix } from '@shared/skillProbe'
 import { validSkillName } from '../usage/skillListings'
@@ -706,7 +706,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'suggerimenti',
       description:
-        "I suggerimenti che PolyContext calcola già senza agente: per progetto (accendere o spegnere elementi secondo rules.yaml e l'uso) e per l'utente (elementi mai usati in nessun repo), con il motivo, l'effetto stimato sui token e le modifiche che servirebbero. Contiene anche le regole attive ed eventuali errori in rules.yaml.",
+        "I suggerimenti che PolyContext calcola già senza agente: per progetto (accendere o spegnere elementi secondo rules.yaml e l'uso) e per l'utente (elementi mai usati in nessun repo), con il motivo, l'effetto stimato sui token e le modifiche che servirebbero. allineamenti: plugin accesi in Claude e non in Codex, o viceversa, che l'altro agente può installare, con cosa caricherebbe e quanti token pesa (mirrored: le sue skill oggi in mirroring; ignored: l'utente ha scelto di lasciarlo così, non riproporlo). Contiene anche le regole attive ed eventuali errori in rules.yaml.",
       input: { progetto: z.string().optional().describe('percorso di un progetto: solo i suoi suggerimenti') },
       async run(a) {
         const r = await src.suggestions()
@@ -720,7 +720,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
           calcolati: r.computedAt,
           regole: r.rules,
           perProgetto: Object.fromEntries(Object.entries(byRepo).map(([k, v]) => [k, slim(v)])),
-          ...(project ? {} : { perUtente: slim(r.user) }),
+          ...(project ? {} : { perUtente: slim(r.user), allineamenti: r.align }),
           bloccati: r.stuck
         }
       }
@@ -927,7 +927,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'proponi_mirroring',
       description:
-        "Prepara un piano per portare nell'archivio in mirroring skill distribuite da claude.ai o da un plugin (Claude o Codex), come trascinarle nell'archivio nella vista Agenti. L'originale resta dov'è: in archivio va un riferimento, che PolyContext rigenera da solo quando l'originale cambia, e la skill arriva agli altri agenti. Da Claude: Codex, Orca · Codex, OpenCode, Cursor, Copilot e Antigravity. Da Codex: Claude, Orca · Claude, OpenCode e Cursor. Hook e server MCP del plugin restano fuori. Con progetto, solo per skill attive soltanto lì. Per toglierle usa proponi_fine_gestione. Per i file locali usa proponi_adozione. Lo applica sempre l'utente.",
+        "Prepara un piano per portare nell'archivio in mirroring skill distribuite da claude.ai o da un plugin (Claude o Codex), come trascinarle nell'archivio nella vista Agenti. L'originale resta dov'è: in archivio va un riferimento, che PolyContext rigenera da solo quando l'originale cambia, e la skill arriva agli altri agenti. Da Claude: Codex, Orca · Codex, OpenCode, Cursor, Copilot e Antigravity. Da Codex: Claude, Orca · Claude, OpenCode e Cursor. Hook e server MCP del plugin restano fuori. Con progetto, solo per skill attive soltanto lì. Per toglierle usa proponi_fine_gestione. Per i file locali usa proponi_adozione; per un plugin che l'altro agente può installare, proponi_plugin. Lo applica sempre l'utente.",
       input: {
         ...planFields,
         da: z.enum(['claude', 'codex']).describe("l'agente che ha già le skill"),
@@ -944,10 +944,21 @@ function baseTools(src: CopilotSource): CopilotTool[] {
             const loc = locs.get(i.locationId)
             return i.kind === 'skill' && i.name.toLowerCase() === n.toLowerCase() && isLoaded(i) && (!i.native || i.synced) && shareRoute(i) === 'mirror' && loc?.consumers.includes(app) && (!loc.project || loc.project === repo)
           })
+          const native = !found && inv.instances.find((i) => i.kind === 'skill' && i.name.toLowerCase() === n.toLowerCase() && shareRoute(i) === 'install' && locs.get(i.locationId)?.consumers.includes(app))
+          if (native) throw new ToolError(tr(`"${n}" fa parte di ${pluginOf(native)}, che ogni agente può installare per conto suo: usa proponi_plugin.`, `"${n}" is part of ${pluginOf(native)}, which each agent can install on its own: use proponi_plugin.`))
           if (!found) throw new ToolError(tr(`"${n}" non è una skill di claude.ai o di un plugin attiva in ${app}: controlla con elenca_elementi.`, `"${n}" is not an active claude.ai or plugin skill in ${app}: check with elenca_elementi.`))
           return found.id
         })
         return planReply(await propose(a, { kind: 'share', app, instances, ...(repo ? { repo } : {}) }))
+      }
+    },
+    {
+      name: 'proponi_plugin',
+      description:
+        "Prepara il piano per avere un plugin sia in Claude sia in Codex: dove manca lo installa dal marketplace già registrato nell'altro agente, e in archivio va solo la voce. L'anteprima dice origine, skill, hook, server MCP, token in più e comandi esatti; dopo l'installazione verificata toglie il mirroring e le copie doppie. Vale per il plugin intero, per l'utente (non per un progetto). Se c'è già in tutti e due registra solo la voce. Porta codice di terzi e avvia un comando: lo applica sempre e solo l'utente, e gli hook in Codex vanno poi approvati da lui con /hooks. Non vale per i plugin di claude.ai (proponi_mirroring) né per quelli inclusi nelle app. Gli id sono in suggerimenti › allineamenti o in elenca_elementi con tipo plugin.",
+      input: { ...planFields, plugin: z.string().min(3).max(200).describe('id del plugin, <nome>@<marketplace>') },
+      async run(a) {
+        return planReply(await propose(a, { kind: 'plugin', id: String(a.plugin).replace(/^plugin:/, '') }))
       }
     },
     {

@@ -129,7 +129,7 @@ describe('mirroring', () => {
     expect(tile('bozze')).toBeUndefined()
     const shown = tile('bozze', '#inv-library')
     expect(shown.className).toContain('mirror')
-    expect(text(shown)).toContain('da officina')
+    expect(text(shown)).toContain('In mirroring da Claude · officina')
     expect(text(library())).toContain('1 in mirroring')
     await click(shown)
     expect(text(document.querySelector('.inv-info')!)).toContain('l’originale resta in Claude')

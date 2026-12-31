@@ -2,10 +2,11 @@ import { NativeAction } from './NativeAction'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { tr } from '@shared/i18n'
 import { APP_LABELS, bridgeAvailable, BRIDGE_ROUTES, isMcpToolApp, presentApps, type BridgeTarget, type SyncStatus, type AppId, type Inventory, type ProjectInfo, type SyncPlan } from '@shared/types'
-import { installedFrom, inventorySets, syncedWarnings, type Package } from '@shared/inventorySets'
+import { installedFrom, inventorySets, pluginOf, syncedWarnings, techniqueText, type Package } from '@shared/inventorySets'
 import { AskButton } from '../copilot/AskButton'
 import { askDoubleLoaded } from '../copilot/prompts'
 import { fmtFor, fmtTokens, KIND_LABEL, measuredStart, tokensFor, type AppBudget } from '../lib/model'
+import { PluginAlignments } from './PluginAlignments'
 import type { Ctx } from '../App'
 
 const paths = {
@@ -17,6 +18,7 @@ const paths = {
   down: 'M6 9l6 6 6-6',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6',
   close: 'M5 5l14 14M19 5 5 19',
+  plugin: 'M3 4h7v7H3ZM14 4h7v7h-7ZM6.5 11v6h11v-6M12 17v4',
   mirror: 'M12 3v3M12 10v4M12 18v3M8 6v12H3ZM16 6v12h5Z',
   drag: 'M9 5h.2M9 12h.2M9 19h.2M15 5h.2M15 12h.2M15 19h.2',
   warning: 'M12 3 2 21h20ZM12 10v4m0 3v.2',
@@ -193,6 +195,20 @@ function ProjectBridge({ project, routes, busy, preview }: { project: ProjectInf
   </>
 }
 
+/** Un plugin che ogni agente installa per conto suo: dove c'è, che versione ha e cosa porta. */
+function PluginInfo({ p }: { p: Package }) {
+  const { agents, notes, state } = p.plugin!
+  const parts = (kind: 'skill' | 'mcp') => [...new Set(p.entries.filter(e => e.inst.kind === kind).map(e => e.inst.name))].sort()
+  const list = (title: string, names: string[]) => !!names.length && <p>{title} ({names.length}) · {names.join(', ')}</p>
+  return <>
+    <p>{tr('Ogni agente installa il suo dal marketplace e se lo aggiorna. Poly non ne tiene copie.', 'Each agent installs its own from the marketplace and keeps it updated. Poly keeps no copies.')}</p>
+    <p>{agents.map(a => <span key={a.app} className={a.installed && a.enabled ? undefined : 'warn-text'}>{label(a.app)} {a.installed ? a.enabled ? a.version ?? tr('installato', 'installed') : tr('spento', 'off') : tr('manca', 'missing')}{a !== agents.at(-1) && ' · '}</span>)}
+      {state === 'versions' && ' ' + tr('Versioni diverse: ogni agente aggiorna la sua.', 'Different versions: each agent updates its own.')}</p>
+    {notes.map(n => <p key={n}>{n}</p>)}
+    {list('Skill', parts('skill'))}{list(tr('Server MCP', 'MCP servers'), parts('mcp'))}
+  </>
+}
+
 export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props) {
   const project = inv.projects.find(p => p.path === repo)
   const [query, setQuery] = useState('')
@@ -207,7 +223,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
   const { status, failed, retry } = useSyncStatus(inv)
   const data = useMemo(() => status && inventorySets(inv, ctx.profiles, status, repo), [inv, ctx.profiles, status, repo])
   const filter = query.trim().toLowerCase()
-  const matches = (p: Package) => (!kind || p.kind === kind) && (p.name.toLowerCase().includes(filter) ||
+  const matches = (p: Package) => (!kind || p.kind === kind || (!!p.plugin && p.entries.some(({ inst }) => inst.kind === kind))) && (p.name.toLowerCase().includes(filter) ||
     p.managed?.mirror?.source.toLowerCase().includes(filter) || p.entries.some(({ inst }) => inst.name.toLowerCase().includes(filter) || inst.source?.toLowerCase().includes(filter)))
   const library = data?.library.filter(matches) ?? []
   const columns = data?.columns.map(c => ({
@@ -232,11 +248,17 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
   const selected = [...library, ...columns.flatMap(c => c.packages)].find(p => p.key === active)
   const isReference = (p: Package) => p.key.startsWith('reference:')
   const mirrored = library.filter(p => p.managed?.mirror || isReference(p)).length
-  const canAdopt = (p: Package) => !p.managed && !isReference(p) && !p.reason && !busy && !status?.busy && !status?.error
+  const canAdopt = (p: Package) => !p.managed && !p.plugin && !isReference(p) && !p.reason && !busy && !status?.busy && !status?.error
   function adopt(p: Package, all = [p]) {
     if (!canAdopt(p)) return
     const [{ app, inst }] = p.entries
     preview(() => window.api.planShare(app, all.length > 1 ? all.map(x => x.entries[0].inst.id) : inst.id, repo))
+  }
+  /** Portare in archivio una parte di un plugin che esiste anche per l'altro agente: vale il plugin intero. */
+  const pluginGesture = (p: Package) => {
+    const { inst, app } = p.entries[0]
+    const other = label(app === 'claude' ? 'codex' : 'claude')
+    return { name: pluginOf(inst)?.split('@')[0] ?? p.name, other, both: inst.support?.status === 'installed' }
   }
   /** Le altre skill della stessa fonte che possono andare in mirroring con questa. */
   const siblings = (p: Package) => p.route === 'mirror' && !isReference(p)
@@ -274,14 +296,16 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
     if (el) el.scrollBy({ left: direction * (el.clientWidth - 20) })
   }
   function tile(p: Package) {
-    const issue = p.shadow || p.differs || p.managed?.ssotMissing || p.managed?.targets.some(t => t.state !== 'ok')
+    const issue = p.shadow || p.differs || p.plugin?.state === 'missing' || p.plugin?.state === 'off' || p.managed?.ssotMissing || p.managed?.targets.some(t => t.state !== 'ok')
     const mirror = p.managed?.mirror
     const linked = isReference(p)
     const from = p.managed || linked ? undefined : installedFrom(p.entries[0]?.inst)
-    const origin = mirror ? tr(`da ${mirror.label}`, `from ${mirror.label}`) : linked ? tr('solo in questo progetto', 'only in this project')
-      : from ?? (p.entries[0]?.inst.source === 'poly-reference' && !p.managed ? 'Poly Bridge' : undefined)
-    const look = mirror || linked ? 'mirror' : p.native ? 'native' : from ? 'installed' : 'local'
+    const origin = p.managed || p.plugin || linked ? techniqueText(p) + (mirror && mirror.label !== label(mirror.from) ? ` · ${mirror.label}` : '')
+      : from ?? (p.entries[0]?.inst.source === 'poly-reference' ? 'Poly Bridge' : undefined)
+    const look = p.plugin ? 'everywhere' : mirror || linked ? 'mirror' : p.native ? 'native' : from ? 'installed' : 'local'
     const hint = !canAdopt(p) ? undefined : p.route === 'mirror' ? tr('Trascina in archivio: resta dov’è e va in mirroring', 'Drag to the library: it stays where it is and gets mirrored')
+      : p.route === 'install' ? (({ name, other, both }) => both ? tr(`Trascina in archivio: ${name} è già su Claude e Codex, Poly se lo segna`, `Drag to the library: ${name} is already on Claude and Codex, Poly records it`)
+        : tr(`Trascina in archivio: ${name} si installa anche in ${other}, dopo l’anteprima`, `Drag to the library: ${name} gets installed in ${other} too, after a preview`))(pluginGesture(p))
       : p.route === 'project' ? tr('Trascina in archivio: si collega solo in questo progetto', 'Drag to the library: it is linked in this project only')
       : tr('Trascina in archivio: i file si spostano lì', 'Drag to the library: its files move there')
     const file = p.kind === 'instructions' && !p.managed ? p.entries[0] : undefined
@@ -291,11 +315,11 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
     const count = new Set(p.entries.map(e => e.app)).size
     const enabled = focus?.active.has(p.key)
     const viaOrca = !enabled && focus?.viaOrca.has(p.key)
-    const state = !p.managed && !linked ? undefined : focus
+    const state = !p.managed && !p.plugin && !linked ? undefined : focus
       ? enabled ? tr('Attivo', 'Active') : viaOrca ? tr('Tramite Orca', 'Via Orca') : tr('Non attivo', 'Inactive')
       : count ? tr(`${count} ${count === 1 ? 'agente' : 'agenti'}`, `${count} ${count === 1 ? 'agent' : 'agents'}`) : tr('Inattivo', 'Inactive')
     return <button key={p.key} type="button" className={'inv-package ' + look} data-route={canAdopt(p) ? p.route ?? 'move' : undefined} draggable={canAdopt(p)}
-      aria-label={[KIND_LABEL[p.kind], p.name, look === 'mirror' && tr('in mirroring', 'mirrored'), origin, scope, state, names, p.reason].filter(Boolean).join(' · ')}
+      aria-label={[KIND_LABEL[p.kind], p.name, origin, scope, state, names, p.reason].filter(Boolean).join(' · ')}
       title={[p.name, origin, names, mirror?.problem, p.reason ?? hint, description].filter(Boolean).join('\n')}
       aria-pressed={p === selected}
       onClick={() => setActive(p === selected ? undefined : p.key)}
@@ -311,8 +335,8 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
         {origin && <small>{origin}</small>}
       </span>
       {issue && <i title={tr('Da verificare', 'Review needed')}><SetIcon icon="warning" /></i>}
-      {p.managed || linked ? <small className={enabled === false && !viaOrca ? 'inv-inactive' : undefined}>{state}</small>
-        : ['claude', 'codex'].includes(p.entries[0].app) && <SetIcon icon={p.reason ? 'lock' : p.route === 'mirror' ? 'mirror' : 'drag'} />}
+      {p.managed || p.plugin || linked ? <small className={enabled === false && !viaOrca ? 'inv-inactive' : undefined}>{state}</small>
+        : ['claude', 'codex'].includes(p.entries[0].app) && <SetIcon icon={p.reason ? 'lock' : p.route === 'mirror' ? 'mirror' : p.route === 'install' ? 'plugin' : 'drag'} />}
     </button>
   }
   return <section className="inv-sets">
@@ -361,16 +385,19 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
             {!library.length && <div className="inv-empty">{kind === 'instructions' && !data?.library.some(p => p.kind === 'instructions')
               ? tr('Nessun file di istruzioni centralizzato.', 'No instruction files in the library.') : data?.library.length
               ? tr('Nessun risultato nell’archivio', 'No results in the library')
-              : tr('Trascina qui una skill per darla a tutti gli agenti. Poly sposta i file locali e tiene in mirroring quelle installate.', 'Drag a skill here to give it to every agent. Poly moves local files and mirrors installed ones.')}</div>}
+              : tr('Trascina qui una skill per darla a tutti gli agenti. Poly sposta i file locali, installa i plugin dove mancano e tiene in mirroring il resto.', 'Drag a skill here to give it to every agent. Poly moves local files, installs plugins where they are missing and mirrors the rest.')}</div>}
           </div>}
-        {drag && <div className="inv-drop"><SetIcon icon={drag.route === 'mirror' ? 'mirror' : 'folder'} /><div>
-          <b>{drag.name}</b> · {drag.route === 'mirror' ? tr('Rilascia per metterla in mirroring', 'Drop to mirror it')
+        {drag && <div className="inv-drop"><SetIcon icon={drag.route === 'mirror' ? 'mirror' : drag.route === 'install' ? 'plugin' : 'folder'} /><div>
+          <b>{drag.route === 'install' ? pluginGesture(drag).name : drag.name}</b> · {drag.route === 'install' ? pluginGesture(drag).both ? tr('Rilascia per tenerlo su Claude e Codex', 'Drop to keep it on Claude and Codex') : tr(`Rilascia per installarlo anche in ${pluginGesture(drag).other}`, `Drop to install it in ${pluginGesture(drag).other} too`)
+            : drag.route === 'mirror' ? tr('Rilascia per metterla in mirroring', 'Drop to mirror it')
             : drag.route === 'project' ? tr('Rilascia per collegarla in questo progetto', 'Drop to link it in this project') : tr('Rilascia per spostarlo in archivio', 'Drop to move it to the library')}
           <div className="small">{drag.route === 'mirror'
             ? tr(`Resta in ${label(drag.entries[0].app)}. Arriva subito anche a ${reach(drag.entries[0].app)}.`, `It stays in ${label(drag.entries[0].app)} and goes right away to ${reach(drag.entries[0].app)}.`)
+            : drag.route === 'install' ? tr('Vale per il plugin intero. Prima vedi cosa contiene e cosa cambia.', 'It applies to the whole plugin. First you see what it contains and what changes.')
             : tr('Potrai verificare le modifiche prima di confermare.', 'Review changes before confirming.')}</div>
         </div></div>}
       </section>
+      <PluginAlignments inv={inv} busy={busy || status.busy} preview={preview} />
       <div className="inv-agent-bar">
         <h2>{tr('Cosa ha ogni agente', 'What each agent has')}</h2>
         <span role="status">{busy ? tr('Preparo le modifiche…', 'Preparing changes…') : tr('Pacchetti specifici e token stimati a inizio sessione', 'Agent-specific packages and estimated tokens at session start')}</span>
@@ -408,7 +435,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
                 {local.map(tile)}
               </details>}
               {!!installed.length && <details className="inv-group installed" open>
-                <summary title={tr('Da plugin e claude.ai: in archivio vanno in mirroring', 'From plugins and claude.ai: the library mirrors them')}>{tr('Installati', 'Installed')} ({installed.length}) · {tokens(installed)} {tr('token', 'tokens')}</summary>
+                <summary title={tr('Da plugin e claude.ai: in archivio il plugin si installa su ogni agente, o le skill vanno in mirroring', 'From plugins and claude.ai: the library installs the plugin on every agent, or mirrors the skills')}>{tr('Installati', 'Installed')} ({installed.length}) · {tokens(installed)} {tr('token', 'tokens')}</summary>
                 {installed.map(tile)}
               </details>}
               {!packages.length && <div className="inv-empty">{tr('Nessun elemento', 'No items')}</div>}
@@ -420,10 +447,15 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
         <div className="row">
           <b>{selected.name}</b>
           {canAdopt(selected) && <button className="btn primary small" onClick={() => adopt(selected)}>{selected.route === 'mirror' ? tr('Porta in archivio', 'Add to library')
+            : selected.route === 'install' ? pluginGesture(selected).both ? tr('Porta in archivio…', 'Add to library…') : tr(`Installa anche in ${pluginGesture(selected).other}…`, `Install in ${pluginGesture(selected).other} too…`)
             : selected.route === 'project' ? tr('Collega in questo progetto…', 'Link in this project…') : tr('Sposta in Poly…', 'Move to Poly…')}</button>}
           {canAdopt(selected) && siblings(selected).length > 1 && <button className="btn small" onClick={() => adopt(selected, siblings(selected))}>
             {tr(`Tutte le ${siblings(selected).length} skill di ${installedFrom(selected.entries[0].inst)}`, `All ${siblings(selected).length} skills from ${installedFrom(selected.entries[0].inst)}`)}</button>}
           {selected.managed?.mirror && <button className="btn small" disabled={busy || status.busy} onClick={() => preview(() => window.api.planUnmanage([selected.key]))}>{tr('Togli dall’archivio', 'Remove from library')}</button>}
+          {selected.plugin && <>
+            {selected.plugin.state === 'missing' && <button className="btn primary small" disabled={busy || status.busy} onClick={() => preview(() => window.api.planPlugin(selected.plugin!.id))}>{tr('Installa dove manca…', 'Install where missing…')}</button>}
+            <button className="btn small" disabled={busy || status.busy} onClick={() => preview(() => window.api.planUnmanage([selected.key]))}>{tr('Smetti di gestire…', 'Stop managing…')}</button>
+          </>}
           {repo && bridged(selected).map(t => <button key={t} className="btn small" disabled={busy || status.busy}
             onClick={() => preview(() => window.api.planReferences(repo, true, t, [selected.name], [selected.key.slice(10)]))}>{tr('Scollega…', 'Unlink…')} {BRIDGE_ROUTES[t]}</button>)}
           <button className="btn small" aria-label={tr('Chiudi', 'Close')} onClick={() => setActive(undefined)}><SetIcon icon="close" /></button>
@@ -433,6 +465,10 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
         {selected.reason && <p>{selected.reason}</p>}
         {canAdopt(selected) && selected.route === 'mirror' && <p>{tr(`Resta in ${label(selected.entries[0].app)}, che continua ad aggiornarla. In archivio va un riferimento e la skill arriva anche a ${reach(selected.entries[0].app)}.`,
           `It stays in ${label(selected.entries[0].app)}, which keeps updating it. The library gets a reference and the skill also reaches ${reach(selected.entries[0].app)}.`)}</p>}
+        {canAdopt(selected) && selected.route === 'install' && <p>{pluginGesture(selected).both
+          ? tr(`Fa parte di ${pluginGesture(selected).name}, già installato su Claude e Codex: in archivio va la voce, senza copie.`, `It is part of ${pluginGesture(selected).name}, already installed on Claude and Codex: the library gets the entry, with no copies.`)
+          : tr(`Fa parte di ${pluginGesture(selected).name}, che si può installare anche in ${pluginGesture(selected).other}: ogni agente usa e aggiorna il suo.`, `It is part of ${pluginGesture(selected).name}, which can be installed in ${pluginGesture(selected).other} too: each agent uses and updates its own.`)}</p>}
+        {selected.plugin && <PluginInfo p={selected} />}
         {isReference(selected) && <p>{tr('Collegata da Poly Bridge solo in questo progetto. L’originale resta dov’è.', 'Linked by Poly Bridge in this project only. The original stays where it is.')}</p>}
         {selected.managed?.mirror && <p>
           {tr(`In mirroring da ${selected.managed.mirror.label}: l’originale resta in ${label(selected.managed.mirror.from)} e Poly aggiorna il riferimento da solo.`, `Mirrored from ${selected.managed.mirror.label}: the original stays in ${label(selected.managed.mirror.from)} and Poly updates the reference on its own.`)}
@@ -441,23 +477,25 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
         </p>}
         {selected.differs && <p className="warn-text">{tr('Stesso nome, contenuti diversi. Confronta le versioni in Elementi.', 'Same name, different content. Compare versions in Items.')}</p>}
         {selected.managed && <>
+          {!selected.managed.mirror && <p>{tr('Custodito da Poly: i file stanno in archivio e gli agenti li leggono da lì.', 'Kept by Poly: the files are in the library and the agents read them from there.')}</p>}
           <button className="pathlink" disabled={selected.managed.ssotMissing} onClick={() => void window.api.reveal(selected.managed!.ssotPath)}>{selected.managed.ssotPath}</button>
           {(selected.managed.ssotMissing || selected.managed.targets.some(t => t.state !== 'ok')) &&
             <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Verifica in Elementi → Archivio e backup', 'Review in Items → Library and backups')}</button>}
           <p>{selected.entries.length ? tr('Attivo in ', 'Active in ') + [...new Set(selected.entries.map(e => label(e.app)))].join(', ') : tr('Nessun agente lo carica qui.', 'No agent loads it here.')}</p>
           {selected.managed.default === 'off' && <p>{tr('Disattivato per impostazione predefinita. Puoi attivarlo per singoli progetti.', 'Off by default. You can enable it for individual projects.')}</p>}
         </>}
-        {(!selected.managed || selected.kind === 'instructions') && selected.entries.map(({ inst, loc, app, weight }) =>
+        {((!selected.managed && !selected.plugin) || selected.kind === 'instructions') && selected.entries.map(({ inst, loc, app, weight }) =>
           <div key={app + inst.id}><strong>{label(app)}</strong> · {weight ? fmtFor(weight, app) + tr(' token', ' tokens') : tr('da misurare', 'unmeasured')} · {loc.level === 'project' ? tr('Progetto', 'Project') : loc.label} · <button className="pathlink" onClick={() => void window.api.reveal(inst.path)}>{inst.path}</button>
             {inst.imports?.map(path => <div key={path}>{tr('Importa', 'Imports')} · <button className="pathlink" onClick={() => void window.api.reveal(path)}>{path}</button></div>)}
           </div>)}
         {selected.kind === 'instructions' && !selected.managed && selected.entries.some(e => e.loc.level === 'user' && !e.loc.readonly && ['claude', 'codex'].includes(e.app)) &&
           <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Apri Elementi → Archivio e backup', 'Open Items → Library and backups')}</button>}
-        {selected.entries[0]?.inst.description && <p>{selected.entries[0].inst.description}</p>}
+        {!selected.plugin && selected.entries[0]?.inst.description && <p>{selected.entries[0].inst.description}</p>}
       </div> : <div className="inv-foot small">
         {kind === 'instructions' ? tr('Seleziona un file per vedere percorso e import.', 'Select a file to see its path and imports.') : <>
           <span className="inv-key local"><i />{project ? tr('Locale: trascinandola si sposta in archivio, attiva solo in questo progetto', 'Local: dragging moves it to the library, enabled only in this project') : tr('Locale: trascinandola si sposta in archivio, dopo l’anteprima', 'Local: dragging moves it to the library, after a preview')}</span>
-          <span className="inv-key installed"><i />{tr('Installata: resta dov’è, in archivio va in mirroring', 'Installed: it stays where it is, the library mirrors it')}</span>
+          <span className="inv-key installed"><i />{tr('Installata: resta dov’è. In archivio il plugin si installa su ogni agente, o va in mirroring', 'Installed: it stays where it is. The library installs the plugin on every agent, or mirrors it')}</span>
+          <span className="inv-key everywhere"><i />{tr('Su ogni agente: ognuno installa e aggiorna il suo plugin, in archivio c’è la voce', 'On every agent: each installs and updates its own plugin, the library holds the entry')}</span>
           <span className="inv-key mirror"><i />{tr('In mirroring: in archivio c’è un riferimento, aggiornato da solo', 'Mirrored: the library holds a reference, updated on its own')}</span>
         </>}
       </div>}

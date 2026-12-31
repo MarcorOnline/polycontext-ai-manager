@@ -379,7 +379,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     const s = this.settings.get()
     const info = rules ? { file: '', exists: true, rules, builtin: false } : await loadRules(s.ssotPath)
     const inv = this.inventory
-    if (!inv) return { computedAt: new Date().toISOString(), rules: info, byRepo: {}, user: [], stuck: {} }
+    if (!inv) return { computedAt: new Date().toISOString(), rules: info, byRepo: {}, user: [], align: [], stuck: {} }
     const usage = await this.getSkillUsage().catch(() => undefined)
     const manifest = await loadManifest(s.ssotPath).catch(() => null)
     const facts = (this.facts ??= new RepoFacts(s.excludeDirs))
@@ -583,6 +583,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
         return this.sync.planAdopt(req.requests)
       case 'share':
         return this.sync.planShare(this.inventory, req.app, req.instances, req.repo)
+      case 'plugin':
+        return this.sync.planPlugin(this.inventory, req.id)
       case 'unmanage':
         return this.sync.planUnmanage(req.keys)
       case 'remove':

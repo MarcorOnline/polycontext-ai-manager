@@ -3,8 +3,9 @@ import path from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { SyncPlan } from '../src/shared/types'
-import { inventorySets } from '../src/shared/inventorySets'
+import { inventorySets, techniqueText } from '../src/shared/inventorySets'
 import { defaultChecks } from '../src/shared/plans'
+import { pluginAlignments } from '../src/main/rules/align'
 import { inspect } from '../src/main/sync/fsops'
 import { loadManifest } from '../src/main/sync/store'
 import { H, apply, clients, create, engine, home, ids, inventory, json, paths, settings, synced } from './inventoryHome'
@@ -283,6 +284,54 @@ describe('Installazione nell’altro agente', () => {
   })
 })
 
+describe('Proposte di allineamento', () => {
+  const align = async (ignored?: Set<string>) => pluginAlignments(await inventory(), await loadManifest(H.root()), ignored)
+
+  it('solo plugin accesi, che l’altro agente può installare e che non sono già voluti su tutti e due', async () => {
+    await plugin(market(), 'solo', { skills: ['uno', 'due'], hook: 'node a.js' })
+    await plugin(market(), 'spento')
+    await plugin(market(), 'duo', { codex: true })
+    for (const n of ['solo', 'duo']) await inClaude(n)
+    await inClaude('spento', false)
+    await inCodex('duo')
+    const [a, ...rest] = await align()
+    expect(rest).toEqual([])
+    expect(a).toMatchObject({ id: 'align|solo@acme', from: 'claude', to: 'codex', compatible: true, mirrored: [], loads: { skills: ['due', 'uno'], hooks: ['SessionStart'] } })
+    expect(a.tokens).toBeGreaterThan(0)
+    expect((await align(new Set(['align|solo@acme'])))[0].ignored).toBe(true)
+    await apply(await engine.planPlugin(await inventory(), 'solo@acme'))
+    expect(await align()).toEqual([])
+    // Tolto da un agente resta voluto: lo dice lo stato in archivio, non una proposta.
+    await fakeCodex(['plugin', 'remove', 'solo@acme'])
+    expect(await align()).toEqual([])
+    expect((await status('solo@acme'))?.state).toBe('missing')
+  })
+
+  it('un plugin solo su Codex e spento non si propone', async () => {
+    await plugin(market(), 'solo')
+    remote = market()
+    await fs.mkdir(C(), { recursive: true })
+    await inCodex('solo')
+    expect(await align()).toMatchObject([{ from: 'codex', to: 'claude' }])
+    await fs.writeFile(X('config.toml'), (await fs.readFile(X('config.toml'), 'utf8')).replace('enabled = true', 'enabled = false'))
+    expect(await align()).toEqual([])
+  })
+
+  it('un plugin segnato come nativo si propone solo se le sue skill sono già in mirroring', async () => {
+    await plugin(market(), 'solo', { skills: ['uno'] })
+    await inClaude('solo')
+    const known = C('plugins', 'known_marketplaces.json')
+    const ok = await readJson(known)
+    await edit(known, (k) => { k.acme.source = { source: 'file', path: 'x' } })
+    await apply(await share('claude', 'uno'))
+    await json(known, ok)
+    settings.native = ['marketplace:acme']
+    expect(await align()).toMatchObject([{ mirrored: ['uno'] }])
+    await apply(await engine.planUnmanage(['skill:uno']))
+    expect(await align()).toEqual([])
+  })
+})
+
 describe('Voce in archivio', () => {
   const entry = async () => {
     await plugin(market(), 'duo', { codex: true })
@@ -290,6 +339,29 @@ describe('Voce in archivio', () => {
     await inCodex('duo')
     await apply(await share('claude', 'duo-uno'))
   }
+
+  it('raccoglie in una voce sola tutto ciò che il plugin porta, in ogni agente', async () => {
+    await plugin(market(), 'duo', { codex: true, skills: ['uno', 'due'], server: { dati: { command: 'node' } } })
+    await inClaude('duo')
+    await inCodex('duo')
+    const sets = async () => inventorySets(await inventory(), new Map(), await engine.refresh(), undefined)
+    expect((await sets()).columns.find((c) => c.app === 'claude')!.packages.map((p) => [p.name, p.route, p.reason])).toEqual([['dati', 'install', undefined], ['due', 'install', undefined], ['uno', 'install', undefined]])
+    await apply(await share('claude', 'uno'))
+    const { library, columns } = await sets()
+    expect(library.map((p) => [p.key, p.kind, techniqueText(p)])).toEqual([['plugin:duo@acme', 'plugin', 'Installato su ogni agente']])
+    expect(new Set(library[0].entries.map((e) => `${e.app}:${e.inst.kind}`))).toEqual(new Set(['claude:skill', 'claude:mcp', 'codex:skill', 'codex:mcp']))
+    for (const c of columns.filter((x) => !x.app.startsWith('orca'))) expect([c.app, c.packages, [...c.active]]).toEqual([c.app, [], ['plugin:duo@acme']])
+  })
+
+  it('un plugin con i soli hook risulta attivo dove è acceso', async () => {
+    await plugin(market(), 'guardia', { codex: true, hook: 'node a.js', skills: [] })
+    await inClaude('guardia')
+    const plan = await engine.planPlugin(await inventory(), 'guardia@acme')
+    expect(plan.actions[0].preview).toContain('Hook (1)')
+    await apply(plan)
+    const { library } = inventorySets(await inventory(), new Map(), await engine.refresh(), undefined)
+    expect(library[0].entries.map((e) => e.app).sort()).toEqual(['claude', 'codex'])
+  })
 
   it('dice se manca, se è spento o se le versioni sono diverse, e ignora le impostazioni di un agente', async () => {
     await entry()

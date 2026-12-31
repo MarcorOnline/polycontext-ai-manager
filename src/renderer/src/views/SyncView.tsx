@@ -24,6 +24,7 @@ import {
 } from '@shared/types'
 import { tr } from '@shared/i18n'
 import { installerSkills } from '@shared/installers'
+import { pluginText } from '@shared/inventorySets'
 import type { Ctx } from '../App'
 import { relTime } from '../lib/model'
 import { shortPath } from './InventoryView'
@@ -282,9 +283,9 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
 
       <details className="managed-details">
         <summary>
-          {tr('Dettagli delle destinazioni e fine gestione', 'Destination details and removal')} {status && <span className="muted small">{status.items.length}</span>}
+          {tr('Dettagli delle destinazioni e fine gestione', 'Destination details and removal')} {status && <span className="muted small">{status.items.length + (status.plugins?.length ?? 0)}</span>}
         </summary>
-        {!status?.items.length ? (
+        {!status?.items.length && !status?.plugins?.length ? (
           <div className="empty small">{tr("Nessun elemento gestito. Scegli qui sotto cosa portare nell'archivio.", 'No managed items. Choose below what to bring into the library.')}</div>
         ) : (
           <table className="table">
@@ -296,6 +297,27 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
               </tr>
             </thead>
             <tbody>
+              {status.plugins?.map((p) => (
+                <tr key={p.key} className="trow">
+                  <td>
+                    <span className="tag plugin">plugin</span>
+                    <span className="name">{p.name}</span>
+                    <div className="small muted">{pluginText(p)}</div>
+                    {p.notes.map((n) => <div key={n} className="small muted">{n}</div>)}
+                  </td>
+                  <td>
+                    {p.agents.map((a) => (
+                      <div key={a.app} className="small">
+                        <span className={`status ${STATE_CLASS[a.installed && a.enabled ? 'ok' : 'missing']}`}>{a.installed ? (a.enabled ? tr('installato', 'installed') : tr('spento', 'off')) : tr('manca', 'missing')}</span> {TARGET_APP_NAMES[a.app]}{a.version && ` ${a.version}`}
+                      </div>
+                    ))}
+                  </td>
+                  <td className="num">
+                    {p.state === 'missing' && <button className="btn small" disabled={busy} onClick={() => void openPlan(window.api.planPlugin(p.id))}>{tr('Installa…', 'Install…')}</button>}{' '}
+                    <button className="btn small ghost" disabled={busy} onClick={() => void openPlan(window.api.planUnmanage([p.key]))}>{tr('Smetti di gestire…', 'Stop managing…')}</button>
+                  </td>
+                </tr>
+              ))}
               {status.items.map((i) => (
                 <tr key={i.key} className="trow">
                   <td>
@@ -746,8 +768,9 @@ export function PlanChecklist({ plan, checks, disabled }: { plan: SyncPlan; chec
               </span>
             </label>
             {a.preview && (
-              <details className="plan-preview">
-                <summary className="small">{tr('Testo che verrà scritto', 'Text to be written')}</summary>
+              // Un'installazione avvia un processo e porta codice di terzi: cosa contiene si vede senza aprire niente.
+              <details className="plan-preview" open={a.op === 'install' && plan.kind === 'plugin'}>
+                <summary className="small">{a.op === 'install' ? tr('Cosa contiene e quali comandi partono', 'What it contains and which commands run') : tr('Testo che verrà scritto', 'Text to be written')}</summary>
                 <pre>{a.preview}</pre>
               </details>
             )}

@@ -1,14 +1,14 @@
 import { NativeAction } from './NativeAction'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { tr } from '@shared/i18n'
-import { APP_LABELS, bridgeAvailable, isMcpToolApp, isToolTarget, presentApps, targetApp, TOOL_TARGETS, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location } from '@shared/types'
+import { APP_LABELS, bridgeAvailable, isMcpToolApp, isToolTarget, presentApps, TARGET_APP_NAMES, targetApp, TOOL_TARGETS, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location } from '@shared/types'
 import type { Ctx } from '../App'
 import { useInventoryPlan } from './useInventoryPlan'
 import { activeText, claudePluginState, claudePluginStates, entityCopies, entityWeight, fmtTokens, instanceWeight, instMap, isLoaded, KIND_LABEL, locMap, mcpSchemas, mcpUseCounts, mcpUseOf, reasonText, relTime, shadowText, skillUseCounts, STATUS_LABEL, toolSearchMode, usageName } from '../lib/model'
 import { Connectors } from './ClaudeMcpStatus'
 import { AskButton } from '../copilot/AskButton'
 import { askEntity, askStatus } from '../copilot/prompts'
-import { projectExceptions, shareRoute, syncedWarnings } from '@shared/inventorySets'
+import { pluginOf, pluginText, projectExceptions, shareRoute, syncedWarnings } from '@shared/inventorySets'
 import { ProjectPicker, SetIcon, useSyncStatus } from './InventorySets'
 import './inventory.css'
 
@@ -49,6 +49,8 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const project = inv.projects.find(p => p.path === repo)
   const busy = action.busy || !sync || sync.busy || !!sync.error || failed
   const managed = new Map(sync?.items.filter(i => i.kind !== 'instructions').map(i => [i.key.toLowerCase(), i]))
+  /** Plugin che in archivio è voluto su ogni agente. */
+  const wanted = (e: Entity) => (e.kind === 'plugin' ? sync?.plugins?.find(p => p.id === e.name) : undefined)
   const entities = [...inv.entities]
   const known = new Set(entities.map(e => e.key))
   for (const [key, i] of managed) {
@@ -58,7 +60,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const warnings = syncedWarnings(inv, query)
   const rows = entities.filter((e) => {
     const item = managed.get(e.key)
-    if (managedOnly && !item) return false
+    if (managedOnly && !item && !wanted(e)) return false
     if (kind && e.kind !== kind) return false
     if (status && (status === IGNORED ? !e.ignored : e.status !== status || e.ignored)) return false
     if (app && !e.apps.includes(app) && !item?.destinations?.some(t => targetApp(t) === app)) return false
@@ -180,6 +182,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
             const isOpen = open === e.key
             const item = managed.get(e.key)
             const copies = e.instanceIds.map(id => insts.get(id)!)
+            const everywhere = wanted(e)
             const source = e.kind === 'plugin' && e.name.endsWith('@synced')
             const skills = cloud.filter(i => source ? i.source === 'plugin:' + e.name : e.instanceIds.includes(i.id))
             const locked = !item && (source || skills.length > 0 || copies.some(i => i.source?.endsWith('@synced')))
@@ -217,7 +220,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                   </td>
                   <td className="inv-origin">
                     <span className={`tag ${e.kind}`}>{KIND_LABEL[e.kind]}</span>
-                    {item ? <><strong>Poly</strong>{item.mirror && tr(` · in mirroring da ${item.mirror.label}`, ` · mirrored from ${item.mirror.label}`)}</> : locked ? <span>{source ? 'claude.ai' : (skills[0] ?? copies.find(i => i.source?.startsWith('plugin:') && isLoaded(i)))?.source?.slice(7).split('@')[0] || 'claude.ai'}</span>
+                    {everywhere ? <><strong>Poly</strong> · {pluginText(everywhere)}</> : item ? <><strong>Poly</strong>{item.mirror && tr(` · in mirroring da ${item.mirror.label}`, ` · mirrored from ${item.mirror.label}`)}</> : locked ? <span>{source ? 'claude.ai' : (skills[0] ?? copies.find(i => i.source?.startsWith('plugin:') && isLoaded(i)))?.source?.slice(7).split('@')[0] || 'claude.ai'}</span>
                       : <ScopeTags e={e} insts={insts} locs={locs} />}
                   </td>
                   <td onClick={ev => ev.stopPropagation()}>
@@ -275,8 +278,12 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       const installed = user.find(i => locs.get(i.locationId)?.consumers.includes(a))
                       const other = a === 'claude' ? 'codex' : 'claude'
                       const origin = user.find(i => i.enabled && locs.get(i.locationId)?.consumers.includes(other))
+                      const plugin = copies.find(i => isLoaded(i) && shareRoute(i) === 'install' && i.support?.status !== 'installed' && locs.get(i.locationId)?.consumers.includes(other))
                       if (toggle && installed) cell = control(installed.enabled, installed.enabled ? tr('Spegni', 'Turn off') : tr('Accendi', 'Turn on'), () => scope(!installed.enabled, a))
-                      else if (!present.has(a) && origin && (e.kind === 'skill' || e.kind === 'mcp'))
+                      else if (!present.has(a) && plugin) {
+                        const id = pluginOf(plugin)!
+                        cell = control(false, tr(`Installa il plugin ${id.split('@')[0]} anche in ${TARGET_APP_NAMES[a]}`, `Install the ${id.split('@')[0]} plugin in ${TARGET_APP_NAMES[a]} too`), () => action.preview(() => window.api.planPlugin(id)))
+                      } else if (!present.has(a) && origin && (e.kind === 'skill' || e.kind === 'mcp'))
                         cell = control(false, tr('Porta in Poly e condividi', 'Move to Poly and share'), () => action.preview(() => window.api.planShare(other, origin.id)))
                       else if (!present.has(a) && e.kind === 'skill' && shareable(other).length)
                         cell = control(false, tr('Porta in archivio in mirroring: la ricevono tutti gli agenti', 'Mirror in the library: every agent gets it'), () => action.preview(() => window.api.planShare(other, shareable(other)[0].id)))
