@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { LANG_SETTINGS } from '@shared/i18n'
 import { isProbeEngine, COPILOT_EFFORTS, COPILOT_ENGINES, DEFAULT_EXCLUDES, TOOL_APPS, TOOL_CHOICES, VIDEO_COOKIE_BROWSERS, type CopilotEffort, type CopilotEngine, type Settings } from '@shared/types'
+import { CLOUD_REPO } from '@shared/cloud'
 
 export const DEFAULT_SETTINGS: Settings = {
   native: DEFAULT_NATIVE,
@@ -34,7 +35,9 @@ export const DEFAULT_SETTINGS: Settings = {
   autoCheckUpdates: true,
   language: 'auto',
   scout: { videoCookies: '', agentSkill: true, agentSkillOffered: false },
-  skillProbe: { engine: 'all', claude: [], codex: [] }
+  skillProbe: { engine: 'all', claude: [], codex: [] },
+  // Spento finché l'utente non collega un repo; da lì l'applicazione automatica parte accesa (docs/CLOUD.md).
+  cloud: { repo: null, auto: true, pcName: '', excluded: [], allowed: {} }
 }
 
 const clamp = (v: number, lo: number, hi: number, d: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d)
@@ -76,6 +79,13 @@ function sanitize(raw: Settings): Settings {
       agentSkill: s.scout?.agentSkill !== false,
       agentSkillOffered: s.scout?.agentSkillOffered === true
     },
+    cloud: {
+      repo: typeof s.cloud?.repo === 'string' && CLOUD_REPO.test(s.cloud.repo) ? s.cloud.repo : null,
+      auto: s.cloud?.auto !== false,
+      pcName: typeof s.cloud?.pcName === 'string' ? s.cloud.pcName.replace(/\s+/g, ' ').trim().slice(0, 60) : '',
+      excluded: Array.isArray(s.cloud?.excluded) ? [...new Set(s.cloud.excluded.filter((x) => typeof x === 'string' && x))].sort() : [],
+      allowed: Object.fromEntries(Object.entries(s.cloud?.allowed ?? {}).filter(([, v]) => typeof v === 'string'))
+    },
     cursorProbe: s.cursorProbe === true && !hiddenTools.includes('cursor'),
     antigravityProbe: s.antigravityProbe === true && !hiddenTools.includes('antigravity'),
     copilotProbe: s.copilotProbe === true && !hiddenTools.includes('copilot'),
@@ -111,7 +121,7 @@ export class SettingsStore {
       const format = raw.format ?? 1
       const old = format < 2 ? { autoApply: true } : {}
       if (format < 3 && raw.claudeEstimateFactor === 1.25) delete raw.claudeEstimateFactor
-      this.current = sanitize({ ...DEFAULT_SETTINGS, ...raw, copilot: { ...DEFAULT_SETTINGS.copilot, ...(raw.copilot ?? {}), ...old }, sync: { ...DEFAULT_SETTINGS.sync, ...(raw.sync ?? {}) }, scout: { ...DEFAULT_SETTINGS.scout, ...(raw.scout ?? {}) } })
+      this.current = sanitize({ ...DEFAULT_SETTINGS, ...raw, copilot: { ...DEFAULT_SETTINGS.copilot, ...(raw.copilot ?? {}), ...old }, sync: { ...DEFAULT_SETTINGS.sync, ...(raw.sync ?? {}) }, scout: { ...DEFAULT_SETTINGS.scout, ...(raw.scout ?? {}) }, cloud: { ...DEFAULT_SETTINGS.cloud, ...(raw.cloud ?? {}) } })
     } catch {
       this.current = { ...DEFAULT_SETTINGS }
     }
@@ -124,7 +134,7 @@ export class SettingsStore {
 
   async update(patch: Partial<Settings>): Promise<{ prev: Settings; next: Settings }> {
     const prev = this.current
-    this.current = sanitize({ ...prev, ...patch, copilot: { ...prev.copilot, ...(patch.copilot ?? {}) }, sync: { ...prev.sync, ...(patch.sync ?? {}) }, scout: { ...prev.scout, ...(patch.scout ?? {}) } })
+    this.current = sanitize({ ...prev, ...patch, copilot: { ...prev.copilot, ...(patch.copilot ?? {}) }, sync: { ...prev.sync, ...(patch.sync ?? {}) }, scout: { ...prev.scout, ...(patch.scout ?? {}) }, cloud: { ...prev.cloud, ...(patch.cloud ?? {}) } })
     await fs.mkdir(path.dirname(this.file), { recursive: true })
     await fs.writeFile(this.file, JSON.stringify({ ...this.current, format: FORMAT }, null, 2))
     return { prev, next: this.current }

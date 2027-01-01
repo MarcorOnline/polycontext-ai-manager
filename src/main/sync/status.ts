@@ -229,6 +229,8 @@ async function classify(
   if (h === ssotHash) return trec?.mode === 'copy' ? { state: 'ok', mode: 'copy' } : { state: 'copy-same', detail: tr('copia identica, non collegata', 'identical copy, not linked') }
   const targetChanged = !trec || trec.hash !== h
   if (!targetChanged) return { state: 'outdated', mode: trec?.mode, detail: tr("l'archivio è più recente", 'the library is newer') }
+  // Mai collegata da PolyContext: è una copia dell'utente, e quale tenere lo sceglie lui (come per i server MCP).
+  if (!trec) return { state: 'conflict', detail: tr("diversa dalla versione dell'archivio", 'differs from the library version') }
   if (!ssotChanged(rec, ssotHash)) return { state: 'external-edit', detail: tr('modificata fuori da PolyContext', 'changed outside PolyContext') }
   return { state: 'conflict', detail: tr("modificati sia l'archivio sia questa copia", 'both the library and this copy were changed') }
 }

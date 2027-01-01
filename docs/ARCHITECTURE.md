@@ -318,7 +318,7 @@ OpenCode 2 usa `session.hook('prompt')` e `tool.hook('execute.before')` per `she
 
 Codice in `src/main/sync/`: `fsops.ts` (link, hash, spostamenti), `store.ts` (manifest, git, stato, registro, backup), `mcp.ts` (formati MCP e scritture mirate nelle configurazioni), `engine.ts` (`SyncEngine`: coda delle operazioni, stato, applicazione dei piani, verifica automatica, watcher). I metodi pubblici di `SyncEngine` chiamano un modulo per area: `context.ts` (contesto comune, percorsi delle destinazioni, `hasTarget`), `status.ts` (confronto fra archivio e app), `candidates.ts` (candidati all'adozione e sorgenti MCP), `plan.ts` (base dei piani, `pushEdit`, `autoApplyBlock`), `planAdopt.ts` (adozione, installazione, condivisione), `planScope.ts` (interruttori e destinazioni), `planRealign.ts` (riallineamento), `planRemove.ts` (fine gestione, rimozione, disinstallazione), `planFiles.ts` (regole, modifiche ai file, ripristino), `planBridge.ts` (Poly Bridge), `planPlugins.ts` (plugin su ogni agente) ed `execute.ts` (`isStale` ed esecuzione di ogni operazione).
 
-**Archivio** (`settings.ssotPath`, default `~/polycontext`), creato alla prima adozione e versionato con git (solo commit locali, mai push):
+**Archivio** (`settings.ssotPath`, default `~/polycontext`), creato alla prima adozione e versionato con git (solo commit locali, mai push: «I tuoi PC» manda una copia portabile da un repo separato, vedi `docs/CLOUD.md`):
 
 ```
 polycontext.yaml          cosa è gestito e dove è collegato
@@ -579,4 +579,5 @@ Dal 30/12/2026 c'è anche [Orca](https://github.com/stablyai/orca): da lì non p
 | Poly Bridge | **fatto dal 21/12/2026** (0.14.0 e successive): skill, dipendenze e hook adattati per repo tra Claude e Codex e verso OpenCode, con anteprima, conferma e backup. Vedi "Poly Bridge e riferimenti a skill distribuite" |
 | OpenCode, server MCP | **fatto il 30/12/2026**: i server MCP dell'archivio nel file utente di OpenCode, terza destinazione dopo Claude e Codex. Vedi "Server MCP" |
 | Cursor e Copilot, server MCP | **fatto il 31/12/2026**: i server MCP dell'archivio nei file utente di Cursor e di GitHub Copilot CLI. Vedi "Server MCP" |
+| I tuoi PC | **fatto il 01/01/2027** (0.34.0): copia portabile dell'archivio in un repo GitHub privato dell'utente, ripristino su un PC nuovo e allineamento fra più PC. Vedi `docs/CLOUD.md` |
 | Prossimi passi | Antigravity solo per skill e istruzioni (vedi "Altri strumenti di coding"). `claude_desktop_config.json` resta in sola lettura: non espande le variabili d'ambiente (vedi "Limiti noti") |

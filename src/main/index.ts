@@ -175,6 +175,7 @@ async function start(): Promise<void> {
       // non disponibile su alcuni sistemi
     }
     service.schedule(s.autostartDelaySec)
+    service.cloud.start((s.autostartDelaySec + 60) * 1000)
   } else if (snapshotDir()) {
     showWindow()
     const { runSnapshot } = await import('./devSnapshot')
@@ -190,6 +191,7 @@ async function start(): Promise<void> {
       if (stale) void service.scanNow()
       else service.schedule()
     }
+    service.cloud.start()
   }
   // macOS: un clic sull'icona nel Dock riapre la finestra chiusa (resta in tray). Registrato qui,
   // dopo l'avvio, perché all'accesso al sistema l'app parte senza finestra.
@@ -327,6 +329,12 @@ function forwardEvents(): void {
   service.on('copilot', (e) => send('ev:copilot', e))
   service.on('claudeMcp', (r) => send('ev:claudeMcp', r))
   service.on('console', (r) => send('ev:console', r))
+  service.on('settings', (s) => {
+    send('ev:settings', s)
+    if (!s.mascot) mascot?.hide()
+    refreshTray()
+  })
+  service.on('cloud', (s) => send('ev:cloud', s))
   service.sync.on('status', (s) => send('ev:syncStatus', s))
   service.sync.on('notice', (n) => {
     send('ev:syncNotice', n)
@@ -447,6 +455,28 @@ function registerIpc(): void {
     if (snapshotDir()) throw new Error(tr('Modalità screenshot: nessuna modifica.', 'Screenshot mode: no changes.'))
     return service.applyPlan(String(planId), strings(ids))
   })
+  // «I tuoi PC». Gli scatti girano anche sui dati veri: lì non si contatta GitHub e non si cambia nulla.
+  const cloud = (name: string, fn: (...a: unknown[]) => unknown) =>
+    ipcMain.handle(`cloud:${name}`, (_e, ...a: unknown[]) => {
+      if (snapshotDir()) throw new Error(tr('Modalità screenshot: nessuna modifica.', 'Screenshot mode: no changes.'))
+      return fn(...a)
+    })
+  ipcMain.handle('cloud:state', () => service.cloud.state())
+  cloud('connect', (req) => {
+    const r = (req ?? {}) as { repo?: unknown; create?: unknown; pcName?: unknown }
+    return service.cloud.connect({ repo: String(r.repo ?? ''), create: r.create === true, ...(typeof r.pcName === 'string' ? { pcName: r.pcName } : {}) })
+  })
+  cloud('createPage', (name) => service.cloud.createPage(String(name ?? '').slice(0, 100)))
+  cloud('confirm', (keys) => service.cloud.confirm(strings(keys)))
+  cloud('disconnect', () => service.cloud.disconnect())
+  cloud('sync', () => service.cloud.sync())
+  cloud('plan', (keys) => service.cloud.plan(strings(keys)))
+  cloud('keepMine', (keys) => service.cloud.keepMine(strings(keys)))
+  cloud('hold', (keys, on) => service.cloud.hold(strings(keys), on === true))
+  cloud('exclude', (keys, on) => service.cloud.exclude(strings(keys), on === true))
+  cloud('allow', (key, print) => service.cloud.allow(String(key), String(print)))
+  cloud('removeRemote', (keys) => service.cloud.removeRemote(strings(keys)))
+  cloud('mapRepo', (id, dir) => service.cloud.mapRepo(String(id), typeof dir === 'string' ? dir : null))
   ipcMain.handle('sync:log', () => service.sync.getLog(200))
   ipcMain.handle('sync:backups', () => service.sync.getBackups())
   // Copilota: gli errori attesi (CopilotError) arrivano al renderer come { error }, non come eccezioni IPC.

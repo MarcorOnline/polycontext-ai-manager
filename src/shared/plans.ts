@@ -14,6 +14,7 @@ export function actionVerb(a: SyncAction): string {
       return tr('Adotta la modifica', 'Adopt the change')
     case 'push':
     case 'mirror':
+    case 'cloud':
       return tr('Aggiorna', 'Update')
     case 'stub':
       return tr('Importa', 'Import')
@@ -104,7 +105,7 @@ export const riskyChecked = (plan: SyncPlan, checked: Set<string>): PlanItemInfo
  */
 export function canUndo(p: CopilotPlan): boolean {
   if (p.status !== 'applied' || !p.result?.backupId || p.undo?.result) return false
-  if (['install', 'plugin', 'uninstall', 'restore'].includes(p.plan.kind)) return false
+  if (['install', 'plugin', 'uninstall', 'restore', 'cloud'].includes(p.plan.kind)) return false
   const r = p.result
   const ids = new Set(p.appliedIds ?? [])
   const done = p.plan.actions.filter((a) => ids.has(a.id) && !r.failed.some((f) => f.id === a.id) && !r.skipped.some((x) => x.id === a.id))

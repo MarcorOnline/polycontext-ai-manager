@@ -67,12 +67,23 @@ function AgentGuide({ ctx }: { ctx: Ctx }) {
   )
 }
 
+/** Il testo di un campo: segue il valore salvato finché l'utente non lo modifica. */
+function useDraft(saved: string) {
+  const [text, setText] = useState(saved)
+  const [seed, setSeed] = useState(saved)
+  if (saved !== seed) {
+    setSeed(saved)
+    if (text === seed) setText(saved)
+  }
+  return [text, setText] as const
+}
+
 export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus }) {
   const s = ctx.settings
   const [copilot, setCopilot] = useState<CopilotState>()
-  const [native, setNative] = useState((s.native ?? []).join('\n'))
-  const [keep, setKeep] = useState(s.keep.join('\n'))
-  const [excludes, setExcludes] = useState(s.excludeDirs.join(', '))
+  const [native, setNative] = useDraft((s.native ?? []).join('\n'))
+  const [keep, setKeep] = useDraft(s.keep.join('\n'))
+  const [excludes, setExcludes] = useDraft(s.excludeDirs.join(', '))
   const [saved, setSaved] = useState<string>()
   const skill = useAgentSkill()
   const agentSkill = skill.state
@@ -99,11 +110,12 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
   /** Campi che si salvano uscendo: dopo il salvataggio mostrano il valore in uso, che il main può aver corretto. */
   const field = (k: 'maxDepth' | 'scanIntervalMin' | 'autostartDelaySec' | 'mcpTimeoutSec' | 'claudeEstimateFactor' | 'ssotPath') => ({
     defaultValue: s[k],
+    onFocus: (e: React.FocusEvent<HTMLInputElement>) => void (e.currentTarget.dataset.was = e.currentTarget.value.trim()),
     onBlur: async (e: React.FocusEvent<HTMLInputElement>) => {
       const el = e.currentTarget
       const text = el.value.trim()
       // Un percorso vuoto torna a quello predefinito, un numero vuoto non dice niente.
-      const same = text === String(s[k]) || (!text && k !== 'ssotPath')
+      const same = text === String(s[k]) || text === el.dataset.was || (!text && k !== 'ssotPath')
       const next = same ? s : await save({ [k]: k === 'ssotPath' ? text : Number(text) })
       el.value = String(next[k])
     }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
+import type { CloudState } from '@shared/cloud'
 import { tr } from '@shared/i18n'
 import type { AppInfo, CopilotSignal, Inventory, McpProfileResult, ScanStatus, Settings, SkillUsage, SyncNotice, UpdateStatus } from '@shared/types'
 import { CopilotPanel } from './copilot/CopilotPanel'
@@ -8,6 +9,7 @@ import { engines, jobProjects, pendingProbes, type PendingProbes } from './lib/p
 import { useProbes, type Probes } from './lib/useProbes'
 import { AgentSkillOffer } from './views/AgentSkill'
 import { AgentsView } from './views/AgentsView'
+import { cloudTodo, CloudView } from './views/CloudView'
 import { Guide } from './views/Guide'
 import { InventoryView } from './views/InventoryView'
 import { McpView } from './views/McpView'
@@ -25,6 +27,7 @@ const LABELS = {
   inventory: tr('Elementi', 'Items'),
   probe: tr('Sonda', 'Probe'),
   projects: tr('Progetti', 'Projects'),
+  cloud: tr('I tuoi PC', 'Your computers'),
   sync: tr('Archivio e backup', 'Library and backups'),
   scout: tr('Valutatore di skill', 'Skill evaluator'),
   settings: tr('Impostazioni', 'Settings')
@@ -35,6 +38,7 @@ const ICONS: Record<keyof typeof LABELS, string> = {
   inventory: 'M8 6h13 M8 12h13 M8 18h13 M3.5 6h.01 M3.5 12h.01 M3.5 18h.01',
   probe: 'M3 17a9 9 0 1 1 18 0 M12 17l4-6 M3 17h2 M19 17h2 M12 8v2 M10.8 17a1.2 1.2 0 1 0 2.4 0 1.2 1.2 0 1 0-2.4 0',
   projects: 'M3 19V5h7l2 3h9v11z M3 11h18',
+  cloud: 'M17 9V4H2v11h9 M7 19h4 M14 12h8v8h-8z M14 17h8',
   sync: 'M3 10a9 9 0 0 1 16-3l1 2 M15 9h5V4 M21 14a9 9 0 0 1-16 3l-1-2 M9 15H4v5',
   scout: 'M8 3h8 M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3 M7 14h10',
   settings: 'M3 6h4m4 0h10 M3 12h10m4 0h4 M3 18h4m4 0h10 M7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M13 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M7 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0'
@@ -42,10 +46,11 @@ const ICONS: Record<keyof typeof LABELS, string> = {
 const HINTS: Partial<Record<keyof typeof LABELS, string>> = {
   agents: tr('Cosa ha ogni agente: istruzioni, skill e server MCP', 'What each agent has: instructions, skills and MCP servers'),
   inventory: tr('Ogni skill, plugin e server MCP: dove è acceso e quanto pesa', 'Every skill, plugin and MCP server: where it is on and how much it weighs'),
+  cloud: tr('Il tuo archivio su GitHub: backup e stesse skill su ogni PC', 'Your library on GitHub: a backup, and the same skills on every computer'),
   probe: tr('Avvia agenti e server MCP per leggere quali skill sono disponibili e quanto pesano gli strumenti', 'Starts agents and MCP servers to read which skills are available and how much the tools weigh')
 }
-/** Viste su agenti e progetti; sotto, gli strumenti. */
-const VIEWS = ['agents', 'inventory', 'projects'] as const
+/** Viste su agenti, progetti e PC; sotto, gli strumenti. */
+const VIEWS = ['agents', 'inventory', 'projects', 'cloud'] as const
 
 type Toast = SyncNotice & { tab?: Tab; filter?: string }
 
@@ -93,6 +98,7 @@ export function App() {
   const [copilot, setCopilot] = useState<boolean>()
   const [draft, setDraft] = useState<{ text: string; n: number }>()
   const [signal, setSignal] = useState<CopilotSignal | null>()
+  const [cloud, setCloud] = useState<CloudState>()
   // skill-evaluator installata ma con una versione nuova in questa app: un punto sulla voce del valutatore.
   const [skillOutdated, setSkillOutdated] = useState(false)
 
@@ -114,8 +120,11 @@ export function App() {
       if (s.onboarded) window.api.getSkillUsage().then(setUsage, () => undefined)
     })()
     void window.api.getUpdateStatus().then(setUpdates)
+    void window.api.cloudState().then(setCloud, () => undefined)
     const offs = [
       window.api.onUpdateStatus(setUpdates),
+      window.api.onSettings(setSettings),
+      window.api.onCloud(setCloud),
       window.api.onScanStatus(setStatus),
       window.api.onInventory(setInventory),
       window.api.onSyncNotice(setNotice),
@@ -226,13 +235,16 @@ export function App() {
     })
   }
 
+  const todo = cloud ? cloudTodo(cloud, ctx.settings).count : 0
   const nav = (id: keyof typeof LABELS) => (
-    <button key={id} aria-current={section === id ? 'page' : undefined} className="nav" title={HINTS[id]} onClick={() => goto(id)}>
+    <button key={id} aria-label={id === 'cloud' && todo ? `${LABELS.cloud}, ${tr(`${todo} da decidere`, `${todo} to decide`)}` : undefined} aria-current={section === id ? 'page' : undefined} className="nav" title={HINTS[id]} onClick={() => goto(id)}>
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
         <path d={ICONS[id]} />
       </svg>
       {LABELS[id]}
       {id === 'scout' && skillOutdated && <span className="signal-dot" title={tr('C’è una versione nuova di skill-evaluator', 'A new version of skill-evaluator is available')} />}
+      {id === 'cloud' && todo > 0 && <span className="nav-count">{todo > 99 ? '99+' : todo}</span>}
+      {id === 'cloud' && cloud?.phase === 'review' && <span className="signal-dot" title={tr('Il collegamento aspetta la tua conferma', 'The connection is waiting for your confirmation')} />}
     </button>
   )
   const title = LABELS[section]
@@ -305,6 +317,8 @@ export function App() {
             <ScoutView ctx={ctx} />
           ) : tab === 'sync' ? (
             <SyncView ctx={ctx} />
+          ) : tab === 'cloud' ? (
+            <CloudView ctx={ctx} state={cloud} onState={setCloud} />
           ) : !inventory ? (
             <div className="empty">{status.running ? tr('Prima scansione in corso…', 'First scan in progress…') : tr('Nessuna scansione ancora disponibile. Avvia la prima con «Scansiona ora».', 'No scan available yet. Start the first one with “Scan now”.')}</div>
           ) : tab === 'agents' ? (

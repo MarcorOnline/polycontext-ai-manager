@@ -16,6 +16,7 @@ import type { ClaudeInstallation } from './plugins'
 import { isUserFile, type PlannedEdit, type RepoEdit } from './scope'
 import { readSkillToggle } from './userDefaults'
 import type { Manifest } from './store'
+import type { CloudOp } from './planCloud'
 import { tilde, type Ctx, type CtxOptions } from './context'
 
 export interface Internal {
@@ -65,9 +66,14 @@ export interface Internal {
   dropSkill?: string
   /** edit: la modifica a un file di configurazione (proponi_modifica), con l'impronta di quello che cambia. */
   fileEdit?: FileEdit
+  /** cloud: l'elemento da portare alla versione di GitHub, o a quella del backup. */
+  cloud?: CloudOp
+  /** L'elemento di GitHub a cui appartiene l'operazione, per gli eventi cloudApplied e cloudUndone (undo). */
+  cloudKey?: string
+  undo?: boolean
 }
 
-export type Gate = Pick<Internal, 'needs' | 'both'>
+export type Gate = Pick<Internal, 'needs' | 'both' | 'cloudKey' | 'undo'>
 
 export interface PlanRecord {
   references?: { target: BridgeTarget; repo: string; only?: string[]; remove: boolean; sourceIds?: string[] }
@@ -144,6 +150,8 @@ export async function autoApplyBlock(env: PlanEnv, planId: string): Promise<stri
   const kind = rec.plan.kind
   if (kind === 'install' || kind === 'plugin' || kind === 'uninstall') return tr('installa o disinstalla qualcosa', 'it installs or uninstalls something')
   if (kind === 'restore') return tr('è un ripristino', 'it is a restore')
+  // Le novità degli altri PC hanno la loro regola (autoApplies) e non passano mai dal copilota.
+  if (kind === 'cloud') return tr('porta novità dagli altri PC', 'it brings news from your other computers')
   if (rec.repoAccessRequested) return tr('la modifica richiede il tuo consenso sul progetto', 'this project change needs your approval')
   if (rec.references) return tr('la condivisione delle skill richiede conferma', 'skill sharing requires confirmation')
   const ids = defaultChecks(rec.plan)

@@ -96,7 +96,20 @@ export async function saveManifest(root: string, m: Manifest): Promise<void> {
         .filter(([, r]) => r.on || r.off)
     )
   }
-  await fs.writeFile(path.join(root, MANIFEST_FILE), manifestHeader() + YAML.stringify(sorted))
+  // In un colpo solo: un file troncato farebbe sembrare eliminati gli elementi che mancano.
+  // Un collegamento (dotfiles) resta un collegamento: si scrive il file a cui porta, con i suoi permessi.
+  const file = await fs.realpath(path.join(root, MANIFEST_FILE)).catch(() => path.join(root, MANIFEST_FILE))
+  const mode = (await fs.stat(file).catch(() => undefined))?.mode
+  const text = manifestHeader() + YAML.stringify(sorted)
+  const tmp = `${file}.polycontext-new`
+  await fs.writeFile(tmp, text, mode === undefined ? {} : { mode })
+  try {
+    await fs.rename(tmp, file)
+  } catch {
+    // Su Windows un altro programma può tenerlo aperto: si scrive sul posto, come prima.
+    await fs.writeFile(file, text)
+    await fs.rm(tmp, { force: true })
+  }
 }
 
 const readme = (): string =>
@@ -244,13 +257,34 @@ export interface SavedMirror {
   off: string[]
 }
 
+/** Un elemento arrivato da GitHub com'era prima del piano `cloud`. Il contenuto, se è cambiato, sta in stored. */
+export interface SavedCloud {
+  key: string
+  title: string
+  /** La voce del manifest; assente: l'archivio non lo gestiva. */
+  entry?: Manifest['skills'][string] | Manifest['instructions'][string] | Manifest['mcp'][string]
+  /** Il contenuto è rimasto com'era: è cambiata solo la voce. */
+  keep?: boolean
+  /** Progetti con un'eccezione, tolta insieme all'elemento. */
+  on?: string[]
+  off?: string[]
+  /** scope: l'eccezione di prima. */
+  scope?: { repo: string; item: string; value?: 'on' | 'off' }
+  /** ignored e setting: il valore di prima ({} se mancava). */
+  local?: { v?: unknown }
+}
+
 interface StoredEntry {
   /** Riferimento di Poly Bridge. Il ripristino vale solo se c'è ancora il link previsto. */
   reference?: { expected?: string }
   bridgeHooks?: { previous?: string; next?: string }
   originalPath: string
   /** absent: file che prima non c'era (rules.yaml nuovo, .orphaned_at scritto da un comando); il ripristino lo toglie. */
-  kind: 'dir' | 'file' | 'link' | 'mcp' | 'value' | 'absent'
+  kind: 'dir' | 'file' | 'link' | 'mcp' | 'value' | 'absent' | 'cloud'
+  /** kind 'cloud': l'elemento prima del piano. */
+  cloud?: SavedCloud
+  /** Elemento del piano `cloud` per cui è stata fatta questa scrittura. */
+  cloudKey?: string
   /**
    * kind 'value': chiave dentro un file JSON o tabella TOML; stored contiene il valore precedente (null se mancava).
    * toml-skill: voce [[skills.config]] di Codex per nome (keyPath skills/config/<nome>), stored è enabled.
@@ -280,6 +314,8 @@ export class BackupSession {
   readonly id: string
   private entries: StoredEntry[] = []
   private dir: string
+  /** L'elemento del piano `cloud` in corso: finisce nelle voci scritte per lui. */
+  cloudKey?: string
 
   constructor(
     backupsRoot: string,
@@ -308,6 +344,15 @@ export class BackupSession {
       this.entries.push({ originalPath: p, kind: o.kind, stored, ...(skill ? { skill } : {}) })
     }
     await this.flush()
+  }
+
+  /** Conserva un elemento prima di un piano `cloud`. content: il file o la cartella da spostare nel backup. Torna dov'è finito. */
+  async keepCloud(cloud: SavedCloud, p: string, content = false): Promise<string | undefined> {
+    const stored = content && (await inspect(p)).kind !== 'missing' ? `${this.entries.length}-${path.basename(p)}` : undefined
+    if (stored) await move(p, path.join(this.dir, stored))
+    this.entries.push({ originalPath: p, kind: 'cloud', cloud, stored })
+    await this.flush()
+    return stored && path.join(this.dir, stored)
   }
 
   /** Conserva la voce MCP che sta per essere sovrascritta (il file di configurazione resta dov'è). */
@@ -365,6 +410,8 @@ export class BackupSession {
   /** Scritto dopo ogni elemento: un'interruzione a metà lascia comunque il backup ripristinabile. */
   private async flush(): Promise<void> {
     await fs.mkdir(this.dir, { recursive: true })
+    const last = this.entries[this.entries.length - 1]
+    if (this.cloudKey && last) last.cloudKey ??= this.cloudKey
     const m: BackupManifest = { id: this.id, createdAt: new Date().toISOString(), label: this.label, entries: this.entries }
     await fs.writeFile(path.join(this.dir, 'backup.json'), JSON.stringify(m, null, 2))
   }
@@ -380,7 +427,7 @@ export async function listBackups(backupsRoot: string): Promise<BackupInfo[]> {
   }
   for (const n of names) {
     const m = await readBackup(backupsRoot, n)
-    if (m) out.push({ id: m.id, createdAt: m.createdAt, label: m.label, entries: m.entries.map(({ originalPath, kind, linkTarget, mcpName, keyPath, format }) => ({ originalPath, kind, linkTarget, mcpName, keyPath, ...(format === 'text' ? { whole: true } : {}) })) })
+    if (m) out.push({ id: m.id, createdAt: m.createdAt, label: m.label, entries: m.entries.map(({ originalPath, kind, linkTarget, mcpName, keyPath, format, stored, cloud }) => ({ originalPath, kind: kind !== 'cloud' ? kind : !stored ? 'value' : cloud?.key.startsWith('skill:') ? 'dir' : 'file', linkTarget, mcpName, keyPath, ...(format === 'text' ? { whole: true } : {}) })) })
   }
   return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }

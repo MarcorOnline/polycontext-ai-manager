@@ -1,5 +1,6 @@
 // Aiuto minimo per le prove delle viste: monta, clicca, scrive e un `window.api` finto.
 // Nessun processo, rete o home: ogni metodo dell'API è un finto, tipizzato da src/preload/api.d.ts.
+import type { CloudState } from '../../src/shared/cloud'
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, vi, type Mock } from 'vitest'
@@ -125,6 +126,7 @@ export function fakeApi() {
   const off = () => () => {}
   const done = () => vi.fn(async () => {})
   const state = () => vi.fn(async () => idleState())
+  const cloud = () => vi.fn(async (): Promise<CloudState> => ({ phase: 'off', git: true, pcName: 'pc', pcs: [], changes: [], skipped: [], repos: [], matched: [], synced: [], plugins: [], missingEnv: [] }))
   const api: Api = {
     probeProfiles: vi.fn(async () => []),
     getAppInfo: vi.fn(async () => ({
@@ -218,6 +220,21 @@ export function fakeApi() {
     applyPlan: vi.fn(async () => ({ applied: 1, skipped: [], failed: [], committed: false })),
     getSyncLog: vi.fn(async () => []),
     getBackups: vi.fn(async () => []),
+    cloudState: cloud(),
+    cloudConnect: cloud(),
+    cloudCreatePage: done(),
+    cloudConfirm: cloud(),
+    cloudDisconnect: cloud(),
+    cloudSync: cloud(),
+    planCloud: vi.fn(async () => ({ id: 'cloud-1', kind: 'cloud' as const, createdAt: '2026-01-01T00:00:00Z', actions: [], warnings: [] })),
+    cloudKeepMine: cloud(),
+    cloudHold: cloud(),
+    cloudExclude: cloud(),
+    cloudAllow: cloud(),
+    cloudRemoveRemote: cloud(),
+    cloudMapRepo: cloud(),
+    onSettings: vi.fn(off),
+    onCloud: vi.fn(off),
     onSyncStatus: vi.fn(off),
     onSyncNotice: vi.fn(off),
     onScanStatus: vi.fn(off),

@@ -2,6 +2,26 @@
 
 What changes for people using PolyContext, newest first. Cosa cambia per chi usa PolyContext, dalla versione più recente.
 
+## 0.34.0
+
+### English
+
+- **Your computers: everything back after formatting, and every PC aligned.** Connect a private GitHub repo of yours from the new **Your computers** section. Skills, MCP servers, instructions, rules, project switches, exclusions and shared settings are kept there. On another PC, connect the same repo and choose what to bring. PolyContext has no server, needs no extra account and never stores your GitHub sign-in: it uses the one Git or GitHub CLI already has.
+- Before the first upload you see the whole list and untick what should stay on this PC. Local paths, values of environment variables and your library’s history are never uploaded. Items that look like they contain a secret stop and wait for you. Uploads stop if the repo is public.
+- Switches, exclusions, rules, shared settings and text changes to skills you already have arrive by themselves, with a notice and a backup to undo them. New skills, scripts, MCP servers, instructions and removals wait for your click. If an item changed on two computers, you choose which version to keep. You can turn automatic changes off.
+- Projects are recognized by their Git remote, even in different folders. If one can’t be found, PolyContext asks where it is.
+- Plugins and environment variables missing on this PC are listed, with the commands to install the plugins.
+- Fix: a copy of a skill or an MCP server that PolyContext had never linked is no longer imported over the library by automatic realign. It now shows up as a conflict, and you choose.
+
+### Italiano
+
+- **I tuoi PC: ritrovi tutto dopo una formattazione, e ogni PC resta allineato.** Dalla nuova sezione **I tuoi PC** colleghi un tuo repo GitHub privato. Lì si conservano skill, server MCP, istruzioni, regole, interruttori dei progetti, esclusioni e impostazioni condivise. Su un altro PC colleghi lo stesso repo e scegli cosa portare. PolyContext non ha server, non chiede un altro account e non conserva il tuo accesso a GitHub: usa quello di Git o di GitHub CLI.
+- Prima del primo invio vedi tutto l’elenco e togli la spunta a ciò che deve restare su questo PC. I percorsi locali, i valori delle variabili d’ambiente e la cronologia dell’archivio non salgono mai. Gli elementi che sembrano contenere un segreto si fermano e aspettano te. Se il repo è pubblico non parte nulla.
+- Interruttori, esclusioni, regole, impostazioni condivise e modifiche di testo alle skill che hai già arrivano da soli, con un avviso e un backup per annullare. Skill nuove, script, server MCP, istruzioni ed eliminazioni aspettano il tuo clic. Se un elemento è cambiato su due PC scegli tu quale versione tenere. Puoi spegnere le modifiche automatiche.
+- I progetti si riconoscono dal remoto Git, anche in cartelle diverse. Se uno non si trova, PolyContext chiede dov’è.
+- I plugin e le variabili d’ambiente che mancano su questo PC sono elencati, con i comandi per installare i plugin.
+- Correzione: una copia di una skill o di un server MCP che PolyContext non aveva mai collegato non viene più importata sopra l’archivio dal riallineamento automatico. Ora compare come conflitto e scegli tu.
+
 ## 0.33.0
 
 ### English

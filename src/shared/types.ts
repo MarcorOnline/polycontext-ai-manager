@@ -1,4 +1,5 @@
 // Contratto condiviso main <-> renderer. Nessun import da Node o DOM qui.
+import type { CloudSettings } from './cloud'
 import type { ClaudeConnector } from './claudeMcp'
 import type { Lang, LangSetting } from './i18n'
 
@@ -521,6 +522,8 @@ export interface Settings {
   language: LangSetting
   /** Valutatore di skill. */
   scout: ScoutSettings
+  /** «I tuoi PC»: l'archivio su GitHub. */
+  cloud: CloudSettings
   openCodeProbe: boolean
   copilotProbe: boolean
   cursorProbe: boolean
@@ -743,7 +746,7 @@ export interface OrcaMcpProfile {
   command?: string
 }
 
-export type SyncOp = 'install' | 'adopt' | 'link' | 'replace' | 'pull' | 'push' | 'stub' | 'retire' | 'unmanage' | 'restore' | 'scope' | 'unlink' | 'repo' | 'trust' | 'user' | 'uninstall' | 'rules' | 'remove' | 'edit' | 'mirror'
+export type SyncOp = 'install' | 'adopt' | 'link' | 'replace' | 'pull' | 'push' | 'stub' | 'retire' | 'unmanage' | 'restore' | 'scope' | 'unlink' | 'repo' | 'trust' | 'user' | 'uninstall' | 'rules' | 'remove' | 'edit' | 'mirror' | 'cloud'
 
 export interface SyncAction {
   id: string
@@ -772,8 +775,8 @@ export interface SyncPlan {
   referenceRepo?: string
   referenceTarget?: BridgeTarget
   id: string
-  /** install: skill valutate dalla quarantena. plugin: un plugin che ogni agente installa dal suo marketplace. */
-  kind: 'adopt' | 'realign' | 'unmanage' | 'restore' | 'scope' | 'uninstall' | 'rules' | 'remove' | 'install' | 'plugin' | 'edit'
+  /** install: skill valutate dalla quarantena. plugin: un plugin che ogni agente installa dal suo marketplace. cloud: novità dall'archivio su GitHub (docs/CLOUD.md). */
+  kind: 'adopt' | 'realign' | 'unmanage' | 'restore' | 'scope' | 'uninstall' | 'rules' | 'remove' | 'install' | 'plugin' | 'edit' | 'cloud'
   createdAt: string
   actions: SyncAction[]
   warnings: string[]
@@ -889,7 +892,7 @@ export interface SyncApplyResult {
 
 export interface SyncLogEntry {
   at: string
-  source: 'utente' | 'watcher' | 'scansione'
+  source: 'utente' | 'watcher' | 'scansione' | 'cloud'
   op: SyncOp | 'commit' | 'conflict'
   itemKey: string
   path: string
