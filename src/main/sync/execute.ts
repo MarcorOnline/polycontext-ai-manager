@@ -44,16 +44,18 @@ import { readSkillToggle, writeSkillToggle } from './userDefaults'
 import { BackupSession, loadManifest, MANIFEST_FILE, readBackup, type SavedMirror, type StateFile } from './store'
 import { INSTR_FILE, SKILL_TARGETS, parseKey, targetPath, onlyThereText, hasTarget, noTarget, importRef, type SyncEngineOptions, type Ctx } from './context'
 import { mcpSources } from './candidates'
+import { cloudStale, executeCloud } from './planCloud'
 import { editFp, type Internal } from './plan'
 import { checkReferenceRepo } from './planBridge'
 
 interface ExecEnv {
-  opts: Pick<SyncEngineOptions, 'userData' | 'runClaude' | 'runCodex'>
+  opts: Pick<SyncEngineOptions, 'userData' | 'runClaude' | 'runCodex' | 'cloudLocal'>
   state: StateFile
   backupsRoot: string
 }
 
 export async function isStale(c: Ctx, a: SyncAction, int: Internal): Promise<string | undefined> {
+  if (int.cloud) return cloudStale(c, int.cloud)
   if (int.fileEdit) return (await fileEditFp(int.fileEdit)) !== int.fileEdit.fp ? tr('il file è cambiato dopo l’anteprima', 'the file changed after the preview') : undefined
   if (int.install) return installStale(c, int.install)
   const gone = int.both && (await bothStale(c, int.both))
@@ -112,6 +114,7 @@ async function linkTarget(state: StateFile, c: Ctx, key: string, t: SyncTargetId
 }
 
 export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal, session: BackupSession): Promise<void> {
+  if (int.cloud) return executeCloud(env, c, int.cloud, session)
   if (int.restoreHooks) await checkReferenceRepo(c, hookRepo(a.path).repo)
   if (int.reference?.hooks || int.restoreHooks) return applyHooks(env.opts.userData, int.reference?.hooks ?? int.restoreHooks!, session)
   if (int.reference) return applyReference(env.opts.userData, int.reference, session)
@@ -282,7 +285,8 @@ export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal
           await restoreInProject(c, path.basename(e.linkTarget!), e.originalPath)
         }
       } else {
-        await move(path.join(b.dir, e.stored!), e.originalPath)
+        // Di un piano cloud il backup resta intero: si può ripristinare di nuovo.
+        await (e.cloudKey ? copyItem : move)(path.join(b.dir, e.stored!), e.originalPath)
         if (e.skill) await restoreMirror(env.state, c, path.basename(e.originalPath), e.skill)
       }
       // La destinazione ripristinata esce dalla gestione: altrimenti il riallineamento la ricollegherebbe subito.

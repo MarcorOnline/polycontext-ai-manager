@@ -50,6 +50,7 @@ PolyContext brings these files together in one view and suggests fixes. See [Saf
 | 🔎 **Probe → Skills** | For Claude Code and Codex, compare **installed** skills in the inventory, including disabled ones, skills **available** in the standard CLI catalog and names **injected** into the latest context list recorded in the same folder over the past 30 days. For OpenCode, compare inventory and CLI catalog by enabling **Settings → Tools to show → Enable the OpenCode skill probe**. It is off by default. Even from the quick counter, OpenCode can run global and project plugins with your permissions. |
 | 🔗 **Items → Library and backups** | Manage skills, instructions and MCP servers for Claude Code and Codex in one library (`~/polycontext`, with local commits if Git is available). MCP servers can also go to OpenCode, Cursor and GitHub Copilot CLI. Remove a managed server from its writable destinations in one plan. |
 | 🎚️ **Per-project switches** | Enable or disable skills, plugins and MCP servers where the client supports it. Suggestions use rules (`rules.yaml`) and usage recorded in local chat histories over the last 90 days. Those based only on low usage start unselected: **Have Poly evaluate** checks purpose, quality, references and overlaps. |
+| ☁️ **Your computers** | Keep your skills, MCP servers, instructions, rules and switches in a **private GitHub repo of yours**. After formatting a PC you get everything back, and several computers stay aligned. PolyContext has no server and never stores your GitHub sign-in. |
 | 🤖 **Poly · AI Assistant** | Ask about your setup using your Claude Code or Codex subscription, with **no API keys**. Poly reads supported configuration files with secrets masked and prepares plans with diffs for file edits. If troubleshooting needs a command, press **Run** under the block and confirm: Poly gets the result and continues. |
 | 🛡️ **Skill evaluator** | Found a skill online, in a repo or in a video? Poly downloads it into quarantine without running it, compares it with the skills you already have and checks its safety, also with NVIDIA's [SkillSpector](https://github.com/NVIDIA/SkillSpector). It listens to videos too, transcribing them on your computer, and reads the screenshots you paste. Then it proposes installing it, with the recommended ones already ticked. |
 
@@ -136,6 +137,18 @@ Many plugins work in both Claude and Codex. Drag any part of one to the library,
 
 If the plugin is already on both agents, nothing gets installed. **Plugins on one agent only**, in **Agents**, lists the ones that are on in one agent and available for the other, with their token cost. **Fine as it is** puts a suggestion away. **Stop managing** removes the entry and leaves the plugins installed.
 
+### Your computers
+
+Open **Your computers** and connect a private GitHub repo. With GitHub CLI signed in, PolyContext creates it for you; otherwise it opens the GitHub page already filled in. Access is the one Git already has on your PC.
+
+- **Nothing leaves before you confirm.** You first see the full list and untick what should stay on this PC. What goes up is a clean copy: no local paths, no history of your library, no values of environment variables. An item that looks like it contains a secret stops there, and you decide.
+- **On a new PC** connect the same repo, choose what to bring and review the preview. PolyContext then lists the environment variables and plugins still missing, with the commands to install them.
+- **Small things arrive by themselves**: switches, exclusions, rules, shared settings and text changes to skills you already have. You get a notice and a backup to undo them. New skills, scripts, MCP servers, instructions and removals wait for your click. You can turn this off.
+- **Changed on two computers?** Poly changes nothing and asks which version to keep.
+- **Projects are matched by their Git remote**, so the folders can be different on each PC. If Poly can’t find one, it asks you.
+
+The repo must stay private: PolyContext checks before every upload and stops if it’s public or can’t be verified.
+
 ### Mirroring
 
 Skills from claude.ai, and from plugins the other agent can’t install, belong to whoever distributes them, so Poly never moves them. Drop one on the library and Poly writes a short reference there, then links it for the other agents. The reference points to the original and adapts paths, questions and tools.
@@ -209,6 +222,7 @@ PolyContext touches files you use every day, so it follows strict rules:
 ![Switches preview: the list of changes to a project, to check before pressing Apply](docs/images/plan-en.png)
 
 - **Sync and backups.** Review the plan before adding items to the library. By default, **Items → Library and backups → Realign automatically** can recreate missing links and import changes made by an app if the library copy is unchanged. You resolve conflicts. You can restore backups from **Items → Library and backups**.
+- **Your computers uses only a private repo of yours.** The check runs before every upload, together with a search for secrets. The library itself is never pushed. Updates from GitHub are checked and go through a plan with a backup; anything that could run code waits for your click.
 - **Scanning never starts processes.** The MCP profiler and active skill probe run only on request. If checking the state in Claude Code may start local servers, PolyContext lists them and asks for confirmation.
 - **Missing tools are installed only when you click.** PolyContext suggests items from a fixed list when they were missing in at least three sessions in the past 30 days. It shows the command first: `pip` with prebuilt packages only, `winget` or `brew`.
 - **Plugins are installed only after a preview and your click**, never automatically. Commands are built only from marketplaces you already registered in the other agent, never from a README. The configuration entries they change go into the backup first.

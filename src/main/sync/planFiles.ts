@@ -17,8 +17,9 @@ import { tilde, hasTarget, noTarget, targetPath, ctx, type Ctx } from './context
 import { newPlan, push, editFp, type PlanEnv } from './plan'
 import { backupMcpEntry } from './execute'
 import { marketsInUse, planUnmanagePlugin } from './planPlugins'
+import { planCloudUndo, type CloudEnv } from './planCloud'
 
-interface RestoreEnv extends PlanEnv {
+interface RestoreEnv extends CloudEnv {
   backupsRoot: string
 }
 
@@ -159,7 +160,11 @@ export async function planRestore(env: RestoreEnv, backupId: string): Promise<Sy
     b.entries.some((x) => x.keyPath?.length === 2 && ['marketplaces', 'extraKnownMarketplaces'].includes(x.keyPath[0]) && x.keyPath[1] === e.keyPath![1].split('@')[1]))
   const c = installed.length ? await ctx(env.opts).catch(() => undefined) : undefined
   if (c) for (const id of new Set(installed.map((e) => e.keyPath![1]))) planUnmanagePlugin(c, rec, id)
+  // Un piano cloud riporta indietro gli elementi, e il riallineamento rifà collegamenti e voci: restano da rimettere poche altre cose.
+  const cloud = b.entries.some((e) => e.cloudKey) ? await planCloudUndo(env, rec, b) : undefined
   for (const [i, e] of entries) {
+    const extra = cloud?.get(i)
+    if (cloud && !extra) continue
     if (e.kind === 'value' && used.some((u) => u.file === e.originalPath && u.key === e.keyPath?.join('/'))) continue
     if (e.bridgeHooks) {
       const { previous, next } = e.bridgeHooks
@@ -217,9 +222,10 @@ export async function planRestore(env: RestoreEnv, backupId: string): Promise<Sy
           path: e.originalPath,
           detail: tr(`Rimetti ${(e.keyPath ?? []).join(' › ')} in ${tilde(e.originalPath, home)} com'era${prevValue === undefined ? ' (prima non c’era)' : ''}`, `Put ${(e.keyPath ?? []).join(' › ')} in ${tilde(e.originalPath, home)} back as it was${prevValue === undefined ? ' (it wasn’t there before)' : ''}`),
           auto: false,
-          backup: true
+          backup: true,
+          ...(extra?.optional ? { optional: true } : {})
         },
-        { backupId: b.id, entryIndex: i, edit, editFp: await editFp(edit) }
+        { backupId: b.id, entryIndex: i, edit, editFp: await editFp(edit), ...extra?.gate }
       )
       continue
     }
@@ -296,7 +302,7 @@ export async function planRestore(env: RestoreEnv, backupId: string): Promise<Sy
         auto: false,
         backup: occ.kind !== 'missing' && occ.kind !== 'link'
       },
-      { backupId: b.id, entryIndex: i, fp: await fingerprint(e.originalPath), project }
+      { backupId: b.id, entryIndex: i, fp: extra?.fp ?? (await fingerprint(e.originalPath)), project, ...extra?.gate }
     )
   }
   return rec.plan

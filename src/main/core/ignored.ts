@@ -13,8 +13,10 @@ export interface IgnoredStatus {
   id: string
   reason: string
   at: string
-  /** Impronta della situazione ignorata: se cambia, la segnalazione ricompare. */
-  print: string
+  /** Impronta della situazione ignorata: se cambia, la segnalazione ricompare. Contiene percorsi di questo PC: una voce arrivata da un altro non ce l'ha. */
+  print?: string
+  /** Gli hash distinti delle copie al momento della scelta: su un altro PC valgono al posto di print. */
+  hashes?: string[]
 }
 
 const statusId = (key: string) => `status|${key}`
@@ -29,12 +31,25 @@ export function statusPrint(inv: Inventory, e: Entity): string {
   return sha256([e.status, ...copies.sort()].join('\n'))
 }
 
+/** Gli hash distinti delle copie. Vuoto se una copia non ne ha uno. */
+function copyHashes(inv: Inventory, e: Entity): string[] {
+  const all = entityCopies(e, instMap(inv)).map((i) => i.contentHash)
+  return all.every(Boolean) ? [...new Set(all)].sort() : []
+}
+
+/** Vale se la situazione è quella ignorata qui oppure, per una voce di un altro PC, se le copie di qui hanno solo contenuti visti là. */
+function holds(inv: Inventory, e: Entity, x: IgnoredStatus): boolean {
+  if (x.print !== undefined) return x.print === statusPrint(inv, e)
+  const here = copyHashes(inv, e)
+  return here.length > 0 && here.every((h) => x.hashes?.includes(h))
+}
+
 /** Segna sull'inventario le segnalazioni ignorate che valgono ancora, e toglie il segno alle altre. */
 export function markIgnored(inv: Inventory, list: IgnoredStatus[]): void {
   const byId = new Map(list.map((x) => [x.id, x]))
   for (const e of inv.entities) {
     const x = canIgnoreStatus(e) ? byId.get(statusId(e.key)) : undefined
-    if (x && x.print === statusPrint(inv, e)) e.ignored = { reason: x.reason, at: x.at }
+    if (x && holds(inv, e, x)) e.ignored = { reason: x.reason, at: x.at }
     else delete e.ignored
   }
 }
@@ -64,10 +79,56 @@ export class IgnoredStore {
   private change(remove: string[], add: (string | IgnoredStatus)[]): Promise<void> {
     return this.run(async () => {
       const kept = (await this.load()).filter((v) => !remove.includes(idOf(v) ?? ''))
-      const next = [...kept, ...add].sort((a, b) => (idOf(a) ?? '').localeCompare(idOf(b) ?? ''))
-      const tmp = `${this.file}.tmp`
-      await fs.writeFile(tmp, JSON.stringify(next, null, 1))
-      await fs.rename(tmp, this.file)
+      await this.save([...kept, ...add])
+    })
+  }
+
+  private async save(list: unknown[]): Promise<void> {
+    const next = list.sort((a, b) => (idOf(a) ?? '').localeCompare(idOf(b) ?? ''))
+    const tmp = `${this.file}.tmp`
+    await fs.writeFile(tmp, JSON.stringify(next, null, 1))
+    await fs.rename(tmp, this.file)
+  }
+
+  /** L'elenco com'è nel file, per l'archivio su GitHub. Un file illeggibile è un errore: un elenco vuoto sembrerebbe «eliminate tutte». */
+  raw(): Promise<unknown[]> {
+    return this.run(async () => {
+      let text: string
+      try {
+        text = await fs.readFile(this.file, 'utf8')
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+        throw e
+      }
+      const v: unknown = JSON.parse(text)
+      if (!Array.isArray(v)) throw new Error(tr("L'elenco delle segnalazioni ignorate non è leggibile.", 'The list of ignored reports is not readable.'))
+      return v
+    })
+  }
+
+  /** Mette una voce arrivata da un altro PC, già tradotta nei percorsi di qui. */
+  put(entry: string | IgnoredStatus): Promise<void> {
+    return this.change([idOf(entry) ?? ''], [entry])
+  }
+
+  remove(id: string): Promise<void> {
+    return this.change([id], [])
+  }
+
+  /** Aggiunge gli hash alle voci scritte prima che esistessero, se la situazione è ancora quella ignorata. */
+  fillHashes(inv: Inventory): Promise<void> {
+    return this.run(async () => {
+      const list = await this.load()
+      let changed = false
+      for (const e of inv.entities) {
+        const x = list.find((v) => typeof v === 'object' && idOf(v) === statusId(e.key)) as IgnoredStatus | undefined
+        if (!x || x.hashes || x.print === undefined || !canIgnoreStatus(e) || !holds(inv, e, x)) continue
+        const hashes = copyHashes(inv, e)
+        if (!hashes.length) continue
+        x.hashes = hashes
+        changed = true
+      }
+      if (changed) await this.save(list)
     })
   }
 
@@ -84,7 +145,7 @@ export class IgnoredStore {
     return this.run(async () =>
       (await this.load()).filter((x): x is IgnoredStatus => {
         const v = x as IgnoredStatus | null
-        return !!v && typeof v === 'object' && !!v.id?.startsWith?.('status|') && [v.reason, v.at, v.print].every((s) => typeof s === 'string')
+        return !!v && typeof v === 'object' && !!v.id?.startsWith?.('status|') && [v.reason, v.at].every((s) => typeof s === 'string') && (typeof v.print === 'string' || (v.print === undefined && Array.isArray(v.hashes)))
       })
     )
   }
@@ -100,9 +161,10 @@ export class IgnoredStore {
     const list = items.map(({ key, print }): IgnoredStatus => {
       const e = inv.entities.find((x) => x.key === key)
       const now = e && canIgnoreStatus(e) ? statusPrint(inv, e) : undefined
-      if (!now) throw new Error(tr(`«${key}» non ha più una segnalazione da ignorare.`, `“${key}” no longer has a report to ignore.`))
+      if (!e || !now) throw new Error(tr(`«${key}» non ha più una segnalazione da ignorare.`, `“${key}” no longer has a report to ignore.`))
       if (print !== undefined && print !== now) throw new Error(tr(`«${key}» è cambiato dopo questa proposta: ricontrollalo prima di ignorarlo.`, `“${key}” changed after this proposal: check it again before ignoring it.`))
-      return { id: statusId(key), reason: why, at, print: now }
+      const hashes = copyHashes(inv, e)
+      return { id: statusId(key), reason: why, at, print: now, ...(hashes.length ? { hashes } : {}) }
     })
     await this.change(list.map((x) => x.id), list)
   }

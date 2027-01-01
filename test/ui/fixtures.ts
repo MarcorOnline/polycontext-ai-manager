@@ -29,6 +29,7 @@ export const settings = (patch: Partial<Settings> = {}): Settings => ({
   cursorProbe: false,
   antigravityProbe: false,
   skillProbe: { engine: 'all', claude: [], codex: [] },
+  cloud: { repo: null, auto: true, pcName: '', excluded: [], allowed: {} },
   ...patch
 })
 

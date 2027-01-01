@@ -50,6 +50,7 @@ PolyContext riunisce questi file in una sola vista e ti propone le correzioni. I
 | 🔎 **Sonda → Skill** | Per Claude Code e Codex confronta le skill **installate** nell’inventario, incluse quelle spente, le **disponibili** nel catalogo della CLI standard e le **iniettate** nell’ultimo elenco di contesto registrato nella stessa cartella negli ultimi 30 giorni. Per OpenCode puoi confrontare inventario e catalogo CLI attivando **Impostazioni → Strumenti da mostrare → Abilita la sonda delle skill di OpenCode**. È spenta di default. Anche dal contatore rapido, OpenCode può eseguire i plugin globali e del progetto con i tuoi permessi. |
 | 🔗 **Elementi → Archivio e backup** | Gestisci skill, istruzioni e server MCP di Claude Code e Codex in un unico archivio (`~/polycontext`, con commit locali se Git è disponibile). I server MCP possono andare anche in OpenCode, Cursor e GitHub Copilot CLI. Puoi rimuovere un server gestito dalle destinazioni modificabili con un solo piano. |
 | 🎚️ **Interruttori per progetto** | Accendi o spegni skill, plugin e server MCP dove il client lo consente. I suggerimenti usano le regole (`rules.yaml`) e l’uso registrato nelle cronologie locali degli ultimi 90 giorni. Quelli dovuti solo al poco uso partono deselezionati: **Fai valutare a Poly** ne controlla scopo, qualità, richiami e sovrapposizioni. |
+| ☁️ **I tuoi PC** | Conserva skill, server MCP, istruzioni, regole e interruttori in un **repo GitHub privato, tuo**. Se formatti il PC ritrovi tutto, e più PC restano allineati. PolyContext non ha server e non conserva il tuo accesso a GitHub. |
 | 🤖 **Poly · Assistente AI** | Fai domande sulla tua configurazione con il tuo abbonamento a Claude Code o Codex, **senza chiavi API**. Poly legge i file di configurazione supportati con i segreti mascherati e prepara piani con il diff delle modifiche ai file. Se per una diagnosi serve un comando, premi **Esegui** sotto il blocco e confermi: Poly riceve il risultato e prosegue. |
 | 🛡️ **Valutatore di skill** | Hai trovato una skill in rete, in un repo o in un video? Poly la scarica in quarantena senza eseguirla, la confronta con le skill che hai già e ne controlla la sicurezza, anche con [SkillSpector](https://github.com/NVIDIA/SkillSpector) di NVIDIA. Ascolta anche i video, trascrivendoli sul tuo computer, e legge gli screenshot che incolli. Poi ti propone l'installazione, con quelle consigliate già spuntate. |
 
@@ -136,6 +137,18 @@ Molti plugin funzionano sia in Claude sia in Codex. Trascina in archivio una qua
 
 Se il plugin è già su tutti e due gli agenti non si installa niente. In **Agenti**, **Plugin presenti in un agente solo** elenca quelli accesi in un agente e disponibili per l’altro, con il peso in token. **Va bene così** mette via la proposta. **Smetti di gestire** toglie la voce e lascia i plugin installati.
 
+### I tuoi PC
+
+Apri **I tuoi PC** e collega un repo GitHub privato. Se hai fatto l’accesso con GitHub CLI lo crea PolyContext, altrimenti si apre la pagina di GitHub già compilata. L’accesso è quello che Git ha già sul tuo PC.
+
+- **Prima della conferma non parte nulla.** Vedi l’elenco completo e togli la spunta a ciò che deve restare su questo PC. Sale una copia pulita: niente percorsi locali, niente cronologia dell’archivio, niente valori delle variabili d’ambiente. Un elemento che sembra contenere un segreto si ferma lì, e decidi tu.
+- **Su un PC nuovo** collega lo stesso repo, scegli cosa portare e controlla l’anteprima. PolyContext elenca poi le variabili d’ambiente e i plugin che mancano, con i comandi per installarli.
+- **Le cose piccole arrivano da sole**: interruttori, esclusioni, regole, impostazioni condivise e modifiche di testo alle skill che hai già. Ricevi un avviso e c’è un backup per annullare. Skill nuove, script, server MCP, istruzioni ed eliminazioni aspettano il tuo clic. Puoi spegnere questa opzione.
+- **Modificato su due PC?** Poly non tocca nulla e chiede quale versione tenere.
+- **I progetti si riconoscono dal remoto Git**, quindi le cartelle possono essere diverse su ogni PC. Se Poly non ne trova una, te la chiede.
+
+Il repo deve restare privato: PolyContext lo controlla prima di ogni invio e si ferma se è pubblico o se non riesce a verificarlo.
+
 ### Mirroring
 
 Le skill di claude.ai, e quelle dei plugin che l’altro agente non può installare, sono di chi le distribuisce, quindi Poly non le sposta. Rilasciane una sull’archivio: Poly ci scrive un breve riferimento e lo collega agli altri agenti. Il riferimento porta all’originale e adatta percorsi, domande e strumenti.
@@ -209,6 +222,7 @@ PolyContext tocca file che usi tutti i giorni, quindi segue regole rigide:
 ![Anteprima interruttori: l’elenco delle modifiche a un progetto, da controllare prima di premere Applica](docs/images/plan-it.png)
 
 - **Sincronizzazione e backup.** Controlla il piano prima di aggiungere elementi all’archivio. **Elementi → Archivio e backup → Riallinea in automatico** è attivo di default. Può ricreare i collegamenti mancanti e importare le modifiche fatte da un’app se la copia in archivio è rimasta invariata. I conflitti li risolvi tu. Puoi ripristinare i backup da **Elementi → Archivio e backup**.
+- **«I tuoi PC» usa solo un tuo repo privato.** Il controllo si ripete prima di ogni invio, insieme alla ricerca di segreti. L’archivio non viene mai pubblicato. Ciò che arriva da GitHub viene controllato e passa da un piano con backup; quello che potrebbe eseguire codice aspetta il tuo clic.
 - **La scansione non avvia processi.** Il profiler MCP e la sonda attiva partono solo su tua richiesta. Se verificare lo stato in Claude Code può avviare server locali, PolyContext te li elenca e chiede conferma.
 - **Gli strumenti mancanti si installano solo con un tuo clic.** PolyContext propone elementi di un elenco fisso quando sono mancati in almeno tre sessioni negli ultimi 30 giorni. Prima ti mostra il comando: `pip` con soli pacchetti già compilati, `winget` o `brew`.
 - **I plugin si installano solo dopo l’anteprima e un tuo clic**, mai in automatico. I comandi si costruiscono solo dai marketplace che hai già registrato nell’altro agente, mai da un README. Le voci di configurazione che cambiano vanno prima nel backup.

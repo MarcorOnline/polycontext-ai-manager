@@ -87,6 +87,7 @@ const PLAN_TITLE: Record<SyncPlan['kind'], string> = {
   realign: tr('Anteprima riallineamento', 'Realignment preview'),
   unmanage: tr('Smetti di gestire', 'Stop managing'),
   restore: tr('Ripristino backup', 'Restore backup'),
+  cloud: tr('Novità dagli altri PC', 'News from your other computers'),
   scope: tr('Anteprima interruttori', 'Switches preview'),
   uninstall: tr('Disinstalla plugin', 'Uninstall plugin'),
   rules: tr('Regole dei suggerimenti', 'Suggestion rules'),

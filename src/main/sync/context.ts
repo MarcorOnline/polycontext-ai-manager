@@ -4,6 +4,7 @@ import type { Diagnostics } from '../core/diagnostics'
 import path from 'node:path'
 import type { InstructionsTargetId, McpTargetId, McpToolTargetId, McpProfileResult, Settings, SkillProbeResult, SkillTargetId, SyncItemKind, SyncTargetId } from '@shared/types'
 import { isToolTarget, targetApp, TARGET_APP_NAMES, TOOL_TARGETS } from '@shared/types'
+import type { CloudKey } from '@shared/cloud'
 import { tr } from '@shared/i18n'
 import type { ResolvedPaths } from '../paths/resolver'
 import { openCodeFileOf, shadowedOpenCodeFile } from './openCodeFile'
@@ -35,13 +36,18 @@ export interface SyncEngineOptions {
   runClaude?: RunClient
   /** Lo stesso con il Codex installato, solo per installare un plugin. */
   runCodex?: RunClient
+  /**
+   * Elementi di GitHub che stanno fuori dall'archivio (ignored:…, setting:…): li legge e li scrive il servizio.
+   * value undefined toglie l'elemento. Le chiamate arrivano dalla coda del motore: non devono aspettare altri suoi metodi.
+   */
+  cloudLocal?: { read(key: CloudKey): Promise<unknown>; write(key: CloudKey, value: unknown): Promise<void> }
 }
 
 /** install: scarica da un marketplace, quindi ha più tempo e git non può chiedere credenziali. */
 export type RunClient = (args: string[], cwd: string, opts?: { install?: boolean }) => Promise<{ ok: boolean; out: string }>
 
 /** Le opzioni che servono a leggere lo stato e a preparare un piano. */
-export type CtxOptions = Pick<SyncEngineOptions, 'userData' | 'getSettings' | 'getPaths' | 'getProjects'>
+export type CtxOptions = Pick<SyncEngineOptions, 'userData' | 'getSettings' | 'getPaths' | 'getProjects' | 'cloudLocal'>
 
 export interface Ctx {
   opts: CtxOptions

@@ -298,6 +298,10 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   await click('.nav', tr('Valutatore di skill', 'Skill evaluator'))
   await wait(600)
   await shot('01b-valutatore')
+  // «I tuoi PC»: solo lo stato, che non contatta GitHub. Il controllo parte dai pulsanti, e qui non se ne preme nessuno.
+  await click('.nav', tr('I tuoi PC', 'Your computers'))
+  await wait(600)
+  await shot('01c-i-tuoi-pc')
   await click('.nav', tr('Impostazioni', 'Settings'))
   await wait(300)
   await shot('06-guida-agenti')

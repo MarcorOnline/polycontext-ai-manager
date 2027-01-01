@@ -3,6 +3,8 @@ import fsSync, { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { ExtraResult, ExtraTool, ScoutTools, AdoptCandidate, CopilotEvent, CopilotPlanRequest, CopilotSignal, InstallRequest, ScoutRisk, ScoutSkill, ScoutVerdict, SyncApplyResult, SyncPlan, Inventory, McpProfileResult, McpServerDef, ProfileProgress, Rule, ScanPhase, ScanStatus, Settings, SkillUsage, SuggestionsResult } from '@shared/types'
 import type { ConsoleRequest } from '@shared/console'
+import { SHARED_SETTINGS, type CloudState } from '@shared/cloud'
+import { CloudService } from './cloud/cloud'
 import { CommandConsole } from './console/console'
 import { knownSecrets } from './console/mask'
 import { copilotWorkDir, createCopilot, type Copilot, type CopilotDeps } from './copilot/chat'
@@ -53,6 +55,8 @@ export interface ServiceEvents {
   skillUsage: [SkillUsage]
   copilot: [CopilotEvent]
   claudeMcp: [ClaudeMcpReport]
+  cloud: [CloudState]
+  settings: [Settings]
 }
 
 /** Stato applicativo del main process: settings, ultima scansione, scheduler e coda del profiler. */
@@ -70,6 +74,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
   private approvals = new Map<string, string>()
   /** I comandi della chat, uno alla volta, sempre con conferma. */
   readonly console: CommandConsole
+  /** «I tuoi PC»: l'archivio su GitHub. */
+  readonly cloud: CloudService
   private mcp?: Promise<CopilotMcp>
   private inventory: Inventory | null = null
   private mcpDefs = new Map<string, McpServerDef>()
@@ -115,8 +121,30 @@ export class AppService extends EventEmitter<ServiceEvents> {
       getProfiles: () => this.getProfiles(),
       // Solo per installare o disinstallare un plugin applicando un piano, su clic dell'utente.
       runClaude: runClaudeCommand,
-      runCodex: runCodexCommand
+      runCodex: runCodexCommand,
+      cloudLocal: { read: (key) => this.cloud.local.read(key), write: (key, value) => this.cloud.local.write(key, value) }
     })
+    this.cloud = new CloudService({
+      userData,
+      getSettings: () => this.settings.get(),
+      saveCloud: async (patch) => void (await this.updateSettings({ cloud: patch as Settings['cloud'] })),
+      writeSetting: (patch) => this.cloudSettings(patch),
+      sync: this.sync,
+      ignored: this.ignored,
+      ignoredChanged: () => this.refreshIgnored(),
+      projects: () => this.inventory?.projects.map((p) => p.path) ?? [],
+      paths: () => resolvePaths(),
+      changed: (s) => this.emit('cloud', s),
+      notice: (n) => this.sync.emit('notice', n),
+      openUrl: async (url) => {
+        if (!opts.openUrl) throw new Error(tr('Browser non disponibile', 'Browser not available'))
+        await opts.openUrl(url)
+      },
+      diagnostics: opts.diagnostics
+    })
+    this.sync.on('cloudApplied', (keys, plan) => this.cloud.applied(keys, plan))
+    this.sync.on('cloudUndone', (keys) => this.cloud.undone(keys))
+    this.sync.on('status', (s) => !s.busy && this.cloud.localChanged())
     this.scout = new Scout(path.join(userData, 'scout'))
     this.claudeMcp = new ClaudeMcp({
       inventory: () => this.inventory,
@@ -182,6 +210,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     await fs.rm(path.join(this.userData, 'keys.json'), { force: true }).catch(() => undefined)
     await this.profiles.load()
     await this.skillProbes.load()
+    await this.cloud.init()
     await this.sync.init()
     await this.setupAgentGuide(s)
     void this.scout.cleanup()
@@ -244,6 +273,8 @@ export class AppService extends EventEmitter<ServiceEvents> {
         }
       })
       step = undefined
+      // Le esclusioni scritte prima di «I tuoi PC» ricevono gli hash, senza i quali non valgono altrove.
+      await this.ignored.fillHashes(inventory).catch(() => undefined)
       markIgnored(inventory, await this.ignored.statuses())
       this.inventory = inventory
       this.mcpDefs = mcpDefs
@@ -291,6 +322,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     const { prev, next: saved } = await this.settings.update(patch)
     const next = !prev.onboarded ? await this.setupAgentGuide(saved) : saved
     setClaudeEstimateFactor(next.claudeEstimateFactor)
+    if (SHARED_SETTINGS.some((k) => JSON.stringify(prev[k]) !== JSON.stringify(next[k])) || (!prev.cloud.auto && next.cloud.auto)) this.cloud.localChanged()
     // Cambio di lingua: i testi calcolati dal main (note, suggerimenti, piani) si rifanno nella lingua nuova.
     const langChanged = prev.language !== next.language
     if (langChanged) setLang(pickLang(next.language, this.opts.systemLanguages ?? []))
@@ -309,6 +341,12 @@ export class AppService extends EventEmitter<ServiceEvents> {
     }
     // Durante le attese può essere arrivata un'altra modifica: si risponde con lo stato attuale, non con quello di questa.
     return this.settings.get()
+  }
+
+  /** Le impostazioni arrivate da un altro PC: la finestra ha la sua copia, e salvando quella vecchia le annullerebbe ovunque. */
+  private async cloudSettings(patch: Partial<Settings>): Promise<void> {
+    await this.updateSettings(patch)
+    this.emit('settings', this.settings.get())
   }
 
   // ---------------- Uso delle skill (cronologie delle chat, sola lettura) ----------------
@@ -472,8 +510,9 @@ export class AppService extends EventEmitter<ServiceEvents> {
     return cands.map((c) => (ignored.has(`adopt|${c.key}`) ? { ...c, ignored: true } : c))
   }
 
-  ignoreSuggestion(id: string, ignored: boolean): Promise<void> {
-    return this.ignored.set(id, ignored)
+  async ignoreSuggestion(id: string, ignored: boolean): Promise<void> {
+    await this.ignored.set(id, ignored)
+    this.cloud.localChanged()
   }
 
   /**
@@ -483,11 +522,13 @@ export class AppService extends EventEmitter<ServiceEvents> {
   async ignoreStatus(items: { key: string; print?: string }[], reason: string): Promise<void> {
     if (!this.inventory) throw new Error(tr('Nessuna scansione disponibile: premi «Scansiona ora».', 'No scan available: press “Scan now”.'))
     await this.ignored.ignoreStatus(this.inventory, items, reason)
+    this.cloud.localChanged()
     await this.refreshIgnored()
   }
 
   async restoreStatus(keys: string[]): Promise<void> {
     await this.ignored.restoreStatus(keys)
+    this.cloud.localChanged()
     await this.refreshIgnored()
   }
 
@@ -912,6 +953,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
   }
 
   dispose(): void {
+    this.cloud.dispose()
     this.skillProbes.cancel()
     this.claudeMcp.cancel()
     this.console.dispose()

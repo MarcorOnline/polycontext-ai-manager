@@ -6,7 +6,7 @@ import { maskSecrets } from './secrets'
 
 type Event =
   | 'app' | 'renderer' | 'scan' | 'usage' | 'profile' | 'updates'
-  | 'sync.verify' | 'sync.apply' | 'sync.action' | 'sync.commit'
+  | 'cloud' | 'sync.verify' | 'sync.apply' | 'sync.action' | 'sync.commit'
   | 'chat.load' | 'chat.save' | 'chat.request' | 'chat.turn' | 'chat.retry' | 'chat.restart' | 'chat.probe' | 'chat.models'
   | 'chat.error' | 'chat.tool' | 'chat.plan' | 'chat.undo' | 'chat.setup' | 'chat.choice' | 'console'
   | 'video.retry' | 'video.frames' | 'video.transcribe'

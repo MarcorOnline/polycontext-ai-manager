@@ -21,7 +21,7 @@ Si sviluppa su `develop`. Ogni push su `main` pubblica la release della versione
 
 ## Regole sempre valide
 
-- **Sul PC reale solo letture, valutazioni e anteprime.** Non applicare piani sulle cartelle reali durante test o prove: usa `test/sync.test.ts` e `test/scope.test.ts` (home finta) o `npm run sync:dry`. Non completare accessi, non applicare approvazioni o disinstallazioni e non provare l'installazione sul PolyContext reale. Prima di una prova con il copilota vero spegni l'applicazione automatica (`settings.copilot.autoApply`, accesa di default) nella cartella dati usata.
+- **Sul PC reale solo letture, valutazioni e anteprime.** Non applicare piani sulle cartelle reali durante test o prove: usa `test/sync.test.ts` e `test/scope.test.ts` (home finta) o `npm run sync:dry`. Non completare accessi, non applicare approvazioni o disinstallazioni e non provare l'installazione sul PolyContext reale. Non collegare «I tuoi PC» a un repo vero. Prima di una prova con il copilota vero spegni l'applicazione automatica (`settings.copilot.autoApply`, accesa di default) nella cartella dati usata.
 - La sincronizzazione scrive solo tramite piani approvati (`planX` → `apply` con gli id scelti) e sposta in backup ciò che sovrascrive. Per il mirroring l'approvazione è il gesto stesso (sezione in `docs/REGOLE.md`).
 - Ogni percorso di sistema passa da `src/main/paths/resolver.ts`. Non scrivere `%APPDATA%` o `~/.claude` altrove: i percorsi reali variano (Claude Desktop MSIX usa `%LOCALAPPDATA%\Claude-Data\claude_*`, Orca usa `%APPDATA%\orca`).
 - I file interni di Orca (`claude-profiles/*/home`, `codex-accounts/*/home`, `codex-runtime-home/home`) sono in sola lettura: l'app li legge e segnala il drift, non li scrive.
@@ -48,4 +48,5 @@ Si sviluppa su `develop`. Ogni push su `main` pubblica la release della versione
 | Modifiche ai file proposte dal copilota | `configFiles.ts`, `docEdit.ts`, `configEdit.ts`, `autoApplyBlock` | Solo percorsi ammessi da `checkConfigPath`. Una chiave nuova che avvia processi o dà permessi va in `EXEC_KEYS`. |
 | Tasto Esegui della chat | `src/main/console/`, `runScript` | Ogni comando passa da `confirmCommand`, senza eccezioni. Il modello non ha uno strumento per avviarlo. Non riaggiungere la scheda Console. |
 | Valutatore di skill | `src/main/scout/` | Le skill scaricate restano in quarantena, senza eseguirle, e si installano solo con il piano `install`. |
+| I tuoi PC | `src/main/cloud/`, `planCloud.ts`, `SHARED_SETTINGS` | L'archivio non si pubblica mai: su GitHub va una copia portabile, solo in un repo privato e dopo il controllo dei segreti. Ciò che arriva si scrive solo con il piano `cloud`. Da solo si applica solo ciò che ammette `autoApplies`. |
 | Aggiornamenti e mascotte | `updates.ts`, `src/main/mascot/` | Si scarica e si installa solo su clic, con dimensione e SHA-256 verificati. La mascotte è solo una finestra. |

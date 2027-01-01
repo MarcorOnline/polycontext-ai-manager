@@ -30,12 +30,14 @@ import type {
   EditOp
 } from '@shared/types'
 import { TOOL_TARGETS } from '@shared/types'
+import type { CloudIncoming, CloudKey } from '@shared/cloud'
 import { tr } from '@shared/i18n'
+import { checkGroup, defaultChecks } from '@shared/plans'
 import { exists, isDir } from '../core/fsutil'
 import { fingerprint, inspect, probeFileLinkMode, samePath } from './fsops'
 import type { RepoAccess } from './configFiles'
 import { analyzeRepo, repoRulesKey } from './scope'
-import { BackupSession, commitAll, ensureArchive, listBackups, saveManifest, StateFile, SyncLog } from './store'
+import { BackupSession, commitAll, ensureArchive, listBackups, saveManifest, StateFile, SyncLog, type Manifest } from './store'
 import { SKILL_TARGETS, TOOL_TARGET_IDS, INSTR_FILE, parseKey, targetPath, tilde, hasTarget, ctx, scopeCtx, type SyncEngineOptions } from './context'
 import { installerChecks, checkSkill, checkInstructions, checkMcp, recordClean } from './status'
 import { orcaMcp, orcaNote } from './orcaMcp'
@@ -50,11 +52,12 @@ import { isPluginKey, managedPlugins, planPlugin, waitingFor } from './planPlugi
 import { planUnmanage, planRemove, planUninstall } from './planRemove'
 import { planAgentGuide } from './agentGuide'
 import { planRules, planEdit, planRestore } from './planFiles'
+import { cloudRealign, inLibrary, planCloud, type CloudOp } from './planCloud'
 import { isStale, execute } from './execute'
 export { targetPath, type SyncEngineOptions } from './context'
 export type { InstallItem } from './planAdopt'
 
-const OP_ORDER: Record<SyncOp, number> = { install: -1, scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: 5, rules: 0, remove: 0, edit: 5, mirror: 1 }
+const OP_ORDER: Record<SyncOp, number> = { install: -1, scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: 5, rules: 0, remove: 0, edit: 5, mirror: 1, cloud: 0 }
 
 type Source = SyncLogEntry['source']
 
@@ -66,7 +69,13 @@ const repoNotes = (orca: OrcaMcpProfile[], repo: string): string[] =>
  * Archivio unico (Single Source of Truth) e destinazioni collegate.
  * Ogni scrittura passa da un piano mostrato in anteprima; ciò che verrebbe sovrascritto finisce in un backup.
  */
-export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [SyncNotice] }> {
+export class SyncEngine extends EventEmitter<{
+  status: [SyncStatus]
+  notice: [SyncNotice]
+  /** Elementi di GitHub scritti davvero da un piano cloud, e riportati indietro dal ripristino del suo backup. */
+  cloudApplied: [keys: CloudKey[], planId: string]
+  cloudUndone: [keys: CloudKey[]]
+}> {
   private state: StateFile
   private log: SyncLog
   private backupsRoot: string
@@ -250,6 +259,15 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
     return this.exclusive(() => planRestore(this.env, backupId))
   }
 
+  /** Una lettura dell'archivio senza piani a metà. fn non deve chiamare altri metodi del motore. */
+  quiet<T>(fn: () => Promise<T>): Promise<T> {
+    return this.exclusive(fn)
+  }
+
+  planCloud(items: CloudIncoming[]): Promise<SyncPlan> {
+    return this.exclusive(() => planCloud(this.env, items))
+  }
+
   planRealign(): Promise<SyncPlan> {
     return this.exclusive(async () => {
       const st = await this.computeStatus()
@@ -270,6 +288,18 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       if (!rec) throw new Error(tr("Anteprima scaduta: rigenerala prima di applicare", 'Preview expired: regenerate it before applying'))
       this.plans.delete(planId)
       const res = await this.applyRecord(rec, new Set(actionIds), 'utente')
+      await this.restartWatcher()
+      return res
+    })
+  }
+
+  /** Applicazione automatica delle novità da GitHub, con le spunte di partenza dell'anteprima. Cosa si può applicare così lo decide il servizio. */
+  applyCloud(planId: string): Promise<SyncApplyResult> {
+    return this.exclusive(async () => {
+      const rec = this.plans.get(planId)
+      if (!rec || rec.plan.kind !== 'cloud') throw new Error(tr("Anteprima scaduta: rigenerala prima di applicare", 'Preview expired: regenerate it before applying'))
+      this.plans.delete(planId)
+      const res = await this.applyRecord(rec, defaultChecks(rec.plan), 'cloud')
       await this.restartWatcher()
       return res
     })
@@ -327,14 +357,17 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       remove: tr('rimozione dalle app', 'removal from the apps'),
       install: tr('installazione di skill', 'skill installation'),
       plugin: tr('plugin su più agenti', 'plugin on several agents'),
-      edit: tr('modifica dei file', 'file changes')
+      edit: tr('modifica dei file', 'file changes'),
+      cloud: tr('novità dagli altri PC', 'news from your other computers')
     }[rec.plan.kind]
     if (rec.plan.kind === 'scope' && rec.plan.actions.some((a) => a.op === 'scope') && !rec.plan.actions.some((a) => a.op === 'scope' && ids.has(a.id)))
       throw new Error(tr("Serve anche la modifica dell'archivio: senza, il riallineamento annullerebbe le altre", "The library change is needed too: without it, the realignment would undo the others"))
-    if (rec.plan.kind === 'adopt' || rec.plan.kind === 'install' || rec.plan.kind === 'plugin') await ensureArchive(c.root)
+    const cloud = rec.plan.actions.flatMap((a) => (ids.has(a.id) ? (rec.internals.get(a.id)?.cloud ?? []) : []))
+    const before = structuredClone(c.manifest)
+    if (rec.plan.kind === 'adopt' || rec.plan.kind === 'install' || rec.plan.kind === 'plugin' || cloud.some(inLibrary)) await ensureArchive(c.root)
     this.applying = true
     this.emit('status', { ...(this.last ?? (await this.computeStatus())), busy: true })
-    const session = new BackupSession(this.backupsRoot, `${label}${source === 'utente' ? '' : ` (${source === 'scansione' ? tr('scansione', 'scan') : source})`}`)
+    const session = new BackupSession(this.backupsRoot, `${label}${source === 'utente' ? '' : ` (${source === 'scansione' ? tr('scansione', 'scan') : source === 'cloud' ? tr('automatico', 'automatic') : source})`}`)
     const logs: SyncLogEntry[] = []
     const appliedTargets = new Map<string, Set<SyncTargetId>>()
     const groupsDone = new Set<string>()
@@ -372,7 +405,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             }
           }
           if (waitingFor(a, int, done)) {
-            result.skipped.push({ id: a.id, reason: tr("serve prima l'installazione del plugin", 'the plugin has to be installed first') })
+            result.skipped.push({ id: a.id, reason: cloud.length ? tr(`${a.detail}: serve prima la modifica dell'archivio`, `${a.detail}: the library change is needed first`) : tr("serve prima l'installazione del plugin", 'the plugin has to be installed first') })
             continue
           }
           if (rec.plan.targetChange && (result.failed.length || result.skipped.length)) {
@@ -384,6 +417,7 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
             result.skipped.push({ id: a.id, reason: stale })
             continue
           }
+          session.cloudKey = int.cloudKey
           await execute(this.env, c, a, int, session)
           if (a.target) {
             const s = appliedTargets.get(a.itemKey) ?? new Set()
@@ -427,10 +461,12 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
         (!rec.plan.targetChange || (!result.failed.length && !result.skipped.length)) &&
         // Con un'installazione non riuscita l'archivio non cambia, e intanto può averlo cambiato l'utente.
         (rec.plan.kind !== 'plugin' || actions.some((a) => a.op !== 'install' && done.has(a.id))) &&
-        !localReferences && actions.some((a) => a.op === 'adopt' || a.op === 'unmanage' || a.op === 'remove' || a.op === 'restore' || (a.op === 'scope' && !result.failed.some((f) => f.id === a.id) && !result.skipped.some((x) => x.id === a.id))) &&
+        !localReferences && actions.some((a) => a.op === 'adopt' || a.op === 'unmanage' || a.op === 'remove' || a.op === 'restore' || (a.op === 'cloud' && done.has(a.id) && inLibrary(rec.internals.get(a.id)!.cloud!)) || (a.op === 'scope' && !result.failed.some((f) => f.id === a.id) && !result.skipped.some((x) => x.id === a.id))) &&
         (await isDir(c.root))
       )
         await saveManifest(c.root, c.manifest)
+      const written = actions.flatMap((a) => (done.has(a.id) ? (rec.internals.get(a.id)?.cloud ?? []) : []))
+      if (written.some(inLibrary)) await this.realignCloud(rec, before, written, { source, session, logs, result })
       if (session.used) result.backupId = session.id
       const summary = actions
         .filter((a) => !result.failed.some((f) => f.id === a.id) && !result.skipped.some((s) => s.id === a.id))
@@ -449,8 +485,68 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
       this.applying = false
       await this.log.append(logs)
     }
+    // Un elemento è scritto se lo sono tutte le sue operazioni scelte (un plugin ne ha una per worktree).
+    // Prima dello stato: chi lo ascolta deve già sapere che queste modifiche non sono sue.
+    for (const undo of [false, true]) {
+      const own = rec.plan.actions.filter((a) => ids.has(a.id) && rec.internals.get(a.id)?.cloudKey && !!rec.internals.get(a.id)!.undo === undo)
+      const left = new Set(own.filter((a) => !done.has(a.id)).map((a) => rec.internals.get(a.id)!.cloudKey!))
+      const keys = [...new Set(own.map((a) => rec.internals.get(a.id)!.cloudKey!))].filter((k) => !left.has(k))
+      if (keys.length && undo) this.emit('cloudUndone', keys)
+      else if (keys.length) this.emit('cloudApplied', keys, rec.plan.id)
+    }
     await this.computeAndEmit()
     return result
+  }
+
+  /**
+   * Dopo un piano cloud: porta nelle app solo gli elementi e i progetti appena scritti, con le sole correzioni automatiche.
+   * Vale anche con il riallineamento automatico spento, perché il piano è già approvato. Il resto si segnala e aspetta l'utente.
+   */
+  private async realignCloud(rec: PlanRecord, before: Manifest, ops: CloudOp[], out: { source: Source; session: BackupSession; logs: SyncLogEntry[]; result: SyncApplyResult }): Promise<void> {
+    const { result } = out
+    try {
+      // Prima lo stato: aggiorna anche i mirroring che this.env passa ai piani.
+      const st = await this.computeStatus()
+      const c = await ctx(this.opts)
+      const next = await cloudRealign(this.env, c, st, before, ops)
+      const told = new Set<string>()
+      const unsettled = new Set<string>()
+      for (const a of next.plan.actions.sort((x, y) => OP_ORDER[x.op] - OP_ORDER[y.op])) {
+        const int = next.internals.get(a.id)!
+        // Una modifica fatta nell'app (pull) cambierebbe la versione appena scelta: la decide l'utente, come i conflitti.
+        if (!a.auto || a.op === 'pull') {
+          const k = checkGroup(a) ?? a.id
+          if (!told.has(k) && !rec.internals.has(a.id)) result.skipped.push({ id: a.id, reason: tr(`Da decidere in Archivio e backup · ${a.detail}`, `To be decided in Library and backups · ${a.detail}`) })
+          told.add(k)
+          if (a.target && (checkGroup(a) || !this.state.items[a.itemKey]?.targets[a.target])) unsettled.add(a.itemKey)
+          continue
+        }
+        const entry: SyncLogEntry = { at: new Date().toISOString(), source: out.source, op: a.op, itemKey: a.itemKey, path: a.path, ok: true, detail: a.detail }
+        try {
+          const stale = await isStale(c, a, int)
+          if (stale) {
+            result.skipped.push({ id: a.id, reason: `${a.detail}: ${stale}` })
+            continue
+          }
+          out.session.cloudKey = a.itemKey
+          await execute(this.env, c, a, int, out.session)
+        } catch (e) {
+          this.opts.diagnostics?.record('sync.action', 'error', { plan: rec.plan.id, source: out.source, op: a.op, error: e })
+          entry.ok = false
+          entry.detail = tr(`${a.detail} — errore: ${(e as Error).message}`, `${a.detail} — error: ${(e as Error).message}`)
+          result.failed.push({ id: a.id, error: entry.detail })
+        }
+        if (out.session.used) entry.backupId = out.session.id
+        out.logs.push(entry)
+      }
+      // Collegando le altre destinazioni l'archivio risulterebbe concordato, e la copia in conflitto una modifica da importare da sola.
+      for (const k of unsettled) delete this.state.items[k]?.ssotHash
+      for (const [i, reason] of next.plan.warnings.entries()) result.skipped.push({ id: `cloud:warning:${i}`, reason })
+    } catch (e) {
+      // L'archivio è già scritto: il riallineamento normale riprende da qui.
+      this.opts.diagnostics?.record('sync.action', 'error', { plan: rec.plan.id, source: out.source, op: 'cloud', error: e })
+      result.failed.push({ id: 'cloud:realign', error: tr(`Riallineamento non riuscito: ${(e as Error).message}`, `Realignment failed: ${(e as Error).message}`) })
+    }
   }
 
   /** Esclude le voci che un'app continua ad annullare: meglio avvisare che riscriverle all'infinito. */

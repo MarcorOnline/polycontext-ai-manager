@@ -105,7 +105,7 @@ describe('segnalazioni di stato ignorate', () => {
     await store.set('adopt|skill:x', false)
     const all = await saved()
     expect(all.filter((x: unknown) => typeof x === 'string')).toEqual(['extra|pandoc', 'user|skill:pdf|off'])
-    expect(all.find((x: unknown) => typeof x === 'object')).toEqual({ id: 'status|skill:doppia', reason: 'copia voluta', at: expect.stringMatching(/^\d{4}-/), print: statusPrint(inv, entity('skill:doppia')) })
+    expect(all.find((x: unknown) => typeof x === 'object')).toEqual({ id: 'status|skill:doppia', reason: 'copia voluta', at: expect.stringMatching(/^\d{4}-/), print: statusPrint(inv, entity('skill:doppia')), hashes: [expect.stringMatching(/^[0-9a-f]{64}$/)] })
     expect([...(await store.ids())]).toEqual(['extra|pandoc', 'user|skill:pdf|off'])
   })
 
@@ -154,6 +154,39 @@ describe('segnalazioni di stato ignorate', () => {
     await rescan()
     await expect(store.ignoreStatus(inv, [{ key: 'skill:doppia', print }], 'copia voluta')).rejects.toThrow(/cambiato/)
     expect(await store.statuses()).toEqual([])
+  })
+
+  it('una voce di un altro PC vale finché le copie di qui hanno solo contenuti visti là', async () => {
+    await store.ignoreStatus(inv, [{ key: 'skill:doppia' }], 'copia voluta')
+    const [{ print: _, ...portable }] = await store.statuses()
+    await store.put(portable)
+    expect(await store.raw()).toEqual([portable])
+    await rescan()
+    expect(entity('skill:doppia').ignored).toMatchObject({ reason: 'copia voluta' })
+    await write(path.join(repo(), '.claude', 'skills', 'doppia', 'SKILL.md'), skill('doppia', 'diversa'))
+    await rescan()
+    expect(entity('skill:doppia').ignored).toBeUndefined()
+    await store.remove(portable.id)
+    expect(await store.raw()).toEqual([])
+  })
+
+  it('una voce senza hash resta valida e li riceve, ma non se la situazione è cambiata', async () => {
+    const old = { id: 'status|skill:doppia', reason: 'voluta', at: '2026-01-01', print: statusPrint(inv, entity('skill:doppia')) }
+    const gone = { ...old, id: 'status|mcp:api', print: 'altra' }
+    await store.put(old)
+    await store.put(gone)
+    await rescan()
+    expect(entity('skill:doppia').ignored).toBeTruthy()
+    await store.fillHashes(inv)
+    expect(await store.raw()).toEqual([gone, { ...old, hashes: [expect.any(String)] }])
+  })
+
+  it('un elenco illeggibile è un errore, non un elenco vuoto', async () => {
+    expect(await store.raw()).toEqual([])
+    await write(file, '[1,')
+    await expect(store.raw()).rejects.toThrow()
+    await write(file, '{}')
+    await expect(store.raw()).rejects.toThrow(/leggibile/)
   })
 
   it('escono da domande, guida e strumenti di Poly, che dicono quante sono', async () => {
