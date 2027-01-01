@@ -368,9 +368,11 @@ describe('elementi di questo PC', () => {
   it.skipIf(win)('nomi che Windows non accetta o confonde', async () => {
     await addSkill('due-punti', { 'a:b.md': 'x' })
     await addSkill('domanda', { 'a?.md': 'x' })
-    await addSkill('maiuscole', { 'a.md': 'x', 'A.md': 'y' })
+    // Il disco di macOS di solito non distingue le maiuscole: lì i due file sono uno.
+    const both = process.platform === 'linux'
+    if (both) await addSkill('maiuscole', { 'a.md': 'x', 'A.md': 'y' })
     const s = await snap()
-    expect(s.skipped.map((x) => [x.key, x.reason])).toEqual([['skill:domanda', 'unreadable'], ['skill:due-punti', 'unreadable'], ['skill:maiuscole', 'unreadable']])
+    expect(s.skipped.map((x) => [x.key, x.reason])).toEqual([['skill:domanda', 'unreadable'], ['skill:due-punti', 'unreadable'], ...(both ? [['skill:maiuscole', 'unreadable']] : [])])
   })
 })
 
