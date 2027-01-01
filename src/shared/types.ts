@@ -497,6 +497,8 @@ export interface Settings {
   /** Elementi che PolyContext non propone mai di spegnere: solo le righe dell'utente, dopo BUILTIN_KEEP (src/shared/keep.ts). */
   keep: string[]
   onboarded: boolean
+  agentGuide: boolean
+  agentGuideStatus: 'pending' | 'ready' | 'partial'
   projectRoots: string[]
   excludeDirs: string[]
   /** Strumenti installati ma nascosti: la scansione li tratta come non installati. Le loro cartelle restano protette dalle scritture. */

@@ -188,6 +188,14 @@ In Impostazioni → Elementi nativi modifica le regole nella casella di testo, u
 
 PolyContext non propone mai di spegnere gli elementi protetti, anche se non risultano usati. L’elenco di base (`skill-evaluator`, `skill-creator`) si aggiorna con l’app. Aggiungi i tuoi con **proteggi** accanto a un suggerimento o in Impostazioni → Elementi protetti, una chiave per riga, anche con `*`. Il prefisso `!` toglie la protezione.
 
+### Fai conoscere PolyContext agli agenti
+
+La guida è attiva di default alla prima configurazione e al primo avvio dopo l’aggiornamento. Puoi deselezionarla durante la configurazione iniziale. Per spegnerla globalmente usa **Impostazioni → Fai conoscere PolyContext agli agenti**. Per un solo repository apri gli interruttori in **Progetti** e spegni **polycontext**. Claude applica l’eccezione locale. Negli altri client la skill resta visibile e chiede all’agente di rispettare la stessa eccezione.
+
+Claude Code ha una copia della skill e un promemoria globale. Codex riceve il promemoria e condivide la skill in `~/.agents/skills` con OpenCode, Cursor, GitHub Copilot e Antigravity quando leggono quella cartella. Orca riceve i file ereditati dal profilo. Apri una nuova sessione dopo le modifiche.
+
+L’anteprima di rimozione conserva le istruzioni personali e segnala i contenuti modificati. I backup sono in **Elementi → Archivio e backup**.
+
 ## Diagnostica locale
 
 In **Impostazioni → Dati dell’app → Mostra cartella diagnostica** trovi i registri JSON Lines di PolyContext. Su Windows sono in `%APPDATA%\PolyContext\diagnostics`. Ogni riga riporta l’ora UTC, la versione dell’app, la sessione e l’esito di un’operazione. Per ricostruire un problema cerca `error` o `partial` e segui lo stesso turno (`turn`), strumento (`call`) o piano (`plan`).

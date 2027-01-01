@@ -9,6 +9,7 @@ export function Onboarding({ ctx }: { ctx: Ctx }) {
   const [roots, setRoots] = useState<string[]>(ctx.settings.projectRoots.length ? ctx.settings.projectRoots : [])
   const [interval, setInterval] = useState(ctx.settings.scanIntervalMin)
   const [autostart, setAutostart] = useState(ctx.settings.autostart)
+  const [agentGuide, setAgentGuide] = useState(ctx.settings.agentGuide)
   const [saving, setSaving] = useState(false)
 
   const toggle = (p: string) => setRoots((r) => (r.includes(p) ? r.filter((x) => x !== p) : [...r, p]))
@@ -74,20 +75,24 @@ export function Onboarding({ ctx }: { ctx: Ctx }) {
           )}
         </label>
 
+        <label className="row">
+          <input type="checkbox" checked={agentGuide} onChange={e => setAgentGuide(e.target.checked)} />
+          {tr('Aggiungi la skill polycontext e i promemoria globali per Claude Code e Codex. Puoi spegnerli anche per progetto.', 'Add the polycontext skill and global reminders for Claude Code and Codex. You can also opt out by project.')}
+        </label>
         <div className="onboard-actions">
           <button
             className="btn primary"
             disabled={!roots.length || saving}
             onClick={async () => {
               setSaving(true)
-              await ctx.saveSettings({ projectRoots: roots, scanIntervalMin: interval, autostart, onboarded: true })
+              await ctx.saveSettings({ projectRoots: roots, scanIntervalMin: interval, autostart, agentGuide, onboarded: true })
             }}
           >
             {roots.length
               ? tr(`Inizia con ${roots.length} ${roots.length === 1 ? 'cartella' : 'cartelle'}`, `Start with ${roots.length} ${roots.length === 1 ? 'folder' : 'folders'}`)
               : tr('Seleziona almeno una cartella', 'Select at least one folder')}
           </button>
-          <button className="btn link" disabled={saving} onClick={() => void ctx.saveSettings({ projectRoots: [], autostart, onboarded: true })}>
+          <button className="btn link" disabled={saving} onClick={() => void ctx.saveSettings({ projectRoots: [], autostart, agentGuide, onboarded: true })}>
             {tr('Salta: solo configurazioni globali', 'Skip: global configurations only')}
           </button>
         </div>

@@ -3,7 +3,69 @@ import { BUILTIN_KEEP } from '@shared/keep'
 import { tr, type LangSetting } from '@shared/i18n'
 import { APP_LABELS, TOOL_CHOICES, VIDEO_COOKIE_BROWSERS, type CopilotState, type Settings, type UpdateStatus, type VideoCookieBrowser } from '@shared/types'
 import { agentSkillLabel, useAgentSkill } from './AgentSkill'
+import { PlanModal } from './SyncView'
+import type { SyncPlan } from '@shared/types'
 import type { Ctx } from '../App'
+
+function AgentGuide({ ctx }: { ctx: Ctx }) {
+  const { agentGuide, agentGuideStatus } = ctx.settings
+  const [removing, setRemoving] = useState(false)
+  const [plan, setPlan] = useState<SyncPlan>()
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  async function preview(remove: boolean) {
+    setBusy(true)
+    setMessage('')
+    try {
+      setRemoving(remove)
+      const next = await window.api.planAgentGuide(remove)
+      if (!next.actions.length && !next.warnings.length)
+        await ctx.saveSettings({ agentGuide: !remove, agentGuideStatus: 'ready' })
+      if (next.actions.length || next.warnings.length) setPlan(next)
+      else setMessage(remove ? tr('Nessuna guida da rimuovere.', 'No guide to remove.') : tr('Guida già installata.', 'Guide already installed.'))
+    } catch {
+      setMessage(tr('Anteprima non disponibile.', 'Preview unavailable.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function apply(ids: string[]) {
+    if (!plan || busy) return
+    setBusy(true)
+    try {
+      const r = await window.api.applyPlan(plan.id, ids)
+      const partial = !!(r.failed.length || r.skipped.length || plan.warnings.length || r.applied !== plan.actions.length)
+      await ctx.saveSettings({ agentGuide: partial ? agentGuide : !removing, agentGuideStatus: partial ? 'partial' : 'ready' })
+      void window.api.scanNow().catch(() => undefined)
+      setMessage(partial
+        ? tr('Alcune modifiche non sono state applicate. Controlla Elementi → Archivio e backup.', 'Some changes were not applied. Check Items → Library and backups.')
+        : tr('Modifiche applicate. Apri una nuova sessione.', 'Changes applied. Start a new session.'))
+    } catch {
+      setMessage(tr('Verifica il risultato in Elementi → Archivio e backup.', 'Check the result in Items → Library and backups.'))
+    } finally {
+      setPlan(undefined)
+      setBusy(false)
+    }
+  }
+  return (
+    <section>
+      <h2>{tr('Fai conoscere PolyContext agli agenti', 'Introduce agents to PolyContext')}</h2>
+      <label className="row">
+        <input type="checkbox" checked={agentGuide} disabled={busy} onChange={() => void preview(agentGuide)} />
+        {tr('Guida globale per skill, plugin e server MCP', 'Global guide for skills, plugins and MCP servers')}
+      </label>
+      {agentGuideStatus === 'partial' && <p className="warn-text">{tr('Configurazione parziale. Controlla i file in anteprima.', 'Partial setup. Review files in the preview.')}</p>}
+      <p>{tr('Per le domande su skill, plugin e server MCP, gli agenti possono consultare la skill polycontext. Claude Code e Codex possono anche ricevere un breve promemoria globale.', 'For questions about skills, plugins and MCP servers, agents can consult the polycontext skill. Claude Code and Codex can also receive a short global reminder.')}</p>
+      <p className="small muted">{tr('Codex condivide la skill con OpenCode, Cursor, GitHub Copilot e Antigravity. Orca usa i file che eredita dal profilo. Per escludere un repository vai in Progetti, apri i suoi interruttori e spegni polycontext.', 'Codex shares the skill with OpenCode, Cursor, GitHub Copilot and Antigravity. Orca uses files inherited by its profile. To exclude a repository, open its switches in Projects and turn off polycontext.')}</p>
+      <div className="row">
+        <button className="btn primary" disabled={busy} onClick={() => void preview(false)}>{tr('Anteprima installazione…', 'Preview installation…')}</button>
+        <button className="btn ghost" disabled={busy} onClick={() => void preview(true)}>{tr('Anteprima rimozione…', 'Preview removal…')}</button>
+      </div>
+      {message && <p role="status">{message}</p>}
+      {plan && <PlanModal plan={plan} busy={busy} onCancel={() => !busy && setPlan(undefined)} onApply={apply} />}
+    </section>
+  )
+}
 
 export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus }) {
   const s = ctx.settings
@@ -98,6 +160,8 @@ export function SettingsView({ ctx, updates }: { ctx: Ctx; updates: UpdateStatus
           </label>
         </div>
       </section>
+
+      <AgentGuide ctx={ctx} />
 
       <section>
         <h2>{tr('Aggiornamenti', 'Updates')}</h2>

@@ -5,6 +5,8 @@ import type { Inventory, Settings } from '../../src/shared/types'
 
 export const settings = (patch: Partial<Settings> = {}): Settings => ({
   keep: [],
+  agentGuide: true,
+  agentGuideStatus: 'ready',
   onboarded: true,
   projectRoots: ['/finto/repos'],
   excludeDirs: [],

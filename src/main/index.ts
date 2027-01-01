@@ -153,7 +153,7 @@ async function start(): Promise<void> {
   app.setAppUserModelId('dev.polycontext.manager')
   // Solo sviluppo: POLYCONTEXT_FAKE_COPILOT=1 sostituisce Claude Code con un motore finto (snapshot della UI).
   const fake = !app.isPackaged && process.env.POLYCONTEXT_FAKE_COPILOT === '1' ? (await import('./copilot/fake')).fakeCopilot((t, r, p) => service.copilot.addPlan(t, r, p, true), (t) => service.copilot.askSetup(t), (q, o) => service.copilot.addChoice(q, o)) : undefined
-  service = new AppService(app.getPath('userData'), { diagnostics, version: app.getVersion(), copilot: { confirmRepo, ...fake }, systemLanguages: app.getPreferredSystemLanguages(), confirmMcp, confirmCommand, openUrl: (url) => shell.openExternal(url) })
+  service = new AppService(app.getPath('userData'), { packaged: app.isPackaged, diagnostics, version: app.getVersion(), copilot: { confirmRepo, ...fake }, systemLanguages: app.getPreferredSystemLanguages(), confirmMcp, confirmCommand, openUrl: (url) => shell.openExternal(url) })
   await service.init()
   updates = new UpdateChecker(app.getVersion(), (status) => {
     send('ev:updates', status)
@@ -487,6 +487,7 @@ function registerIpc(): void {
   ipcMain.handle('copilot:choose', (_e, id: unknown, option: unknown) => guard(() => service.copilot.choose(String(id), typeof option === 'string' ? option : null)))
   ipcMain.handle('copilot:undoChoice', (_e, id: unknown) => guard(() => service.copilot.undoChoice(String(id))))
   ipcMain.handle('scout:agentSkillState', () => service.agentSkillState())
+  ipcMain.handle('sync:planAgentGuide', (_e, remove: boolean) => service.sync.planAgentGuide(remove === true))
   ipcMain.handle('scout:planAgentSkill', () => service.planAgentSkill())
   ipcMain.handle('scout:tools', () => service.scoutTools())
   ipcMain.handle('copilot:toolSetup', (_e, id: unknown, choice: unknown) => guard(() => service.copilot.runToolSetup(String(id), choice === 'install' ? 'install' : 'skip')))

@@ -48,6 +48,7 @@ import { mirrorItem, readMirrors, suspendedMirrors, type Mirror } from './mirror
 import { planTarget, planScope } from './planScope'
 import { isPluginKey, managedPlugins, planPlugin, waitingFor } from './planPlugins'
 import { planUnmanage, planRemove, planUninstall } from './planRemove'
+import { planAgentGuide } from './agentGuide'
 import { planRules, planEdit, planRestore } from './planFiles'
 import { isStale, execute } from './execute'
 export { targetPath, type SyncEngineOptions } from './context'
@@ -235,6 +236,10 @@ export class SyncEngine extends EventEmitter<{ status: [SyncStatus]; notice: [Sy
 
   planRules(change: RulesChange, effect?: (before: Rule[], after: Rule[], names: string[]) => Promise<string[]>): Promise<SyncPlan> {
     return this.exclusive(() => planRules(this.env, change, effect))
+  }
+
+  planAgentGuide(remove: boolean): Promise<SyncPlan> {
+    return this.exclusive(() => planAgentGuide(this.env, remove))
   }
 
   planEdit(ops: EditOp[], access?: RepoAccess): Promise<SyncPlan> {

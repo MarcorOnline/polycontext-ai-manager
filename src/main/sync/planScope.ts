@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { McpTargetId, ScopeChange, ScopeValue, SyncPlan, SyncTargetId, TargetAppId } from '@shared/types'
 import { CODEX_BUNDLED_KEY, isMcpToolApp, isToolTarget, TARGET_APP_NAMES, targetApp } from '@shared/types'
 import { tr } from '@shared/i18n'
+import { hasAgentGuide } from './agentGuide'
 import { isDir } from '../core/fsutil'
 import { fingerprint, inspect, pointsTo, samePath } from './fsops'
 import { entryFp, hasSse, literalSecrets, mcpFile, readDef, readEntry, sameEntry, unsupported } from './mcp'
@@ -309,10 +310,13 @@ async function planOutsideSkill(c: Ctx, rec: PlanRecord, name: string, repo: str
   }
   const sc = scopeCtx(c)
   const layout = await gitLayout(repo)
+  const guide = name === 'polycontext' && await hasAgentGuide(c.paths)
   const want = value === 'inherit' ? undefined : value
   for (const dir of layout.dirs)
-    for (const e of await claudeSettingEdits(sc, layout, dir, { itemKey: `skill:${name}`, keyPath: ['skillOverrides', name], pick: pickString, want, text: skillText(name) })) await pushEdit(c, rec, e)
-  if (want === 'off') {
+    for (const e of await claudeSettingEdits(sc, layout, dir, { itemKey: `skill:${name}`, keyPath: ['skillOverrides', name], pick: pickString, want, personal: guide, text: skillText(name) })) await pushEdit(c, rec, e)
+  if (guide && want === 'off') {
+    rec.plan.warnings.push(tr('Claude disattiva la skill. Negli altri agenti resta visibile e la guida chiede di rispettare l’esclusione locale.', 'Claude disables the skill. In other agents it remains visible and the guide instructs them to respect the local opt-out.'))
+  } else if (want === 'off') {
     const codexDirs = [path.join(c.paths.codex.home, 'skills'), path.join(c.paths.codex.home, 'skills', '.system'), c.paths.codex.agentsSkills]
     for (const d of codexDirs)
       if ((await inspect(path.join(d, name))).kind !== 'missing') {

@@ -141,6 +141,7 @@ export interface PolyApi {
   /** La skill skill-evaluator per Claude e Codex: stato nell'archivio e piano per installarla o aggiornarla (si applica con applyPlan). */
   agentSkillState(): Promise<{ state: 'missing' | 'current' | 'outdated'; enabled: boolean }>
   planAgentSkill(): Promise<SyncPlan>
+  planAgentGuide(remove: boolean): Promise<SyncPlan>
   /** Quali programmi del valutatore ci sono (yt-dlp, ffmpeg, Whisper, SkillSpector): solo ricerca di file. */
   scoutTools(): Promise<ScoutTools>
   onCopilot(cb: (e: CopilotEvent) => void): () => void
