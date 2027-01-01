@@ -193,6 +193,7 @@ export function fakeApi() {
     copilotToolSetup: state(),
     copilotMcpLogin: state(),
     agentSkillState: vi.fn(async () => ({ state: 'current' as const, enabled: true })),
+    planAgentGuide: vi.fn(async () => plan()),
     planAgentSkill: vi.fn(async () => plan()),
     scoutTools: vi.fn(async () => ({ ytdlp: false, ffmpeg: false, whisper: false, skillspector: false })),
     onCopilot: vi.fn((cb) => {

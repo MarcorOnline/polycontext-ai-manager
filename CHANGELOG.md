@@ -2,6 +2,18 @@
 
 What changes for people using PolyContext, newest first. Cosa cambia per chi usa PolyContext, dalla versione più recente.
 
+## 0.33.0
+
+### English
+
+- **PolyContext is introduced to agents by default.** On first setup or the first launch after upgrading, the desktop app adds the polycontext skill for questions about skills, plugins and MCP servers, plus short global reminders for Claude Code and Codex. Existing instructions are backed up. Custom skills with the same name are left alone.
+- Turn the guide off in **Settings → Introduce agents to PolyContext** or disable **polycontext** in a repository’s switches under **Projects**. Claude disables the skill locally. Other clients can still list it and are instructed to skip it in that repository. Start a new session to pick up changes.
+
+### Italiano
+
+- **Gli agenti conoscono PolyContext per impostazione predefinita.** Alla prima configurazione o al primo avvio dopo l’aggiornamento, l’app aggiunge la skill polycontext per le domande su skill, plugin e server MCP e un breve promemoria globale per Claude Code e Codex. Le istruzioni esistenti vanno in backup. Le skill personali con lo stesso nome restano intatte.
+- Puoi spegnere la guida in **Impostazioni → Fai conoscere PolyContext agli agenti** oppure disattivare **polycontext** negli interruttori del repository in **Progetti**. Claude disabilita la skill localmente. Gli altri client possono ancora elencarla e ricevono istruzioni di ignorarla in quel repository. Apri una nuova sessione per usare le modifiche.
+
 ## 0.32.0
 
 ### English

@@ -9,6 +9,7 @@ import type { ResolvedPaths } from '../src/main/paths/resolver'
 import { unifiedDiff } from '../src/main/core/diff'
 import { applyDocOps, DocEditError, parseDoc } from '../src/main/sync/docEdit'
 import { checkConfigPath, configScope, hasSecrets, maskConfigText, readConfig, type ConfigScope } from '../src/main/sync/configFiles'
+import { initializeAgentGuide } from '../src/main/sync/agentGuide'
 import { SyncEngine } from '../src/main/sync/engine'
 
 // Modifiche ai file di configurazione proposte dal copilota: formati, percorsi ammessi, segreti, piani e backup.
@@ -136,7 +137,7 @@ const read = (p: string) => fs.readFile(p, 'utf8')
 const SETTINGS = ['{', '  "$schema": "https://json.schemastore.org/claude-code-settings.json",', '  // preferenze', '  "model": "opus",', '  "cleanupPeriodDays": 30', '}', ''].join('\n')
 
 beforeAll(async () => {
-  home = await fs.mkdtemp(path.join(os.tmpdir(), 'polyctx-edit-'))
+  home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'polyctx-edit-')))
   paths = {
     platform: process.platform,
     home,
@@ -397,5 +398,78 @@ describe('piani di modifica: anteprima, backup, ripristino', () => {
     const md = await plan([{ op: 'write', file: path.join(repo(), 'CLAUDE.md'), text: '# Sito\n\nUsa pnpm.\n' }])
     expect(await engine.autoApplyBlock(md.id)).toBeUndefined()
     expect(await engine.autoApplyBlock('inesistente')).toMatch(/scaduta/)
+  })
+})
+
+describe('guida globale di PolyContext', () => {
+  const apply = async (remove: boolean) => {
+    const p = await engine.planAgentGuide(remove)
+    expect(p.warnings).toEqual([])
+    expect(p.actions).toHaveLength(4)
+    expect((await engine.apply(p.id, p.actions.map(a => a.id))).applied).toBe(4)
+  }
+  it('installa al primo avvio, conserva lo spegnimento e rispetta le eccezioni locali', async () => {
+    const s = { ...settings, onboarded: true }
+    expect(await initializeAgentGuide(engine, settings)).toBe('pending')
+    expect(await initializeAgentGuide(engine, { ...s, agentGuide: false })).toBe('ready')
+    expect((await engine.planAgentGuide(true)).actions).toHaveLength(0)
+    expect(await initializeAgentGuide(engine, s)).toBe('ready')
+    const dir = tracked()
+    const item = async () => (await engine.repoScope(dir)).items.find(i => i.key === 'skill:polycontext')
+    expect(await item()).toMatchObject({ active: true })
+    for (const value of ['off', 'inherit'] as const) {
+      const plan = await engine.planScope([{ key: 'skill:polycontext', repo: dir, value }])
+      expect(plan.actions.some(a => a.path.endsWith('settings.local.json'))).toBe(true)
+      expect((await engine.apply(plan.id, plan.actions.map(a => a.id))).failed).toEqual([])
+      expect((await item())?.active).toBe(value !== 'off')
+    }
+    await apply(true)
+    expect(await initializeAgentGuide(engine, { ...s, agentGuideStatus: 'ready' })).toBe('ready')
+    expect((await engine.planAgentGuide(true)).actions).toHaveLength(0)
+  })
+  it('rispetta override, conserva testo e CRLF, non duplica e rimuove solo i propri file', async () => {
+    const file = path.join(paths.codex.home, 'AGENTS.override.md')
+    const original = '# Test\r\nIstruzioni personali'
+    await write(file, original)
+    const p = await engine.planAgentGuide(false)
+    expect(await read(file)).toBe(original)
+    expect(p.actions.some(a => a.path === file)).toBe(true)
+    await apply(false)
+    expect(await read(file)).toContain(original + '\r\n\r\n<!-- polycontext')
+    expect((await engine.planAgentGuide(false)).actions).toHaveLength(0)
+    await write(file, await read(file) + '\r\nAltre note')
+    await apply(true)
+    expect(await read(file)).toBe(original + '\r\nAltre note')
+    expect((await engine.planAgentGuide(true)).actions).toHaveLength(0)
+    await expect(read(path.join(paths.codex.agentsSkills, 'polycontext', 'SKILL.md'))).rejects.toThrow()
+  })
+  it('rifiuta una junction introdotta dopo l’anteprima', async () => {
+    const dir = path.join(paths.codex.agentsSkills, 'polycontext')
+    const p = await engine.planAgentGuide(false)
+    const a = p.actions.find(a => a.path === path.join(dir, 'SKILL.md'))!
+    await fs.rmdir(dir)
+    await fs.symlink(outside(), dir, 'junction')
+    try {
+      expect((await engine.apply(p.id, [a.id])).skipped).toHaveLength(1)
+      await expect(read(path.join(outside(), 'SKILL.md'))).rejects.toThrow()
+    } finally {
+      await fs.unlink(dir)
+    }
+  })
+  it('preserva skill omonime, blocchi incompleti e modifiche successive all’anteprima', async () => {
+    const file = path.join(paths.claude.home, 'CLAUDE.md')
+    const skill = path.join(paths.codex.agentsSkills, 'polycontext', 'SKILL.md')
+    await write(skill, 'personale')
+    await write(file, '<!-- polycontext:guide')
+    for (const remove of [true, false]) {
+      const plan = await engine.planAgentGuide(remove)
+      expect(plan.warnings).toHaveLength(2)
+      expect(plan.actions.some(a => a.path === file || a.path === skill)).toBe(false)
+    }
+    const p = await engine.planAgentGuide(false)
+    const a = p.actions[0]
+    await write(a.path!, 'modificato')
+    expect((await engine.apply(p.id, [a.id])).skipped).toHaveLength(1)
+    expect(await read(a.path!)).toBe('modificato')
   })
 })

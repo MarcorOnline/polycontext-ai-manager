@@ -30,6 +30,7 @@ import { suggest } from './rules/suggest'
 import { USAGE_DAYS } from '@shared/types'
 import { keepMatcher } from '@shared/keep'
 import { scan } from './scanner'
+import { initializeAgentGuide } from './sync/agentGuide'
 import { AGENT_SKILL, agentSkillText, inboxDir, OLD_AGENT_SKILL, parseInbox, stageAgentSkill } from './scout/agentSkill'
 import { Scout } from './scout/scout'
 import { findSpector, installSpector, runSpector } from './scout/spector'
@@ -92,7 +93,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
   /** copilot: in sviluppo, motore finto al posto di Claude Code (snapshot della UI). */
   constructor(
     private userData: string,
-    private opts: { version: string; diagnostics?: Diagnostics; copilot?: Partial<CopilotDeps>; systemLanguages?: string[]; confirmMcp?: (where: string, commands: string[]) => Promise<boolean>; openUrl?: (url: string) => Promise<void>; confirmCommand?: (req: ConsoleRequest) => Promise<boolean> } = { version: '0.0.0' }
+    private opts: { version: string; packaged?: boolean; diagnostics?: Diagnostics; copilot?: Partial<CopilotDeps>; systemLanguages?: string[]; confirmMcp?: (where: string, commands: string[]) => Promise<boolean>; openUrl?: (url: string) => Promise<void>; confirmCommand?: (req: ConsoleRequest) => Promise<boolean> } = { version: '0.0.0' }
   ) {
     super()
     this.ignored = new IgnoredStore(path.join(userData, 'suggestions-ignored.json'))
@@ -182,6 +183,7 @@ export class AppService extends EventEmitter<ServiceEvents> {
     await this.profiles.load()
     await this.skillProbes.load()
     await this.sync.init()
+    await this.setupAgentGuide(s)
     void this.scout.cleanup()
     this.watchInbox()
     // L'ultimo inventario rende la UI subito utile; le definizioni MCP (con segreti) non vengono mai salvate.
@@ -279,8 +281,15 @@ export class AppService extends EventEmitter<ServiceEvents> {
     this.setStatus({ nextScanAt: new Date(Date.now() + ms).toISOString() })
   }
 
+  private async setupAgentGuide(s: Settings): Promise<Settings> {
+    if (!this.opts.packaged || !s.onboarded || s.agentGuideStatus !== 'pending') return s
+    const agentGuideStatus = await initializeAgentGuide(this.sync, s)
+    return (await this.settings.update({ agentGuideStatus })).next
+  }
+
   async updateSettings(patch: Partial<Settings>): Promise<Settings> {
-    const { prev, next } = await this.settings.update(patch)
+    const { prev, next: saved } = await this.settings.update(patch)
+    const next = !prev.onboarded ? await this.setupAgentGuide(saved) : saved
     setClaudeEstimateFactor(next.claudeEstimateFactor)
     // Cambio di lingua: i testi calcolati dal main (note, suggerimenti, piani) si rifanno nella lingua nuova.
     const langChanged = prev.language !== next.language

@@ -9,6 +9,8 @@ import { isProbeEngine, COPILOT_EFFORTS, COPILOT_ENGINES, DEFAULT_EXCLUDES, TOOL
 export const DEFAULT_SETTINGS: Settings = {
   native: DEFAULT_NATIVE,
   keep: [],
+  agentGuide: true,
+  agentGuideStatus: 'pending',
   onboarded: false,
   projectRoots: [],
   excludeDirs: DEFAULT_EXCLUDES,
@@ -65,6 +67,8 @@ function sanitize(raw: Settings): Settings {
     autostartDelaySec: clamp(s.autostartDelaySec, 0, 1800, DEFAULT_SETTINGS.autostartDelaySec),
     mcpTimeoutSec: clamp(s.mcpTimeoutSec, 2, 60, DEFAULT_SETTINGS.mcpTimeoutSec),
     claudeEstimateFactor: Number.isFinite(s.claudeEstimateFactor) ? Math.min(2, Math.max(1, s.claudeEstimateFactor)) : DEFAULT_SETTINGS.claudeEstimateFactor,
+    agentGuide: s.agentGuide !== false,
+    agentGuideStatus: s.agentGuideStatus === 'ready' || s.agentGuideStatus === 'partial' ? s.agentGuideStatus : 'pending',
     mascot: s.mascot !== false,
     autoCheckUpdates: s.autoCheckUpdates !== false,
     scout: {

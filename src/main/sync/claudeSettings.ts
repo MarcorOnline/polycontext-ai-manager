@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { tr } from '@shared/i18n'
 import type { RepoScopeApp, RepoScopeItem } from '@shared/types'
+import { hasAgentGuide } from './agentGuide'
 import { exists } from '../core/fsutil'
 import { readJsonPath } from './mcp'
 import { excludeRef, type GitLayout } from './repo'
@@ -61,7 +62,7 @@ export async function claudeSettingEdits<T>(c: ScopeCtx, layout: GitLayout, dir:
       [f.local, v.local],
       [f.shared, v.shared]
     ] as const)
-      if (cur !== undefined && (!o.removeOnly || o.removeOnly(cur)))
+      if ((!o.personal || file === f.local) && cur !== undefined && (!o.removeOnly || o.removeOnly(cur)))
         out.push({ op: 'repo', itemKey: o.itemKey, auto: !!o.auto, edit: { kind: 'json', file, keyPath: o.keyPath, value: undefined }, detail: `${o.text(undefined, c.short(file))}${teamNote(file)}` })
   } else if ((v.local ?? v.shared) !== o.want) {
     const file = o.personal || v.local !== undefined ? f.local : v.shared !== undefined ? f.shared : f.local
@@ -107,17 +108,22 @@ export async function outsideSkillItems(c: ScopeCtx, layout: GitLayout): Promise
   const main = perDir[0]
   const userOff = Object.keys(user).filter((n) => user[n] === 'off')
   const names = new Set([...Object.keys(main.local), ...Object.keys(main.shared), ...userOff].filter((n) => !(n in c.manifest.skills)))
+  const guide = !('polycontext' in c.manifest.skills) && await hasAgentGuide(c.paths)
+  if (guide) names.add('polycontext')
   const codexCfg = path.join(c.paths.codex.home, 'config.toml')
   const items: RepoScopeItem[] = []
   for (const name of [...names].sort()) {
     const value = main.local[name] ?? main.shared[name]
     const dflt = user[name] === 'off' ? 'off' : 'on'
     if (value !== undefined && value !== 'on' && value !== 'off') continue
-    if (value === undefined && dflt !== 'off') continue
+    const isGuide = guide && name === 'polycontext'
+    if (value === undefined && dflt !== 'off' && !isGuide) continue
     const where = main.local[name] !== undefined ? 'settings.local.json' : 'settings.json'
     const differs = perDir.slice(1).some((d) => (d.local[name] ?? d.shared[name]) !== value)
     const apps: RepoScopeApp[] = [
-      value === undefined
+      isGuide && value === undefined && dflt === 'on'
+        ? { app: 'claude', state: 'ok', detail: tr('Guida di PolyContext', 'PolyContext guide') }
+        : value === undefined
         ? { app: 'claude', state: 'ok', detail: tr("spenta per l'utente (skillOverrides in ~/.claude/settings.json)", 'off for the user (skillOverrides in ~/.claude/settings.json)') }
         : { app: 'claude', state: differs ? 'align' : 'ok', detail: differs ? tr('un worktree ha un valore diverso', 'a worktree has a different value') : value === 'on' ? tr(`accesa in ${where}`, `on in ${where}`) : tr(`spenta in ${where}`, `off in ${where}`) }
     ]

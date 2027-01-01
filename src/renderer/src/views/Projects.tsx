@@ -1162,6 +1162,9 @@ function RepoSwitches({ repo }: { repo: string }) {
             <code>skillOverrides</code>
             {tr(" nei settings del repo; per Codex non c'è un interruttore per repo).", ' in the repo settings; Codex has no per-repo switch).')}
           </div>
+          {outside.some(i => i.name === 'polycontext') && (
+            <p className="small">{tr('Con polycontext spento, Claude disabilita la skill. Gli altri agenti possono ancora vederla e ricevono istruzioni di ignorarla qui.', 'With polycontext off, Claude disables the skill. Other agents may still see it and are instructed to ignore it here.')}</p>
+          )}
           {rows(outside)}
         </>
       )}

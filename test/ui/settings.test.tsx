@@ -6,7 +6,7 @@ import { App } from '../../src/renderer/src/App'
 import { setLang } from '../../src/shared/i18n'
 import type { Settings } from '../../src/shared/types'
 import { settings, smallInventory } from './fixtures'
-import { button, buttons, checkbox, click, fakeApi, mount, text, typeAndLeave } from './helpers'
+import { action, plan, button, buttons, checkbox, click, fakeApi, mount, text, typeAndLeave } from './helpers'
 
 /** Come il main (src/main/core/settings.ts): fonde le parti e toglie il consenso alla sonda di uno strumento nascosto. */
 const merge = (s: Settings, p: Partial<Settings>): Settings => {
@@ -130,4 +130,23 @@ describe('impostazioni', () => {
       [{ projectRoots: ['/finto/altri', '/finto/nuovi'] }]
     ])
   })
+})
+
+it('applica la guida solo dopo la conferma in anteprima', async () => {
+  const api = await open()
+  api.planAgentGuide.mockResolvedValue(plan({ kind: 'edit', actions: [action('guida', { op: 'edit', backup: true })] }))
+  await click(button('Anteprima installazione…', page()))
+  expect(api.planAgentGuide).toHaveBeenCalledWith(false)
+  expect(api.applyPlan).not.toHaveBeenCalled()
+  await click(button('Annulla', document.querySelector<HTMLElement>('.modal')!))
+  const guide = checkbox('Guida globale per skill, plugin e server MCP', page())
+  expect(guide.checked).toBe(true)
+  await click(guide)
+  expect(api.planAgentGuide).toHaveBeenCalledWith(true)
+  expect(api.applyPlan).not.toHaveBeenCalled()
+  await click(document.querySelector<HTMLButtonElement>('.modal .btn.primary')!)
+  expect(api.applyPlan).toHaveBeenCalledWith('piano', ['guida'])
+  expect(api.updateSettings).toHaveBeenCalledWith({ agentGuide: false, agentGuideStatus: 'ready' })
+  expect(guide.checked).toBe(false)
+  expect(text(page())).toContain('Apri una nuova sessione')
 })

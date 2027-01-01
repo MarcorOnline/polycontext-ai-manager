@@ -34,6 +34,7 @@ export interface FileEdit {
   /** Perché non è a basso rischio, anche con il backup (comandi, permessi, server, skill nuove). */
   risky?: string
   creates: boolean
+  directOnly?: boolean
 }
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16)
@@ -125,13 +126,18 @@ function riskOf(file: string, keys: string[][], creates: boolean): string | unde
 const keyOps = new Set(['set', 'unset', 'push', 'pull'])
 
 /** Quello che il piano scriverà in un file, con il diff. Errore (con il perché) se non si può fare. */
-export async function planFileEdit(scope: ConfigScope, file: string, ops: EditOp[]): Promise<FileEdit | undefined> {
+export async function planFileEdit(scope: ConfigScope, file: string, input: EditOp[] | ((current: string | undefined) => EditOp | undefined)): Promise<FileEdit | undefined> {
   const p = await checkConfigPath(scope, file, 'write')
   const format = p.format
   const st = await fs.stat(p.real).catch(() => undefined)
   if (st?.isDirectory()) throw new DocEditError(tr(`${file} è una cartella`, `${file} is a folder`))
   if (p.repo && st && st.size > 5_000_000) throw new DocEditError(tr('File troppo grande', 'File too large'))
+  if (typeof input === 'function' && (normalize(p.real) !== normalize(p.path) || (st && (st.nlink > 1 || st.size > 1_000_000))))
+    throw new DocEditError(tr('Collegamento o file troppo grande', 'Linked or oversized file'))
   const cur = await readReal(p.real)
+  const change = typeof input === 'function' ? input(cur) : input
+  if (!change) return undefined
+  const ops = Array.isArray(change) ? change : [change]
   if (p.repo && cur && /[\0\uFFFD]/.test(cur)) throw new DocEditError(tr('Serve un file di testo UTF-8', 'A UTF-8 text file is required'))
   const claudeJson = normalize(p.path) === normalize(scope.claudeJson)
   const whole = ops.filter((o) => !keyOps.has(o.op))
@@ -194,8 +200,22 @@ function safeParse(text: string, format: DocFormat): unknown {
 
 const hasMask = (v: unknown): boolean => (typeof v === 'string' ? v.includes(MASK) : Array.isArray(v) ? v.some(hasMask) : v && typeof v === 'object' ? Object.values(v).some(hasMask) : false)
 
+// Anche i componenti ancora assenti all’anteprima possono diventare junction prima di Applica.
+async function directPath(file: string): Promise<boolean> {
+  for (let current = file; ; current = path.dirname(current)) {
+    try {
+      const st = await fs.lstat(current)
+      if (st.isSymbolicLink() || (current === file && st.nlink > 1)) return false
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return false
+    }
+    if (path.dirname(current) === current) return true
+  }
+}
+
 /** L'impronta di adesso: se è diversa da quella dell'anteprima, il piano non si applica. */
 export async function fileEditFp(e: FileEdit): Promise<string> {
+  if (e.directOnly && !(await directPath(e.real))) return 'unsafe'
   if (e.repo && !(await checkRepoTarget(e.repo, e.real).then(() => true, () => false))) return 'unsafe'
   const cur = await readReal(e.real).catch(() => 'illeggibile')
   return e.kind === 'keys' ? keysFp(cur, e.format!, e.keys) : textFp(cur)
@@ -224,6 +244,7 @@ export async function writeReal(real: string, text: string, mode?: number): Prom
 
 /** Applica la modifica dopo averne messo nel backup quello che cambia. Le chiavi si ricalcolano sul file di adesso. */
 export async function executeFileEdit(e: FileEdit, session: BackupSession): Promise<void> {
+  if (e.directOnly && !(await directPath(e.real))) throw new DocEditError(tr('Percorso cambiato', 'Path changed'))
   if (e.repo) await checkRepoTarget(e.repo, e.real)
   const cur = await readReal(e.real)
   const file = e.repo ? e.real : e.path

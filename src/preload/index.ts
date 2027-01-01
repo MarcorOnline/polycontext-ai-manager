@@ -68,6 +68,7 @@ const api: PolyApi = {
   copilotToolSetup: (id, choice) => ipcRenderer.invoke('copilot:toolSetup', id, choice),
   copilotMcpLogin: (id, choice) => ipcRenderer.invoke('copilot:mcpLogin', id, choice),
   agentSkillState: () => ipcRenderer.invoke('scout:agentSkillState'),
+  planAgentGuide: (remove) => ipcRenderer.invoke('sync:planAgentGuide', remove),
   planAgentSkill: () => ipcRenderer.invoke('scout:planAgentSkill'),
   scoutTools: () => ipcRenderer.invoke('scout:tools'),
   onCopilot: (cb) => on('ev:copilot', cb),

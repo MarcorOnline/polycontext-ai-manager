@@ -188,6 +188,14 @@ In Settings → Native items, edit the rules in the text box, one rule per line.
 
 PolyContext never suggests turning off protected items, even with no recorded use. The built-in list (`skill-evaluator`, `skill-creator`) updates with the app. Add your own with **protect** next to a suggestion or in Settings → Protected items, one key per line, `*` wildcards allowed. Prefix a line with `!` to remove protection.
 
+### Introduce agents to PolyContext
+
+The guide is on by default during setup and on first launch after upgrading. You can opt out during onboarding. To disable it globally, use **Settings → Introduce agents to PolyContext**. For one repository, open its switches in **Projects** and turn **polycontext** off. Claude enforces the local override. Other clients can still list the skill and are instructed to respect the same override.
+
+Claude Code gets its own skill and global reminder. Codex gets a reminder and shares the skill in `~/.agents/skills` with OpenCode, Cursor, GitHub Copilot and Antigravity when they read that folder. Orca receives the files its profile inherits. Start a new session after changes.
+
+The removal preview preserves personal instructions and flags modified content. Find backups in **Items → Library and backups**.
+
 ## Local diagnostics
 
 Go to **Settings → App data → Show diagnostics folder** to find PolyContext’s JSON Lines logs. On Windows they live in `%APPDATA%\PolyContext\diagnostics`. Each line includes the UTC timestamp, app version, session and outcome. To investigate a problem, look for `error` or `partial` and follow the same turn (`turn`), tool call (`call`) or plan (`plan`).
