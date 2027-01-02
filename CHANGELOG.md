@@ -2,6 +2,24 @@
 
 What changes for people using PolyContext, newest first. Cosa cambia per chi usa PolyContext, dalla versione più recente.
 
+## 0.36.0
+
+### English
+
+- **Delete skills, plugins and MCP servers from wherever you see them.** Press the trash button, or right-click and choose **Delete…**, in **Agents**, **Items**, **Projects**, **Probe → MCP servers** and **Library and backups**.
+- PolyContext picks the right way: it moves a skill’s folder to the backup, removes a server from the configuration file, takes a library item out of every app, or runs the plugin uninstaller. **Codex plugins can now be uninstalled too**, not only Claude’s.
+- You always see a preview first, and nothing changes until you press Apply. Copies in your projects are not ticked for you when you also have the item at user level. To undo, restore the backup from **Library and backups**.
+- Where PolyContext can’t delete something, such as items in Orca profiles or from claude.ai, the right-click menu tells you why.
+- The trash replaces **Remove from the apps…** and **Uninstall from Claude…**.
+
+### Italiano
+
+- **Elimini skill, plugin e server MCP da dove li vedi.** Premi il cestino, oppure tasto destro → **Elimina…**, in **Agenti**, **Elementi**, **Progetti**, **Sonda → Server MCP** e **Archivio e backup**.
+- PolyContext sceglie il modo giusto: sposta nel backup la cartella di una skill, toglie un server dal file di configurazione, toglie un elemento dell’archivio da tutte le app, o avvia la disinstallazione del plugin. **Ora si disinstallano anche i plugin di Codex**, non solo quelli di Claude.
+- Vedi sempre prima l’anteprima, e non cambia niente finché non premi Applica. Se hai l’elemento anche a livello utente, le copie nei progetti partono senza spunta. Per tornare indietro ripristina il backup da **Archivio e backup**.
+- Dove PolyContext non può eliminare, per esempio nei profili di Orca o per gli elementi di claude.ai, il menu del tasto destro dice perché.
+- Il cestino sostituisce **Rimuovi dalle app…** e **Disinstalla da Claude…**.
+
 ## 0.35.0
 
 ### English

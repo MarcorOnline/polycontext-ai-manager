@@ -128,12 +128,12 @@ export async function planEdit(env: PlanEnv, ops: EditOp[], access?: RepoAccess)
   return rec.plan
 }
 
-/** Con la cartella di una skill in mirroring tornano la voce dell'archivio, i collegamenti a livello utente e le eccezioni. */
+/** Con la cartella di una skill tolta dall'archivio tornano la voce dell'archivio, i collegamenti a livello utente e le eccezioni. */
 function mirrorBack(c: Ctx, name: string, { entry, on, off }: SavedMirror): string {
   const short = (p: string) => tilde(p, c.paths.home)
   const links = entry.default === 'off' ? [] : entry.targets.map((t) => short(targetPath(c.paths, t, name)))
   return [
-    tr('. Riparte il mirroring', '. Mirroring starts again'),
+    entry.mirror ? tr('. Riparte il mirroring', '. Mirroring starts again') : tr('. La skill torna in archivio', '. The skill goes back to the library'),
     links.length && tr(`collegamento in ${links.join(', ')}`, `link in ${links.join(', ')}`),
     on.length && tr(`accesa in ${on.map(short).join(', ')}`, `on in ${on.map(short).join(', ')}`),
     off.length && tr(`spenta in ${off.map(short).join(', ')}`, `off in ${off.map(short).join(', ')}`)
@@ -285,7 +285,7 @@ export async function planRestore(env: RestoreEnv, backupId: string): Promise<Sy
     }
     if (e.skill && lib.manifest.skills[path.basename(e.originalPath)]) {
       const name = path.basename(e.originalPath)
-      rec.plan.warnings.push(tr(`${name}: in archivio c’è già una skill con questo nome. Toglila dall’archivio, poi ripristina il mirroring`, `${name}: the library already has a skill with this name. Remove it from the library, then restore the mirroring`))
+      rec.plan.warnings.push(tr(`${name}: in archivio c’è già una skill con questo nome. Toglila dall’archivio, poi ripeti il ripristino`, `${name}: the library already has a skill with this name. Remove it from the library, then restore again`))
       continue
     }
     const mirror = e.skill ? mirrorBack(lib, path.basename(e.originalPath), e.skill) : ''

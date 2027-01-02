@@ -623,7 +623,7 @@ async function dropMcp(env: CloudEnv, c: Ctx, rec: PlanRecord, op: CloudOp): Pro
 }
 const userEntry = (name: string, file: string) => tr(`${name}: resta in ${file}, dove è diverso da quello scritto da PolyContext`, `${name}: it stays in ${file}, where it differs from what PolyContext wrote`)
 
-/** Un server che esce: la stessa pulizia di «Rimuovi dalle app», senza toccare le voci dell'utente. */
+/** Un server che esce: la stessa pulizia di «Elimina», senza toccare le voci dell'utente. */
 async function removeMcp(env: CloudEnv, c: Ctx, rec: PlanRecord, op: CloudOp, gate: Gate): Promise<void> {
   const plans: PlanEnv['plans'] = new Map()
   const { id } = await planRemove({ ...env, plans }, [op.key])

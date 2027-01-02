@@ -29,7 +29,10 @@ import type { Ctx } from '../App'
 import { AskButton } from '../copilot/AskButton'
 import { askEvaluate, askWiderWindow } from '../copilot/prompts'
 import { appBudget, type AppBudget, fmtFor, fmtTokens, instanceWeight, KIND_LABEL, locMap, measuredStart, type MeasuredStart, activeText, reasonText, relTime, sessionCounts, shadowText, skillUseCounts, tokensFor, toolSearchMode, usageName, type ProfileMap } from '../lib/model'
+import { deleteOffer } from '@shared/deletion'
+import { useDelete } from './Delete'
 import { shortPath } from './InventoryView'
+import { useInventoryPlan } from './useInventoryPlan'
 import { PlanModal, ResultNote } from './SyncView'
 
 export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
@@ -49,6 +52,8 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
     setLoadError(false)
   }, () => setLoadError(true)), [])
   const guidePlan = usePlan(loadSugg)
+  const deletion = useInventoryPlan()
+  const del = useDelete(deletion.preview, deletion.busy)
   const { setFocus } = ctx
   useEffect(() => setFocus(open ? tr(`progetto aperto: ${open}`, `open project: ${open}`) : undefined), [open, setFocus])
   useEffect(() => {
@@ -196,6 +201,7 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       <RepoSwitches repo={p.path} />
                       <SkillUsePanel ctx={ctx} inv={inv} p={p} />
                       <h3 className="h3 spaced">{tr('Elementi trovati nel progetto', 'Items found in the project')}</h3>
+                      {deletion.ui}
                       {items.length === 0 ? (
                         <div className="muted">{tr('Nessuna skill, MCP o istruzione di progetto.', 'No project skills, MCP servers or instructions.')}</div>
                       ) : (
@@ -204,8 +210,9 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                             {items.map((i) => {
                               const l = locs.get(i.locationId)!
                               const w = instanceWeight(i, ctx.profiles, l.consumers[0], toolSearchMode(inv, l.consumers[0], p.path, l.account) === 'off')
+                              const d = { name: i.name, req: { instances: [i.id] }, offer: deleteOffer(inv, [i.id]) }
                               return (
-                                <tr key={i.id}>
+                                <tr key={i.id} onContextMenu={del.onContextMenu(d)}>
                                   <td>
                                     <span className={`tag ${i.kind}`}>{KIND_LABEL[i.kind]}</span> {i.name}
                                   </td>
@@ -213,6 +220,7 @@ export function Projects({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                                   <td className="small">{l.consumers.map((c) => APP_LABELS[c]).join(', ')}</td>
                                   <td>{i.enabled ? '' : <span className="muted small">{i.override ? activeText(i) : `off — ${reasonText(i.disabledReason)}`}</span>}</td>
                                   <td className="num">{w ? fmtTokens(w.openai) : i.kind === 'mcp' && !i.override ? <span className="muted">{tr('da misurare', 'not measured')}</span> : '—'}</td>
+                                  <td className="num">{del.trash(d)}</td>
                                 </tr>
                               )
                             })}
@@ -698,6 +706,8 @@ function pluginRows(inv: Inventory, profiles: ProfileMap): PluginRow[] {
 function PluginDefaults({ ctx, inv, busy, preview }: { ctx: Ctx; inv: Inventory; busy: boolean; preview: (c: ScopeChange[]) => void }) {
   const rows = useMemo(() => pluginRows(inv, ctx.profiles), [inv, ctx.profiles])
   const uses = useMemo(() => skillUseCounts(ctx.usage), [ctx.usage])
+  const deletion = useInventoryPlan()
+  const del = useDelete(deletion.preview, busy || deletion.busy)
   if (!rows.length) return null
   const cell = (r: PluginRow, app: 'claude' | 'codex') => {
     const v = r.on[app]
@@ -719,6 +729,7 @@ function PluginDefaults({ ctx, inv, busy, preview }: { ctx: Ctx; inv: Inventory;
   return (
     <div className="stack-sm">
       <h3 className="h3">Plugin</h3>
+      {deletion.ui}
       <table className="table inner">
         <thead>
           <tr>
@@ -746,13 +757,15 @@ function PluginDefaults({ ctx, inv, busy, preview }: { ctx: Ctx; inv: Inventory;
             >
               {tr('Peso', 'Weight')}
             </th>
+            <th />
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => {
             const n = [...r.skills].reduce((t, s) => t + (uses.get(usageName(s))?.n ?? 0), 0)
+            const d = { name: r.id, req: { key: `plugin:${r.id}` }, offer: deleteOffer(inv, inv.instances.filter((i) => i.kind === 'plugin' && i.name === r.id).map((i) => i.id)) }
             return (
-              <tr key={r.id}>
+              <tr key={r.id} onContextMenu={del.onContextMenu(d)}>
                 <td>
                   <span className="tag plugin">plugin</span> {r.id}
                 </td>
@@ -767,6 +780,7 @@ function PluginDefaults({ ctx, inv, busy, preview }: { ctx: Ctx; inv: Inventory;
                 <td className="num small">
                   {[r.on.claude !== undefined && `Claude ${fmtTokens(r.w.claude)}`, r.on.codex !== undefined && `Codex ${fmtTokens(r.w.codex)}`].filter(Boolean).join(' · ')}
                 </td>
+                <td className="num">{del.trash(d)}</td>
               </tr>
             )
           })}

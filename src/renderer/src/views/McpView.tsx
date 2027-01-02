@@ -6,7 +6,10 @@ import { AskButton } from '../copilot/AskButton'
 import { askMcpError } from '../copilot/prompts'
 import { fmtTokens, isFault, isLoaded, locMap, relTime, serverStart, shadowText } from '../lib/model'
 import { ClaudeServerRows, ClaudeState, Connectors, useClaudeMcp } from './ClaudeMcpStatus'
+import { deleteOffer } from '@shared/deletion'
+import { useDelete } from './Delete'
 import { shortPath } from './InventoryView'
+import { useInventoryPlan } from './useInventoryPlan'
 
 interface Server {
   hash: string
@@ -37,6 +40,8 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const [q, setQ] = useState('')
   const locs = useMemo(() => locMap(inv), [inv])
   const claude = useClaudeMcp(inv)
+  const plan = useInventoryPlan()
+  const del = useDelete(plan.preview, plan.busy)
 
   // Un server = una configurazione (hash): la stessa config in più app si misura una volta sola.
   const servers = useMemo(() => {
@@ -117,6 +122,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
       )}
 
       {claude.ui}
+      {plan.ui}
       <div className="filters">
         <input placeholder={tr('Cerca server o tool…', 'Search servers or tools…')} title={tr('Cerca per nome, progetto, comando, URL o nome di un tool misurato', 'Search by name, project, command, URL or name of a measured tool')} value={q} onChange={(e) => setQ(e.target.value)} />
         <select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>
@@ -158,9 +164,11 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
               const shadow = s.insts.find((i) => i.enabled)?.shadowedBy
               const targets = claude.targets(s.insts)
               const live = targets.map((t) => claude.states.get(t.inst.id)).find((x) => x)
+              const ids = s.insts.map((i) => i.id)
+              const d = { name: s.name, req: { instances: ids }, offer: deleteOffer(inv, ids) }
               return (
                 <Fragment key={s.hash}>
-                  <tr className={isOpen ? 'trow open' : 'trow'} onClick={() => setOpen(isOpen ? undefined : s.hash)}>
+                  <tr className={isOpen ? 'trow open' : 'trow'} onClick={() => setOpen(isOpen ? undefined : s.hash)} onContextMenu={del.onContextMenu(d)}>
                     <td className="name">
                       <span className="caret">{isOpen ? '▾' : '▸'}</span> {s.name}
                       {!s.enabled && <span className="tag ro">{shadow ? shadowText(shadow) : tr('disattivato', 'disabled')}</span>}
@@ -201,6 +209,7 @@ export function McpView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                       >
                         {p ? tr('Rimisura', 'Remeasure') : tr('Misura', 'Measure')}
                       </button>
+                      {del.trash(d)}
                       {p && !p.ok && !running && <AskButton onAsk={() => ctx.ask(askMcpError(inv, p))} />}
                     </td>
                   </tr>

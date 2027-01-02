@@ -6,7 +6,7 @@ import { tr } from '@shared/i18n'
 import type { BackupInfo, InstructionsTargetId, ItemDefault, LinkMode, McpTargetId, MirrorSource, ScopeAppId, SkillTargetId, SyncLogEntry } from '@shared/types'
 import { exists } from '../core/fsutil'
 import { PLUGIN_ID } from '../scanner/pluginParts'
-import { inspect, move, removeLink } from './fsops'
+import { copyItem, inspect, move, removeLink } from './fsops'
 
 // ---------------- Manifest dell'archivio (polycontext.yaml) ----------------
 
@@ -376,6 +376,15 @@ export class BackupSession {
     await fs.mkdir(this.dir, { recursive: true })
     await fs.copyFile(p, path.join(this.dir, stored))
     this.entries.push({ originalPath: p, kind: 'file', stored })
+    await this.flush()
+  }
+
+  /** Copia una cartella che un comando esterno sta per cancellare (es. un plugin di Codex): il ripristino la rimette. */
+  async keepFolder(p: string): Promise<void> {
+    if (this.entries.some((e) => e.kind === 'dir' && e.originalPath === p) || (await inspect(p)).kind !== 'dir') return
+    const stored = `${this.entries.length}-${path.basename(p)}`
+    await copyItem(p, path.join(this.dir, stored))
+    this.entries.push({ originalPath: p, kind: 'dir', stored })
     await this.flush()
   }
 

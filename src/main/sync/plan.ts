@@ -50,6 +50,8 @@ export interface Internal {
   repos?: string[]
   /** uninstall: l'installazione da togliere, i file che il comando cambia (copiati nel backup) e la cartella da cui lanciarlo. */
   uninstall?: { inst: ClaudeInstallation; files: string[]; cwd: string }
+  /** uninstall da Codex: il plugin e la sua cartella in cache, che il comando cancella. */
+  uninstallCodex?: { id: string; dir: string }
   /**
    * install: il plugin da installare nell'agente `to`, con l'impronta di ciò che esegue e il marketplace da registrare. from: la copia
    * dell'altro agente. Senza hash arriva da un altro PC («I tuoi PC»): qui non c'è una copia da confrontare, e `add` è la sua sorgente.
@@ -59,6 +61,8 @@ export interface Internal {
   pluginEntry?: boolean
   /** Id dell'operazione che deve riuscire prima di questa. */
   needs?: string
+  /** Id dell'operazione che viene dopo ma che va scelta insieme a questa: la skill che esce dall'archivio, per i suoi collegamenti nei progetti. */
+  with?: string
   /** Il plugin che deve essere ancora installato e acceso in Claude e Codex quando si applica. */
   both?: string
   /** rules: il testo di rules.yaml da scrivere (l'impronta del file di partenza è in fp). */
@@ -76,7 +80,7 @@ export interface Internal {
   undo?: boolean
 }
 
-export type Gate = Pick<Internal, 'needs' | 'both' | 'cloudKey' | 'undo'>
+export type Gate = Pick<Internal, 'needs' | 'with' | 'both' | 'cloudKey' | 'undo'>
 
 export interface PlanRecord {
   references?: { target: BridgeTarget; repo: string; only?: string[]; remove: boolean; sourceIds?: string[] }
@@ -152,6 +156,7 @@ export async function autoApplyBlock(env: PlanEnv, planId: string): Promise<stri
   if (!rec) return tr('l’anteprima è scaduta', 'the preview has expired')
   const kind = rec.plan.kind
   if (kind === 'install' || kind === 'plugin' || kind === 'uninstall') return tr('installa o disinstalla qualcosa', 'it installs or uninstalls something')
+  if (kind === 'delete') return tr('elimina qualcosa', 'it deletes something')
   if (kind === 'restore') return tr('è un ripristino', 'it is a restore')
   // Le novità degli altri PC hanno la loro regola (autoApplies) e non passano mai dal copilota.
   if (kind === 'cloud') return tr('porta novità dagli altri PC', 'it brings news from your other computers')

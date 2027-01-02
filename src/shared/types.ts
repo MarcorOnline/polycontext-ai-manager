@@ -746,7 +746,7 @@ export interface OrcaMcpProfile {
   command?: string
 }
 
-export type SyncOp = 'install' | 'adopt' | 'link' | 'replace' | 'pull' | 'push' | 'stub' | 'retire' | 'unmanage' | 'restore' | 'scope' | 'unlink' | 'repo' | 'trust' | 'user' | 'uninstall' | 'rules' | 'remove' | 'edit' | 'mirror' | 'cloud'
+export type SyncOp = 'install' | 'adopt' | 'link' | 'replace' | 'pull' | 'push' | 'stub' | 'retire' | 'unmanage' | 'restore' | 'scope' | 'unlink' | 'repo' | 'trust' | 'user' | 'uninstall' | 'rules' | 'remove' | 'delete' | 'edit' | 'mirror' | 'cloud'
 
 export interface SyncAction {
   id: string
@@ -776,7 +776,7 @@ export interface SyncPlan {
   referenceTarget?: BridgeTarget
   id: string
   /** install: skill valutate dalla quarantena. plugin: un plugin che ogni agente installa dal suo marketplace. cloud: novità dall'archivio su GitHub (docs/CLOUD.md). */
-  kind: 'adopt' | 'realign' | 'unmanage' | 'restore' | 'scope' | 'uninstall' | 'rules' | 'remove' | 'install' | 'plugin' | 'edit' | 'cloud'
+  kind: 'adopt' | 'realign' | 'unmanage' | 'restore' | 'scope' | 'uninstall' | 'rules' | 'remove' | 'delete' | 'install' | 'plugin' | 'edit' | 'cloud'
   createdAt: string
   actions: SyncAction[]
   warnings: string[]
@@ -1002,6 +1002,12 @@ export interface UninstallRequest {
   /** Scope project e local: la cartella del progetto. */
   project?: string
 }
+
+/**
+ * «Elimina» su una skill, un plugin o un server MCP. key: l'elemento ovunque si trovi, archivio compreso.
+ * instances: solo queste copie dell'ultima scansione. Il renderer non indica mai percorsi o comandi.
+ */
+export type DeleteRequest = { key: string } | { instances: string[] }
 
 /** Motivi di "spenta" delle skill a livello utente, scritti dallo scanner. */
 export const USER_SKILL_OFF = 'skillOverrides "off" in settings.json'

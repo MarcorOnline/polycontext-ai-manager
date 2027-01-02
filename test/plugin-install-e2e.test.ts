@@ -226,10 +226,23 @@ describe.skipIf(!codex || !claude)('Installazione con i client veri', () => {
       const undo = await engine.planRestore(backup!)
       await engine.apply(undo.id, undo.actions.map((a) => a.id))
       const last = `${names.at(-1)}@acme`
-      const list = await cli(to === 'codex' ? codex! : claude!, ['plugin', 'list', '--json'], own)
-      const data = JSON.parse(list.slice(list.search(/^[[{]/m)))
-      const on = (data.installed ?? data) as { id?: string; pluginId?: string; enabled?: boolean }[]
-      expect(on.filter((p) => p.enabled !== false).map((p) => p.id ?? p.pluginId)).not.toContain(last)
+      const active = async (app: 'claude' | 'codex') => {
+        const list = await cli(app === 'codex' ? codex! : claude!, ['plugin', 'list', '--json'], own)
+        const data = JSON.parse(list.slice(list.search(/^[[{]/m)))
+        return ((data.installed ?? data) as { id?: string; pluginId?: string; enabled?: boolean }[]).filter((p) => p.enabled !== false).map((p) => p.id ?? p.pluginId)
+      }
+      expect(await active(to)).not.toContain(last)
+      // Il cestino lo disinstalla da tutti e due con i loro comandi, e il ripristino lo rimette.
+      const first = `${names[0]}@acme`
+      const del = await engine.planDelete(await inventory(), { key: `plugin:${first}` })
+      expect(del.actions.filter((a) => a.op === 'uninstall')).toHaveLength(2)
+      const gone = await engine.apply(del.id, del.actions.map((a) => a.id))
+      expect({ failed: gone.failed, skipped: gone.skipped }).toEqual({ failed: [], skipped: [] })
+      for (const app of ['claude', 'codex'] as const) expect(await active(app), app).not.toContain(first)
+      expect((await inventory()).instances.filter((i) => i.kind === 'plugin' && i.name === first && i.support?.status === 'installed')).toEqual([])
+      const back = await engine.planRestore(gone.backupId!)
+      expect((await engine.apply(back.id, back.actions.map((a) => a.id))).failed).toEqual([])
+      for (const app of ['claude', 'codex'] as const) expect(await active(app), app).toContain(first)
       expect(await fs.readFile(path.join(home, '.codex', 'config.toml'), 'utf8')).toContain('model_reasoning_effort = "low"')
     } finally {
       engine.dispose()

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron'
 import { isProbeEngine } from '@shared/types'
-import type { BridgeTarget, AdoptRequest, CopilotImageInput, PluginScope, ScopeChange, Settings, ToolAppId, UninstallRequest } from '@shared/types'
+import type { BridgeTarget, AdoptRequest, CopilotImageInput, ScopeChange, Settings, ToolAppId } from '@shared/types'
 import trayIconPath from '../../resources/tray.png?asset'
 import appIconPath from '../../resources/icon.png?asset'
 import { applyAutostart, launchedAtLogin } from './autostart'
@@ -430,7 +430,18 @@ function registerIpc(): void {
   ipcMain.handle('sync:planRealign', () => service.sync.planRealign())
   ipcMain.handle('sync:planPlugin', (_e, id: unknown) => service.sync.planPlugin(service.getInventory(), String(id)))
   ipcMain.handle('sync:planUnmanage', (_e, keys: unknown) => service.sync.planUnmanage(strings(keys)))
-  ipcMain.handle('sync:planRemove', (_e, keys: unknown) => service.sync.planRemove(strings(keys)))
+  ipcMain.handle('sync:planDelete', (_e, req: unknown) => {
+    const r = (req ?? {}) as { key?: unknown; instances?: unknown }
+    return service.sync.planDelete(service.getInventory(), typeof r.key === 'string' ? { key: r.key } : { instances: strings(r.instances) })
+  })
+  // Il menu del tasto destro è quello del sistema: tastiera e lettori di schermo lo conoscono già.
+  ipcMain.handle('ui:deleteMenu', (e, label: unknown, enabled: unknown) => new Promise<boolean>((resolve) => {
+    let chosen = false
+    const text = String(label).slice(0, 300).replace(/&/g, '&&')
+    Menu.buildFromTemplate([{ label: text, enabled: enabled === true, click: () => { chosen = true } }])
+      // La chiusura può arrivare prima del clic.
+      .popup({ window: BrowserWindow.fromWebContents(e.sender) ?? undefined, callback: () => setTimeout(() => resolve(chosen), 50) })
+  }))
   ipcMain.handle('sync:planRestore', (_e, id: unknown) => service.sync.planRestore(String(id)))
   ipcMain.handle('sync:planScope', (_e, changes: unknown) =>
     service.sync.planScope(
@@ -440,13 +451,6 @@ function registerIpc(): void {
             !!x && typeof x.key === 'string' && ['on', 'off', 'inherit'].includes(x.value) && (x.repo === undefined || typeof x.repo === 'string') && (x.app === undefined || x.app === 'claude' || x.app === 'codex')
         )
         .map((x) => ({ key: x.key, repo: x.repo, value: x.value, app: x.app, ...(x.personal === true ? { personal: true } : {}) }))
-    )
-  )
-  ipcMain.handle('sync:planUninstall', (_e, reqs: unknown) =>
-    service.sync.planUninstall(
-      (Array.isArray(reqs) ? reqs : [])
-        .filter((r): r is UninstallRequest => !!r && typeof r.id === 'string' && (r.scope === undefined || ['user', 'project', 'local'].includes(r.scope)) && (r.project === undefined || typeof r.project === 'string'))
-        .map((r) => ({ id: r.id, ...(r.scope ? { scope: r.scope as PluginScope } : {}), ...(r.project ? { project: r.project } : {}) }))
     )
   )
   ipcMain.handle('sync:repoScope', (_e, repo: unknown) => service.sync.repoScope(String(repo)))

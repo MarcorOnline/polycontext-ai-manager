@@ -26,6 +26,7 @@ import type {
   SyncStatus,
   SyncTargetId,
   TargetAppId,
+  DeleteRequest,
   UninstallRequest,
   EditOp
 } from '@shared/types'
@@ -50,6 +51,7 @@ import { mirrorItem, readMirrors, suspendedMirrors, type Mirror } from './mirror
 import { planTarget, planScope } from './planScope'
 import { isPluginKey, managedPlugins, type MissingPlugin, planMissingPlugins, planPlugin, waitingFor } from './planPlugins'
 import { planUnmanage, planRemove, planUninstall } from './planRemove'
+import { planDelete } from './planDelete'
 import { planAgentGuide } from './agentGuide'
 import { planRules, planEdit, planRestore } from './planFiles'
 import { cloudRealign, inLibrary, planCloud, type CloudOp } from './planCloud'
@@ -57,7 +59,10 @@ import { isStale, execute } from './execute'
 export { targetPath, type SyncEngineOptions } from './context'
 export type { InstallItem } from './planAdopt'
 
-const OP_ORDER: Record<SyncOp, number> = { install: -1, scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: 5, rules: 0, remove: 0, edit: 5, mirror: 1, cloud: 0 }
+const OP_ORDER: Record<SyncOp, number> = { install: -1, scope: 0, adopt: 0, pull: 1, restore: 2, retire: 3, unlink: 3, replace: 4, push: 4, link: 5, repo: 5, trust: 5, user: 5, stub: 6, unmanage: 7, uninstall: -1, rules: 0, remove: 0, delete: 3, edit: 5, mirror: 1, cloud: 0 }
+
+/** La cartella di una skill esce dall'archivio per ultima, come con la fine di un mirroring: senza, i suoi collegamenti nei progetti sembrerebbero cambiati. */
+const order = (a: SyncAction): number => (a.op === 'remove' && a.itemKey.startsWith('skill:') ? OP_ORDER.unmanage : OP_ORDER[a.op])
 
 type Source = SyncLogEntry['source']
 
@@ -243,6 +248,10 @@ export class SyncEngine extends EventEmitter<{
     return this.exclusive(() => planUninstall(this.env, reqs))
   }
 
+  planDelete(inv: Inventory | null, req: DeleteRequest): Promise<SyncPlan> {
+    return this.exclusive(() => planDelete(this.env, inv, req))
+  }
+
   planRules(change: RulesChange, effect?: (before: Rule[], after: Rule[], names: string[]) => Promise<string[]>): Promise<SyncPlan> {
     return this.exclusive(() => planRules(this.env, change, effect))
   }
@@ -364,6 +373,7 @@ export class SyncEngine extends EventEmitter<{
       uninstall: tr('disinstallazione plugin', 'plugin uninstall'),
       rules: tr('regole dei suggerimenti', 'suggestion rules'),
       remove: tr('rimozione dalle app', 'removal from the apps'),
+      delete: tr('eliminazione', 'deletion'),
       install: tr('installazione di skill', 'skill installation'),
       plugin: tr('plugin su più agenti', 'plugin on several agents'),
       edit: tr('modifica dei file', 'file changes'),
@@ -385,7 +395,7 @@ export class SyncEngine extends EventEmitter<{
       // Fotografia dell'archivio prima di toccarlo.
       const localReferences = !!rec.references || [...rec.internals.values()].every(i => i.restoreReference || i.restoreHooks)
       if (!localReferences) await commitAll(c.root, tr('PolyContext: modifiche nell’archivio prima di applicare un piano', 'PolyContext: library changes before applying a plan')).catch(() => false)
-      const actions = rec.plan.actions.filter((a) => ids.has(a.id)).sort((a, b) => OP_ORDER[a.op] - OP_ORDER[b.op])
+      const actions = rec.plan.actions.filter((a) => ids.has(a.id)).sort((a, b) => order(a) - order(b))
       for (const a of actions) {
         const int = rec.internals.get(a.id) ?? {}
         const entry: SyncLogEntry = { at: new Date().toISOString(), source, op: a.op, itemKey: a.itemKey, path: a.path, ok: true, detail: a.detail }
@@ -413,8 +423,12 @@ export class SyncEngine extends EventEmitter<{
               continue
             }
           }
+          if (int.with && !ids.has(int.with)) {
+            result.skipped.push({ id: a.id, reason: tr("serve anche l'eliminazione dall'archivio: senza, il riallineamento la rimetterebbe", 'deletion from the library is needed too: without it, realignment would put it back') })
+            continue
+          }
           if (waitingFor(a, int, done)) {
-            result.skipped.push({ id: a.id, reason: cloud.length ? tr(`${a.detail}: serve prima la modifica dell'archivio`, `${a.detail}: the library change is needed first`) : tr("serve prima l'installazione del plugin", 'the plugin has to be installed first') })
+            result.skipped.push({ id: a.id, reason: cloud.length ? tr(`${a.detail}: serve prima la modifica dell'archivio`, `${a.detail}: the library change is needed first`) : rec.plan.kind === 'delete' ? tr("serve prima l'eliminazione da cui dipende, che non è riuscita o non è stata scelta", 'the deletion it depends on is needed first, and it failed or was not chosen') : tr("serve prima l'installazione del plugin", 'the plugin has to be installed first') })
             continue
           }
           if (rec.plan.targetChange && (result.failed.length || result.skipped.length)) {

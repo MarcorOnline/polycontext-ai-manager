@@ -34,7 +34,7 @@ export interface SyncEngineOptions {
    * disinstallazione o di installazione di un plugin, quindi solo su clic dell'utente. Nei test è un comando finto.
    */
   runClaude?: RunClient
-  /** Lo stesso con il Codex installato, solo per installare un plugin. */
+  /** Lo stesso con il Codex installato. */
   runCodex?: RunClient
   /**
    * Elementi di GitHub che stanno fuori dall'archivio (ignored:…, setting:…): li legge e li scrive il servizio.

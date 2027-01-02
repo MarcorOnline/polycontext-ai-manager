@@ -523,13 +523,14 @@ export async function claudeResidues(c: ScopeCtx, coveredDirs: string[], only?: 
  *   nei repo con l'eccezione "off", il nome in disabledMcpServers e in deniedMcpServers del repo;
  * - Codex: nei .codex/config.toml dei repo, la tabella che contiene solo enabled. Senza la definizione utente
  *   resterebbe un server senza comando né url.
- * Le definizioni locali diverse dall'archivio sono del progetto: restano, con un avviso.
+ * Le definizioni locali diverse dall'archivio sono del progetto: restano, con un avviso (kept).
  * repos: cartelle da controllare per Codex oltre ai repo con eccezioni (es. i progetti dell'ultima scansione).
  */
-export async function mcpRemovalEdits(c: ScopeCtx, name: string, def: McpDef | undefined, repos: string[] = []): Promise<{ edits: PlannedEdit[]; warnings: string[] }> {
+export async function mcpRemovalEdits(c: ScopeCtx, name: string, def: McpDef | undefined, repos: string[] = []): Promise<{ edits: PlannedEdit[]; warnings: string[]; kept: string[] }> {
   const key = `mcp:${name}`
   const edits: PlannedEdit[] = []
   const warnings: string[] = []
+  const kept: string[] = []
   const claudeJson = c.paths.claude.stateJson
   const projects = ((await readJsonPath(claudeJson, ['projects']).catch(() => undefined)) ?? {}) as Json
   const want = def ? canonical(toClaude(def)) : undefined
@@ -562,7 +563,7 @@ export async function mcpRemovalEdits(c: ScopeCtx, name: string, def: McpDef | u
           detail: tr(`Togli ${name} dalla voce di ${c.short(pk)} in ~/.claude.json`, `Remove ${name} from the ${c.short(pk)} entry in ~/.claude.json`)
         })
       else
-        warnings.push(
+        kept.push(
           tr(
             `${name}: resta la definizione per ${c.short(pk)} in ~/.claude.json, diversa da quella dell'archivio (è del progetto)`,
             `${name}: the definition for ${c.short(pk)} in ~/.claude.json stays, because it differs from the library one (it belongs to the project)`
@@ -604,7 +605,7 @@ export async function mcpRemovalEdits(c: ScopeCtx, name: string, def: McpDef | u
         )
       })
     } else
-      warnings.push(tr(`${name}: resta la definizione in ${c.short(file)}, che è del repo`, `${name}: the definition in ${c.short(file)} stays, because it belongs to the repo`))
+      kept.push(tr(`${name}: resta la definizione in ${c.short(file)}, che è del repo`, `${name}: the definition in ${c.short(file)} stays, because it belongs to the repo`))
   }
 
   for (const dir of offDirs) {
@@ -613,7 +614,7 @@ export async function mcpRemovalEdits(c: ScopeCtx, name: string, def: McpDef | u
     edits.push({ op: 'repo', itemKey: key, auto: false, edit: { kind: 'deny', file, name, add: false }, detail: tr(`Togli ${name} da deniedMcpServers in ${c.short(file)}`, `Remove ${name} from deniedMcpServers in ${c.short(file)}`) })
   }
 
-  if (c.orca === false) return { edits, warnings }
+  if (c.orca === false) return { edits, warnings, kept }
   // Orca non toglie i server utente di Claude dai suoi profili, che qui sono in sola lettura: il comando lo esegue l'utente.
   for (const h of c.paths.orca.claudeHomes) {
     const servers = await readJsonPath(path.join(h, '.claude.json'), ['mcpServers']).catch(() => undefined)
@@ -642,7 +643,7 @@ export async function mcpRemovalEdits(c: ScopeCtx, name: string, def: McpDef | u
   }
   if (c.paths.orca.claudeHomes.length && edits.some((e) => e.edit.kind === 'json'))
     warnings.push(tr(`${name}: le voci per progetto spariscono anche da Orca·Claude all'avvio della prossima sessione Orca`, `${name}: the per-project entries also disappear from Orca·Claude when the next Orca session starts`))
-  return { edits, warnings }
+  return { edits, warnings, kept }
 }
 
 /** Progetti in ~/.claude.json che definiscono già il server: diventano eccezioni "on" quando lo si spegne di default. */

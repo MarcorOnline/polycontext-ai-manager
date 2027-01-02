@@ -27,6 +27,7 @@ import { installerSkills } from '@shared/installers'
 import { pluginText } from '@shared/inventorySets'
 import type { Ctx } from '../App'
 import { relTime } from '../lib/model'
+import { useDelete } from './Delete'
 import { shortPath } from './InventoryView'
 import { OrcaMcp } from './OrcaMcp'
 
@@ -66,6 +67,7 @@ const OP_LABEL: Record<string, string> = {
   push: tr('aggiornamento', 'update'),
   stub: 'import',
   retire: tr('doppione rimosso', 'duplicate removed'),
+  delete: tr('eliminato', 'deleted'),
   unmanage: tr('fine gestione', 'unmanaged'),
   restore: tr('ripristino', 'restore'),
   scope: tr('interruttori', 'switches'),
@@ -92,6 +94,7 @@ const PLAN_TITLE: Record<SyncPlan['kind'], string> = {
   uninstall: tr('Disinstalla plugin', 'Uninstall plugin'),
   rules: tr('Regole dei suggerimenti', 'Suggestion rules'),
   remove: tr('Rimuovi dalle app', 'Remove from the apps'),
+  delete: tr('Elimina', 'Delete'),
   install: tr('Installa skill', 'Install skills'),
   edit: tr('Modifica file', 'Edit files'),
   plugin: tr('Plugin su ogni agente', 'Plugin on every agent')
@@ -175,8 +178,11 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
       const r = await window.api.applyPlan(plan.id, ids)
       setPlan(undefined)
       setResult(r)
+      // Un plugin disinstallato o una voce tolta fuori dall'archivio si vedono solo con una scansione.
+      if (plan.kind === 'delete') await window.api.scanNow()
       await Promise.all([reloadCands(), reloadSide()])
     })
+  const del = useDelete((prepare) => void openPlan(prepare()), busy)
 
   const sync = ctx.settings.sync
   const setSync = (patch: Partial<typeof sync>) => void ctx.saveSettings({ sync: { ...sync, ...patch } })
@@ -299,7 +305,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
             </thead>
             <tbody>
               {status.plugins?.map((p) => (
-                <tr key={p.key} className="trow">
+                <tr key={p.key} className="trow" onContextMenu={del.onContextMenu({ name: p.name, req: { key: p.key }, offer: {} })}>
                   <td>
                     <span className="tag plugin">plugin</span>
                     <span className="name">{p.name}</span>
@@ -316,11 +322,12 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                   <td className="num">
                     {p.state === 'missing' && <button className="btn small" disabled={busy} onClick={() => void openPlan(window.api.planPlugin(p.id))}>{tr('Installa…', 'Install…')}</button>}{' '}
                     <button className="btn small ghost" disabled={busy} onClick={() => void openPlan(window.api.planUnmanage([p.key]))}>{tr('Smetti di gestire…', 'Stop managing…')}</button>
+                    {del.trash({ name: p.name, req: { key: p.key }, offer: {} })}
                   </td>
                 </tr>
               ))}
               {status.items.map((i) => (
-                <tr key={i.key} className="trow">
+                <tr key={i.key} className="trow" onContextMenu={del.onContextMenu({ name: i.name, req: { key: i.key }, offer: i.kind === 'instructions' ? undefined : {} })}>
                   <td>
                     <span className={`tag ${i.kind}`}>{KIND_LABEL[i.kind]}</span>
                     <span className="name">{i.name}</span>
@@ -353,16 +360,7 @@ export function SyncView({ ctx }: { ctx: Ctx }) {
                     <button className="btn small ghost" disabled={busy} onClick={() => void openPlan(window.api.planUnmanage([i.key]))}>
                       {i.mirror ? tr('Togli dall’archivio…', 'Remove from the library…') : tr('Smetti di gestire…', 'Stop managing…')}
                     </button>
-                    {i.kind === 'mcp' && (
-                      <button
-                        className="btn small ghost"
-                        disabled={busy}
-                        title={tr("Toglie il server dall'archivio, dalle app in cui l'archivio lo scrive e dai repo, con il backup", 'Removes the server from the library, the apps the library writes it to and the repos, with a backup')}
-                        onClick={() => void openPlan(window.api.planRemove([i.key]))}
-                      >
-                        {tr('Rimuovi dalle app…', 'Remove from the apps…')}
-                      </button>
-                    )}
+                    {del.trash({ name: i.name, req: { key: i.key }, offer: i.kind === 'instructions' ? undefined : {} })}
                   </td>
                 </tr>
               ))}

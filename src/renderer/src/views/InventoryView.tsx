@@ -4,6 +4,8 @@ import { tr } from '@shared/i18n'
 import { APP_LABELS, bridgeAvailable, isMcpToolApp, isToolTarget, presentApps, TARGET_APP_NAMES, targetApp, TOOL_TARGETS, type AppId, type Entity, type Instance, type Inventory, type ItemKind, type Level, type Location } from '@shared/types'
 import type { Ctx } from '../App'
 import { useInventoryPlan } from './useInventoryPlan'
+import { deleteOffer } from '@shared/deletion'
+import { useDelete } from './Delete'
 import { activeText, claudePluginState, claudePluginStates, entityCopies, entityWeight, fmtTokens, instanceWeight, instMap, isLoaded, KIND_LABEL, locMap, mcpSchemas, mcpUseCounts, mcpUseOf, reasonText, relTime, shadowText, skillUseCounts, STATUS_LABEL, toolSearchMode, usageName } from '../lib/model'
 import { Connectors } from './ClaudeMcpStatus'
 import { AskButton } from '../copilot/AskButton'
@@ -35,6 +37,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
   const uses = useMemo(() => skillUseCounts(ctx.usage), [ctx.usage])
   const mcpUses = useMemo(() => mcpUseCounts(ctx.usage), [ctx.usage])
   const action = useInventoryPlan()
+  const del = useDelete(action.preview, action.busy)
   const { setFocus } = ctx
   useEffect(() => {
     const e = open ? inv.entities.find((x) => x.key === open) : undefined
@@ -169,10 +172,11 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
               {tr('Usi', 'Uses')}
             </th>
             <th className="num">{tr('Copie', 'Copies')}</th>
+            <th />
           </tr>
         </thead>
         <tbody>
-          {!!natives.length && !query && <tr><td colSpan={7 + apps.length}>
+          {!!natives.length && !query && <tr><td colSpan={8 + apps.length}>
             <button className="btn small ghost" aria-expanded={showNative} onClick={() => setShowNative(!showNative)}>
               {showNative ? '▾' : '▸'} {tr('Nativi', 'Native')} ({natives.length}) · {fmtTokens(total)} {tr('token', 'tokens')}
             </button>
@@ -210,9 +214,10 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
             const scope = (on: boolean, app?: 'claude' | 'codex') => action.preview(() =>
               window.api.planScope((item || app ? [app] : (['claude', 'codex'] as const).filter(a => user.some(i => locs.get(i.locationId)?.consumers.includes(a))))
                 .map(a => ({ key, value: on ? 'on' : 'off', app: a }))))
+            const d = { name: e.name, req: { key }, offer: deleteOffer(inv, e.instanceIds, !!item) }
             return (
               <Fragment key={e.key}>
-                <tr className={isOpen ? 'trow open' : 'trow'} onClick={() => setOpen(isOpen ? undefined : e.key)}>
+                <tr className={isOpen ? 'trow open' : 'trow'} onClick={() => setOpen(isOpen ? undefined : e.key)} onContextMenu={del.onContextMenu(d)}>
                   <td className="name" title={e.kind === 'instructions' ? insts.get(e.instanceIds[0])?.path : e.name}>
                     <button className="inv-name" aria-expanded={isOpen}>
                       <SetIcon icon={isOpen ? 'down' : 'next'} /><span>{e.name}</span>
@@ -300,10 +305,11 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                     {e.kind !== 'skill' && e.kind !== 'mcp' ? '' : !ctx.usage ? <span className="muted">…</span> : e.kind === 'skill' ? <UseCell u={uses.get(usageName(e.name))} /> : ctx.usage.mcp ? <UseCell u={mcpUseOf(mcpUses, e.name, e.instanceIds.map((id) => insts.get(id)?.source).find((x) => x?.startsWith('plugin:')))} /> : ''}
                   </td>
                   <td className="num">{entityCopies(e, insts).length}</td>
+                  <td className="num">{del.trash(d)}</td>
                 </tr>
                 {isOpen && (
                   <tr className="detail">
-                    <td colSpan={7 + apps.length}>
+                    <td colSpan={8 + apps.length}>
                       {item && <div className="row"><button className="pathlink" onClick={() => void window.api.reveal(item.ssotPath)}>{shortPath(item.ssotPath)}</button>
                         <button className="btn small" onClick={() => ctx.goto('sync')}>{tr('Archivio e backup', 'Library and backups')}</button></div>}
                       {exceptText && <p>{exceptText}</p>}
@@ -321,6 +327,7 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                             <th className="num">{tr('Sempre', 'Always')}</th>
                             <th className="num">{tr('Su richiesta', 'On demand')}</th>
                             <th>Hash</th>
+                            <th />
                           </tr>
                         </thead>
                         <tbody>
@@ -329,8 +336,9 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                             const l = locs.get(i.locationId)!
                             const iw = instanceWeight(i, ctx.profiles, l.consumers[0], toolSearchMode(inv, l.consumers[0], l.project, l.account) === 'off')
                             const later = i.onDemandWeight ?? mcpSchemas(i, ctx.profiles)
+                            const copy = { name: tr(`questa copia di ${i.name}`, `this copy of ${i.name}`), req: { instances: [id] }, offer: deleteOffer(inv, [id]) }
                             return (
-                              <tr key={id}>
+                              <tr key={id} onContextMenu={del.onContextMenu(copy)}>
                                 <td>
                                   {l.label}
                                   {l.readonly && <span className="tag ro">{tr('sola lettura', 'read-only')}</span>}
@@ -362,19 +370,12 @@ export function InventoryView({ ctx, inv }: { ctx: Ctx; inv: Inventory }) {
                                 <td className="num">{iw ? fmtTokens(iw.openai) : '—'}</td>
                                 <td className="num">{later && later.openai !== iw?.openai ? fmtTokens(later.openai) : '—'}</td>
                                 <td className="mono small">{i.override ? '—' : i.contentHash.slice(0, 8)}</td>
+                                <td className="num">{del.trash(copy)}</td>
                               </tr>
                             )
                           })}
                         </tbody>
                       </table>}
-                      {!locked && e.kind === 'plugin' && e.instanceIds.some((id) => insts.get(id)?.locationId.startsWith('user:claude:plugins:')) && (
-                        <div className="row">
-                          <button className="btn small ghost" disabled={action.busy} onClick={() => action.preview(() => window.api.planUninstall([{ id: e.name }]))}>
-                            {tr('Disinstalla da Claude…', 'Uninstall from Claude…')}
-                          </button>
-                          <span className="muted small">{tr("Anteprima con un'operazione per installazione. Applicandola PolyContext esegue claude plugin uninstall, dopo il backup dei file che cambia.", 'Preview with one operation per install. When applied, PolyContext runs claude plugin uninstall after backing up the files it changes.')}</span>
-                        </div>
-                      )}
                       {e.ignored ? <IgnoredReport e={e} /> : isReport(e) && (
                         <div className="row">
                           <AskButton onAsk={() => ctx.ask(askEntity(inv, e))} label={tr('Chiedi a Poly di risolvere', 'Ask Poly to fix')} />

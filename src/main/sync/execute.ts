@@ -7,6 +7,7 @@ import path from 'node:path'
 import type { ItemDefault, LinkMode, McpTargetId, SyncAction, SyncItemKind, SyncTargetId } from '@shared/types'
 import { targetApp } from '@shared/types'
 import { tr } from '@shared/i18n'
+import { maskLine } from '../console/mask'
 import { exists, expandHome, isDir, readText } from '../core/fsutil'
 import { copyItem, fingerprint, inspect, isHardlinkOf, itemHash, linkDir, linkFile, move, pointsTo, removeLink, samePath } from './fsops'
 import {
@@ -35,10 +36,10 @@ import {
 import { deniesMcp } from './claudeSettings'
 import { executeFileEdit, fileEditFp, restoreDocText, restoreDocValue } from './configEdit'
 import { excludeRef, gitLayout, projectOf, setExcluded } from './repo'
-import { claudeInstallations } from './plugins'
+import { claudeInstallations, installedPlugins } from './plugins'
 import { isActive, isUserFile, removedWhenOff, repoRulesKey, withDefault, type RepoEdit } from './scope'
 import { isMirrored, isReference, mirrorTarget } from './mirror'
-import { bothStale, executeInstall, installStale, isPluginKey } from './planPlugins'
+import { bothStale, executeInstall, installCommands, installStale, isPluginKey } from './planPlugins'
 import { mirrorLinks, projectLinks, sameInstall } from './planRemove'
 import { readSkillToggle, writeSkillToggle } from './userDefaults'
 import { BackupSession, loadManifest, MANIFEST_FILE, readBackup, type SavedMirror, type StateFile } from './store'
@@ -66,6 +67,8 @@ export async function isStale(c: Ctx, a: SyncAction, int: Internal): Promise<str
     if (!now) return tr('installed_plugins.json non è più leggibile', 'installed_plugins.json is no longer readable')
     return now.some((i) => sameInstall(i, int.uninstall!.inst)) ? undefined : tr('il plugin non è più installato in quello scope', 'the plugin is no longer installed in that scope')
   }
+  if (int.uninstallCodex)
+    return (await installedPlugins(c.paths)).some((p) => p.id === int.uninstallCodex!.id && p.codex !== undefined) ? undefined : tr('il plugin non è più installato in Codex', 'the plugin is no longer installed in Codex')
   if (int.manifestFp !== undefined && (!samePath(a.path, path.join(c.root, MANIFEST_FILE)) || await fingerprint(a.path) !== int.manifestFp))
     return tr('l’archivio è cambiato dopo l’anteprima', 'the library changed after the preview')
   if (int.edit) return (await editFp(int.edit)) !== int.editFp ? tr('il valore è cambiato dopo l’anteprima', 'the value changed after the preview') : undefined
@@ -140,8 +143,17 @@ export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal
     return
   }
   if (a.op === 'repo' || a.op === 'trust' || a.op === 'user' || (a.op === 'restore' && int.edit)) return executeEdit(int.edit!, session)
+  // «Elimina»: una voce dentro un file di configurazione, oppure una cartella o un collegamento interi.
+  if (a.op === 'delete') return int.edit ? executeEdit(int.edit, session) : session.stash(a.path)
   if (a.itemKey.startsWith('mcp:') && a.op !== 'restore') return executeMcp(env.state, c, a, int, session)
-  if (a.op === 'uninstall') return executeUninstall(env.opts, c, int.uninstall!, session)
+  if (a.op === 'uninstall') {
+    try {
+      return await (int.uninstallCodex ? executeUninstallCodex(env.opts, c, int.uninstallCodex, session) : executeUninstall(env.opts, c, int.uninstall!, session))
+    } finally {
+      // Come per l'installazione: il comando può durare, e intanto l'archivio può essere cambiato.
+      c.manifest = (await loadManifest(c.root)) ?? c.manifest
+    }
+  }
   if (a.op === 'rules') {
     if ((await inspect(a.path)).kind === 'missing') await session.keepAbsent(a.path)
     else await session.stash(a.path)
@@ -211,15 +223,16 @@ export async function execute(env: ExecEnv, c: Ctx, a: SyncAction, int: Internal
       await session.stash(a.path)
       if (int.dropSkill) forgetSkill(env.state, c, int.dropSkill)
       return
+    case 'remove': {
+      // Una skill che esce dall'archivio e dalle app. I collegamenti utente non vanno nel backup: li rifà il ripristino della cartella.
+      const { name, ssot } = ssotOf(c, a.itemKey)
+      return dropSkill(env.state, c, name, ssot, session)
+    }
     case 'unmanage': {
       const { kind, name, ssot } = ssotOf(c, a.itemKey)
       if (kind === 'skill' && (await isMirrored(c, name))) {
         // Il riferimento serve solo all'archivio: via i collegamenti e la cartella, l'originale resta al suo agente.
-        // Due destinazioni possono essere la stessa cartella: il secondo collegamento è già sparito con il primo.
-        for (const p of await mirrorLinks(c, name)) if ((await inspect(p)).kind === 'link') await removeLink(p)
-        const having = (k: 'on' | 'off') => Object.keys(c.manifest.repos).filter((r) => c.manifest.repos[r][k]?.includes(a.itemKey))
-        await session.stash(ssot, { entry: c.manifest.skills[name], on: having('on'), off: having('off') })
-        return forgetSkill(env.state, c, name)
+        return dropSkill(env.state, c, name, ssot, session)
       }
       const entry = kind === 'skill' ? c.manifest.skills[name] : c.manifest.instructions[name]
       if (kind === 'skill')
@@ -319,7 +332,7 @@ async function writeMirror(dir: string, text: string): Promise<void> {
   await fs.writeFile(path.join(dir, 'SKILL.md'), text)
 }
 
-/** Un mirroring tolto dall'archivio torna com'era: voce del manifest, eccezioni nei progetti e collegamenti a livello utente. */
+/** Una skill tolta dall'archivio (mirroring o eliminata) torna com'era: voce del manifest, eccezioni nei progetti e collegamenti a livello utente. */
 async function restoreMirror(state: StateFile, c: Ctx, name: string, saved: SavedMirror): Promise<void> {
   if (c.manifest.skills[name]) return
   const k = `skill:${name}`
@@ -352,6 +365,15 @@ async function restoreInProject(c: Ctx, name: string, p: string): Promise<void> 
   rules.on = [...(rules.on ?? []), k]
 }
 
+/** Via i collegamenti a livello utente e la cartella dell'archivio, che nel backup porta con sé la sua voce del manifest e le eccezioni. */
+async function dropSkill(state: StateFile, c: Ctx, name: string, ssot: string, session: BackupSession): Promise<void> {
+  // Due destinazioni possono essere la stessa cartella: il secondo collegamento è già sparito con il primo.
+  for (const p of await mirrorLinks(c, name)) if ((await inspect(p)).kind === 'link') await removeLink(p)
+  const having = (k: 'on' | 'off') => Object.keys(c.manifest.repos).filter((r) => c.manifest.repos[r][k]?.includes(`skill:${name}`))
+  await session.stash(ssot, { entry: c.manifest.skills[name], on: having('on'), off: having('off') })
+  forgetSkill(state, c, name)
+}
+
 /** La skill esce dall'archivio con le sue eccezioni nei progetti. */
 function forgetSkill(state: StateFile, c: Ctx, name: string): void {
   const k = `skill:${name}`
@@ -377,6 +399,20 @@ async function executeUninstall(opts: ExecEnv['opts'], c: Ctx, u: NonNullable<In
   if (!r.ok) throw new Error(tr(`claude plugin uninstall non è riuscito${out ? `: ${out}` : ''}`, `claude plugin uninstall failed${out ? `: ${out}` : ''}`))
   const left = await claudeInstallations(c.paths).catch(() => undefined)
   if (left?.some((i) => sameInstall(i, u.inst))) throw new Error(tr(`il comando è terminato ma ${u.inst.id} risulta ancora installato${out ? `: ${out}` : ''}`, `the command finished but ${u.inst.id} still shows as installed${out ? `: ${out}` : ''}`))
+}
+
+/** Codex cancella la cartella del plugin e la sua voce in config.toml: prima si copiano tutte e due. */
+async function executeUninstallCodex(opts: ExecEnv['opts'], c: Ctx, { id, dir }: NonNullable<Internal['uninstallCodex']>, session: BackupSession): Promise<void> {
+  const run = opts.runCodex
+  if (!run) throw new Error(tr('Codex non è disponibile in questa app', 'Codex is not available in this app'))
+  const file = path.join(c.paths.codex.home, 'config.toml')
+  await session.keepValue(file, 'toml', ['plugins', id], await readTomlTable(file, ['plugins', id]))
+  await session.keepFolder(dir)
+  const r = await run(installCommands('codex', id).undo, c.paths.home)
+  const out = maskLine(r.out.replace(/\s+/g, ' ').trim(), []).slice(-600)
+  if (!r.ok) throw new Error(tr(`codex plugin remove non è riuscito${out ? `: ${out}` : ''}`, `codex plugin remove failed${out ? `: ${out}` : ''}`))
+  if ((await installedPlugins(c.paths)).some((p) => p.id === id && p.codex !== undefined))
+    throw new Error(tr(`il comando è terminato ma ${id} risulta ancora installato in Codex`, `the command finished but ${id} still shows as installed in Codex`))
 }
 
 export async function backupMcpEntry(dir: string, stored?: string): Promise<Record<string, unknown> | undefined> {

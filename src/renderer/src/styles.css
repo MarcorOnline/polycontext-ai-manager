@@ -99,6 +99,12 @@ code, .mono { font-family: 'Cascadia Code', 'JetBrains Mono', Consolas, ui-monos
 .btn.ghost { background: transparent; }
 .btn.link { border: 0; background: none; color: var(--muted); text-decoration: underline; }
 .btn.small { padding: 3px 9px; font-size: 12px; }
+/* Cestino: piccolo e tenue finché non si passa sulla riga o ci si arriva da tastiera. */
+.trash { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; vertical-align: middle; opacity: .55; }
+.trash svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+tr:hover > td > .trash, .trash:focus-visible { opacity: 1; }
+.trash:hover:not(:disabled), .trash:focus-visible { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--err); opacity: 1; }
+.trash:disabled { cursor: default; opacity: .3; }
 .btn.danger { background: var(--err); border-color: var(--err); color: #fff; }
 .btn.danger:hover:not(:disabled) { border-color: var(--text); }
 input, select, textarea { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }

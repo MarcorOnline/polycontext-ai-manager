@@ -996,7 +996,7 @@ function baseTools(src: CopilotSource): CopilotTool[] {
     {
       name: 'proponi_disinstallazione',
       description:
-        "Prepara un piano per disinstallare plugin di Claude Code (solo Claude: per Codex non è possibile). Una operazione per installazione: utente, progetto condiviso (.claude/settings.json) o progetto personale (.claude/settings.local.json). Applicarlo esegue `claude plugin uninstall <id> --scope <scope> --keep-data` dopo aver copiato nel backup i file che cambia; si ripristina dalla vista Elementi → Archivio e backup. Per non caricarlo solo in un progetto o per l'utente basta spegnerlo (proponi_interruttori): proponi la disinstallazione quando il plugin non serve più.",
+        "Prepara un piano per disinstallare plugin di Claude Code (solo Claude: da Codex li toglie l'utente con il cestino in Elementi o in Agenti). Una operazione per installazione: utente, progetto condiviso (.claude/settings.json) o progetto personale (.claude/settings.local.json). Applicarlo esegue `claude plugin uninstall <id> --scope <scope> --keep-data` dopo aver copiato nel backup i file che cambia; si ripristina dalla vista Elementi → Archivio e backup. Per non caricarlo solo in un progetto o per l'utente basta spegnerlo (proponi_interruttori): proponi la disinstallazione quando il plugin non serve più.",
       input: {
         ...planFields,
         plugin: z

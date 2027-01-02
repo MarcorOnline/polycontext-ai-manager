@@ -36,7 +36,7 @@ Testo completo delle regole che valgono quando si lavora su un’area. `AGENTS.m
 
 ## Installazione e disinstallazione dei plugin
 
-- Solo tre piani avviano un processo: `planUninstall`, `planPlugin` e `planMissingPlugins`. I primi due partono sempre e solo dal clic dell'utente su Applica, dopo l'anteprima: `autoApplyBlock` li ferma, non hanno mai `mirror: true` e né watcher né riallineamento li creano. Non aggiungerne altri senza una decisione dell'utente.
+- Solo quattro piani avviano un processo: `planUninstall`, `planPlugin`, `planMissingPlugins` e `planDelete` quando elimina un plugin. Tutti tranne `planMissingPlugins` partono sempre e solo dal clic dell'utente su Applica, dopo l'anteprima: `autoApplyBlock` li ferma, non hanno mai `mirror: true` e né watcher né riallineamento li creano. Non aggiungerne altri senza una decisione dell'utente.
 - `planPlugin` (`src/main/sync/planPlugins.ts`) mette lo stesso plugin in Claude e in Codex: ognuno installa il suo dal marketplace e in archivio resta solo la voce (`plugins` in `polycontext.yaml`), senza file e senza riferimenti. Regole:
   - i comandi si costruiscono solo da `installCommands`, con l'id e la sorgente del marketplace già registrato nell'altro agente, tutti e due validati (`PLUGIN_ID`, `marketSource`). Un README o una descrizione non diventano mai un comando. Una sorgente con credenziali, o che esegue un comando per scaricare, vale come assente, e non si passa mai `-y`;
   - ciò che l'agente caricherebbe lo dice solo `pluginParts` (`src/main/scanner/pluginParts.ts`), che legge i file e segue le regole dei due client, controllate con quelli veri. Nel dubbio l'anteprima mostra qualcosa in più, mai in meno. Mostra origine, skill, hook, server MCP, altro codice (moduli, monitor, LSP, workflow, `bin/`), token e comandi interi, con i segreti mascherati e delle variabili solo il nome;
@@ -52,7 +52,18 @@ Testo completo delle regole che valgono quando si lavora su un’area. `AGENTS.m
   - un marketplace con lo stesso nome e un'altra sorgente, o che si registra con un altro nome, ferma l'installazione (`remoteMarket`);
   - backup, rilettura dell'esito e disinstallazione dopo un comando fallito sono quelli di `executeInstall`.
 - «Hai X su Claude ma non su Codex» (`src/main/rules/align.ts`) propone solo plugin accesi; «Va bene così» usa l'elenco degli ignorati (`align|<id>`). Un plugin nativo si propone solo se le sue skill sono già in mirroring.
-- Il piano di disinstallazione dei plugin (`planUninstall`, solo plugin di Claude): applicarlo esegue `claude plugin uninstall <id> --scope <scope> --keep-data`, sempre e solo su clic dell'utente su Applica, dopo aver copiato nel backup `settings.json` o `settings.local.json` dello scope e `installed_plugins.json`. I comandi arrivano al motore come `runClaude` e `runCodex` (stessi eseguibili e stesso ambiente del copilota, senza `CLAUDE_CONFIG_DIR` e `CODEX_HOME`, con un tempo massimo); nei test sono finti (`test/uninstall.test.ts`, `test/plugin-install.test.ts`), e sul PC reale si prova solo l'anteprima, per esempio con `npm run sync:dry`.
+- La disinstallazione di un plugin di Claude (`planUninstall` per il copilota, `planDelete` per il cestino): applicarla esegue `claude plugin uninstall <id> --scope <scope> --keep-data`, sempre e solo su clic dell'utente su Applica, dopo aver copiato nel backup `settings.json` o `settings.local.json` dello scope e `installed_plugins.json`. I comandi arrivano al motore come `runClaude` e `runCodex` (stessi eseguibili e stesso ambiente del copilota, senza `CLAUDE_CONFIG_DIR` e `CODEX_HOME`, con un tempo massimo); nei test sono finti (`test/uninstall.test.ts`, `test/plugin-install.test.ts`), e sul PC reale si prova solo l'anteprima, per esempio con `npm run sync:dry`.
+- Un plugin di Codex si disinstalla solo dal cestino, con `codex plugin remove <id>`: l'id passa da `PLUGIN_ID`, `config.toml` e la cartella del plugin vanno prima nel backup. Il copilota resta ai plugin di Claude.
+
+## Elimina: cestino e tasto destro
+
+`src/shared/deletion.ts`, `src/main/sync/planDelete.ts`, `src/renderer/src/views/Delete.tsx`. Il cestino e il menu del tasto destro (nativo, `ui:deleteMenu`) aprono sempre la stessa anteprima: niente si elimina senza Applica, `autoApplyBlock` ferma il piano `delete` e il copilota non ha uno strumento per crearlo.
+
+- Il modo lo sceglie solo `deleteRoute`, mai la UI: `folder` (la cartella o il collegamento va nel backup), `entry` (si toglie la voce dal file di configurazione), `library` (archivio, destinazioni ed eccezioni dei repo insieme), `plugin` (comando del client) o `blocked` con il motivo. Un caso nuovo va aggiunto lì, e nel dubbio è `blocked`.
+- Restano bloccati i file dei profili di Orca, le cartelle degli altri strumenti fuori da `TOOL_TARGETS`, `claude_desktop_config.json`, ciò che arriva da claude.ai e ciò che è incluso nel client. Una skill di plugin non si cancella da sola: si disinstalla il plugin, e la voce del menu lo nomina.
+- Da una riga che riunisce più copie si passa `{ key }`, e le copie nei progetti partono senza spunta. Da una scheda o da una copia sola si passa `{ instances }` e si tocca solo quella.
+- Le istruzioni non hanno il cestino.
+- Una vista nuova usa `useDelete` e `deleteOffer`, senza rifare i controlli.
 
 ## Copilota
 
@@ -100,7 +111,7 @@ Progetto completo in `docs/CLOUD.md`.
 - `POLYCONTEXT_E2E=1 npx vitest run test/mcp-tools-e2e.test.ts` — lo stesso con Cursor CLI e GitHub Copilot CLI veri, senza account (circa 10 secondi; un client che manca è saltato). Lanciala quando cambi `serversFile.ts` o la traduzione per Cursor e Copilot in `mcp.ts`, o quando esce una versione nuova di uno dei due. `gh` resta fuori dalla PATH della prova: la CLI di Copilot ne userebbe l'account.
 - `POLYCONTEXT_E2E=1 npx vitest run test/mcp-login-e2e.test.ts` — prova l'accesso a un server MCP con Claude Code vero, home temporanea e un server OAuth finto in locale (circa 5 secondi). Lanciala quando cambi `src/main/mcp/` o aggiorni l'Agent SDK, o quando esce una versione nuova di Claude Code.
 - `POLYCONTEXT_E2E=1 npx vitest run test/orca-mcp-e2e.test.ts` — esegue con Claude Code vero, su un profilo temporaneo, i comandi mostrati nella scheda «Server MCP in Orca» e controlla `deniedMcpServers`, le voci di progetto nei worktree e i server di `.mcp.json` rifiutati o spenti (circa 10 secondi). Orca non serve. Lanciala quando cambi `orcaMcp.ts`, `claudeMcpOff` nello scanner o quelle regole, o quando esce una versione nuova di Claude Code.
-- `POLYCONTEXT_E2E=1 npx vitest run test/plugin-install-e2e.test.ts` — confronta ciò che Poly legge da un plugin con ciò che caricano Claude Code e Codex veri, poi installa con il piano di Poly nelle due direzioni e ripristina (home temporanee, marketplace in una cartella locale, nessun account, circa 15 secondi). Lanciala quando cambi `pluginParts.ts` o `planPlugins.ts`, o quando esce una versione nuova di uno dei due client.
+- `POLYCONTEXT_E2E=1 npx vitest run test/plugin-install-e2e.test.ts` — confronta ciò che Poly legge da un plugin con ciò che caricano Claude Code e Codex veri, poi installa con il piano di Poly nelle due direzioni e ripristina, e disinstalla da tutti e due con il cestino e ripristina (home temporanee, marketplace in una cartella locale, nessun account, circa 15 secondi). Lanciala quando cambi `pluginParts.ts`, `planPlugins.ts` o `planDelete.ts`, o quando esce una versione nuova di uno dei due client.
 
 ## Variabili di sviluppo
 
