@@ -50,8 +50,11 @@ export interface Internal {
   repos?: string[]
   /** uninstall: l'installazione da togliere, i file che il comando cambia (copiati nel backup) e la cartella da cui lanciarlo. */
   uninstall?: { inst: ClaudeInstallation; files: string[]; cwd: string }
-  /** install: il plugin da installare nell'agente `to`, con l'impronta di ciò che esegue e il marketplace da registrare. from: la copia dell'altro agente. */
-  install?: { id: string; to: ScopeAppId; from?: string; hash: string; add?: { source: string; ref?: string } }
+  /**
+   * install: il plugin da installare nell'agente `to`, con l'impronta di ciò che esegue e il marketplace da registrare. from: la copia
+   * dell'altro agente. Senza hash arriva da un altro PC («I tuoi PC»): qui non c'è una copia da confrontare, e `add` è la sua sorgente.
+   */
+  install?: { id: string; to: ScopeAppId; from?: string; hash?: string; add?: { source: string; ref?: string } }
   /** adopt di un plugin: solo la voce nel manifest. */
   pluginEntry?: boolean
   /** Id dell'operazione che deve riuscire prima di questa. */

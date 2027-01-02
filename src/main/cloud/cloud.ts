@@ -3,11 +3,11 @@ import fsSync, { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  cloudKind, type CloudChange, type CloudConnectRequest, type CloudErrorCode, type CloudIncoming, type CloudItem, type CloudKey, type CloudPlugin,
+  cloudKind, type CloudChange, type CloudConnectRequest, type CloudErrorCode, type CloudIncoming, type CloudInstallRequest, type CloudItem, type CloudKey, type CloudPlugin,
   type CloudRepoChoice, type CloudSettings, type CloudSkipped, type CloudState
 } from '@shared/cloud'
 import { tr } from '@shared/i18n'
-import type { Settings, SyncNotice, SyncPlan } from '@shared/types'
+import type { Settings, SyncApplyResult, SyncNotice, SyncPlan } from '@shared/types'
 import type { Diagnostics } from '../core/diagnostics'
 import { exists, isDir } from '../core/fsutil'
 import type { IgnoredStatus, IgnoredStore } from '../core/ignored'
@@ -80,7 +80,7 @@ export interface CloudDeps {
   saveCloud: (patch: Partial<CloudSettings>) => Promise<void>
   /** Un'impostazione condivisa arrivata da un altro PC, con gli stessi effetti di una scelta nella UI. */
   writeSetting: (patch: Partial<Settings>) => Promise<void>
-  sync: Pick<SyncEngine, 'planCloud' | 'applyCloud' | 'quiet'>
+  sync: Pick<SyncEngine, 'planCloud' | 'applyCloud' | 'installPlugins' | 'quiet'>
   ignored: IgnoredStore
   /** Un'esclusione è arrivata o è stata tolta: la UI va aggiornata. */
   ignoredChanged: () => Promise<void>
@@ -446,6 +446,21 @@ export class CloudService {
     })
   }
 
+  /** Installa i plugin che qui mancano. Parte solo dal clic dell'utente, che vede origine e comandi: mai da un giro in background. */
+  async install(shown: CloudInstallRequest): Promise<{ result: SyncApplyResult; state: CloudState }> {
+    const list = await this.exclusive(async () =>
+      shown.flatMap(({ id, commands }) => {
+        const p = this.view.plugins.find((x) => x.id === id)
+        if (!p || p.apps.flatMap((a) => a.commands).join('\n') !== commands.join('\n'))
+          throw new Error(tr('L’elenco dei plugin è cambiato: controllalo e riprova.', 'The list of plugins changed: check it and try again.'))
+        return p.apps.flatMap(({ app, source, ref }) => (source ? [{ id, app, source, ...(ref ? { ref } : {}) }] : []))
+      })
+    )
+    // Fuori dalla coda: i comandi possono durare minuti.
+    const result = await this.deps.sync.installPlugins(list)
+    return { result, state: await this.act(() => undefined, false) }
+  }
+
   // ---------------- Piano ----------------
 
   plan(keys: CloudKey[]): Promise<SyncPlan> {
@@ -802,7 +817,7 @@ export class CloudService {
         if (!p || here[app] || !there[app]) return []
         // Id e sorgente sono già validati da decode: nessuno dei due può contenere spazi o caratteri della shell.
         const cmd = p.source ? installCommands(app, id, { source: p.source, ...(p.ref ? { ref: p.ref } : {}) }) : undefined
-        return [{ app, enabled: p.enabled, commands: cmd ? [cmd.market!, cmd.install].map((a) => [app, ...a.filter((x) => x !== '--json')].join(' ')) : [] }]
+        return [{ app, enabled: p.enabled, ...(p.source ? { source: p.source, ...(p.ref ? { ref: p.ref } : {}) } : {}), commands: cmd ? [cmd.market!, cmd.install].map((a) => [app, ...a.filter((x) => x !== '--json')].join(' ')) : [] }]
       })
       if (apps.length) out.push({ id, apps, ...(this.saved.dismissed.includes(item.key) ? { held: true } : {}) })
     }

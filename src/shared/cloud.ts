@@ -95,10 +95,21 @@ export interface CloudSynced {
 /** Un plugin di un altro PC che qui manca. */
 export interface CloudPlugin {
   id: string
-  apps: { app: 'claude' | 'codex'; enabled: boolean; /** Comandi pronti, li esegue l'utente. Vuoto se la sorgente non è valida. */ commands: string[] }[]
+  apps: {
+    app: 'claude' | 'codex'
+    enabled: boolean
+    /** Il marketplace, se vale anche qui: senza, il plugin non si può installare da PolyContext. */
+    source?: string
+    ref?: string
+    /** Gli stessi comandi che esegue «Installa», da mostrare e copiare. Vuoto senza sorgente. */
+    commands: string[]
+  }[]
   /** «Non su questo PC»: cloudHold(['plugin:<id>'], true). */
   held?: boolean
 }
+
+/** «Installa»: i plugin scelti con i comandi che l'utente aveva davanti. Se intanto sono cambiati non si installa niente. */
+export type CloudInstallRequest = { id: string; commands: string[] }[]
 
 export interface CloudPc {
   id: string

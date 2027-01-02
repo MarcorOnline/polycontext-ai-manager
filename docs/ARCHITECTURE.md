@@ -579,5 +579,5 @@ Dal 30/12/2026 c'è anche [Orca](https://github.com/stablyai/orca): da lì non p
 | Poly Bridge | **fatto dal 21/12/2026** (0.14.0 e successive): skill, dipendenze e hook adattati per repo tra Claude e Codex e verso OpenCode, con anteprima, conferma e backup. Vedi "Poly Bridge e riferimenti a skill distribuite" |
 | OpenCode, server MCP | **fatto il 30/12/2026**: i server MCP dell'archivio nel file utente di OpenCode, terza destinazione dopo Claude e Codex. Vedi "Server MCP" |
 | Cursor e Copilot, server MCP | **fatto il 31/12/2026**: i server MCP dell'archivio nei file utente di Cursor e di GitHub Copilot CLI. Vedi "Server MCP" |
-| I tuoi PC | **fatto il 01/01/2027** (0.34.0): copia portabile dell'archivio in un repo GitHub privato dell'utente, ripristino su un PC nuovo e allineamento fra più PC. Vedi `docs/CLOUD.md` |
+| I tuoi PC | **fatto il 01/01/2027** (0.34.0): copia portabile dell'archivio in un repo GitHub privato dell'utente, ripristino su un PC nuovo e allineamento fra più PC. Dalla 0.35.0 i plugin che mancano si installano con un clic. Vedi `docs/CLOUD.md` |
 | Prossimi passi | Antigravity solo per skill e istruzioni (vedi "Altri strumenti di coding"). `claude_desktop_config.json` resta in sola lettura: non espande le variabili d'ambiente (vedi "Limiti noti") |

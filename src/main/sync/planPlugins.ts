@@ -2,6 +2,7 @@
 // È il secondo piano che avvia un processo, dopo la disinstallazione: parte solo dall'utente che applica l'anteprima, mai da solo
 // (autoApplyBlock), mai dal watcher e mai come mirroring. I comandi si costruiscono solo dal marketplace già registrato nell'altro
 // agente e dall'id, entrambi validati (nativeSource): i testi del plugin si mostrano e basta.
+// Fa eccezione planMissingPlugins: i plugin di un altro PC, con un clic in «I tuoi PC» e senza anteprima (docs/CLOUD.md).
 import path from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { appBudget, locMap } from '@shared/budget'
@@ -10,7 +11,7 @@ import { APP_LABELS, isToolApp, type AppId, type Instance, type Inventory, type 
 import { maskLine } from '../console/mask'
 import { exists, readText } from '../core/fsutil'
 import { parseCodexToml } from '../scanner/parsers'
-import { AGENT_NAME, claudeMarkets, codexMarkets, installedEntry, nativeSource, partsHash, PLUGIN_ID, pluginContents, pluginParts, type Market, type NativeSource, type PluginParts } from '../scanner/pluginParts'
+import { AGENT_NAME, claudeMarkets, codexMarkets, installedEntry, nativeSource, partsHash, PLUGIN_ID, pluginContents, pluginParts, remoteMarket, type Market, type NativeSource, type PluginParts } from '../scanner/pluginParts'
 import { bridgedHooks } from './bridgeHooks'
 import { ctx, tilde, type Ctx, type CtxOptions, type SyncEngineOptions } from './context'
 import { fingerprint, pointsTo, samePath } from './fsops'
@@ -141,6 +142,13 @@ function lost(from: ScopeAppId, to: ScopeAppId, here: PluginParts | undefined, t
   return items.length ? tr(`In ${AGENT_NAME[from]} il plugin ha anche ${fmtList(items)}: ${AGENT_NAME[to]} non li carica.`, `In ${AGENT_NAME[from]} the plugin also has ${fmtList(items)}: ${AGENT_NAME[to]} doesn't load them.`) : undefined
 }
 
+export interface MissingPlugin {
+  id: string
+  app: ScopeAppId
+  source: string
+  ref?: string
+}
+
 type PluginEnv = PlanEnv & { opts: CtxOptions & { userData: string } }
 
 /**
@@ -209,6 +217,21 @@ export async function planPlugin(env: PluginEnv, inv: Inventory | null, id: stri
     ? tr('Ogni agente installa il plugin dal suo marketplace e se lo aggiorna da sé. Poly controlla l’installazione prima di togliere altro.', 'Each agent installs the plugin from its marketplace and updates it on its own. Poly checks the installation before removing anything else.')
     : tr('Il plugin è già installato su Claude e Codex: non si installa niente.', 'The plugin is already installed on Claude and Codex: nothing gets installed.')]
   return rec.plan
+}
+
+/**
+ * I plugin che l'utente ha su un altro PC e qui mancano («I tuoi PC»). Nessuna anteprima del contenuto, perché qui non ce n'è una copia:
+ * l'utente ha visto origine e comandi e ha premuto Installa. Id e sorgente li ha già validati `decode`, e qui si ricontrollano.
+ */
+export async function planMissingPlugins(env: PlanEnv, list: MissingPlugin[]): Promise<PlanRecord> {
+  const { claude, codex } = await env.opts.getPaths()
+  const rec = newPlan(env.plans, 'plugin')
+  for (const { id, app, source, ref } of list)
+    push(rec, {
+      id: `install:${pluginKey(id)}:${app}`, op: 'install', itemKey: pluginKey(id), path: app === 'codex' ? path.join(codex.home, 'config.toml') : path.join(claude.home, 'settings.json'), auto: false, backup: true,
+      detail: tr(`Installa ${id} in ${AGENT_NAME[app]}, da ${source}`, `Install ${id} in ${AGENT_NAME[app]}, from ${source}`)
+    }, { install: { id, to: app, add: { source, ...(ref ? { ref } : {}) } } })
+  return rec
 }
 
 /** Quello che con il plugin installato sarebbe un doppione nell'agente `to`. gate: da cosa dipende toglierlo. */
@@ -287,6 +310,10 @@ export async function bothStale(c: Ctx, id: string): Promise<string | undefined>
 /** Perché l'installazione in anteprima non vale più. */
 export async function installStale(c: Ctx, i: NonNullable<Internal['install']>): Promise<string | undefined> {
   if ((await pluginInstalls(c.paths)).get(i.id)?.[i.to]) return tr(`${AGENT_NAME[i.to]} ha già questo plugin`, `${AGENT_NAME[i.to]} already has this plugin`)
+  if (i.hash === undefined) {
+    const m = await remoteMarket(i.to, i.id, i.add!, await markets(c, i.to))
+    return typeof m === 'string' ? `${i.id}: ${m}` : undefined
+  }
   const src = await sourceNow(c, i.id, i.to, i.from)
   return typeof src === 'string' || partsHash(src.parts) !== i.hash || src.add?.source !== i.add?.source || src.add?.ref !== i.add?.ref
     ? tr('il plugin o il suo marketplace sono cambiati dopo l’anteprima', 'the plugin or its marketplace changed after the preview') : undefined
@@ -314,7 +341,14 @@ export async function executeInstall(opts: Pick<SyncEngineOptions, 'runClaude' |
   const agent = AGENT_NAME[i.to]
   const run = i.to === 'codex' ? opts.runCodex : opts.runClaude
   if (!run) throw new Error(tr(`${agent} non è disponibile in questa app`, `${agent} is not available in this app`))
-  const cmd = installCommands(i.to, i.id, i.add)
+  // Da un altro PC la sorgente è sempre indicata: il marketplace si registra solo se manca, perché un plugin di prima può averlo già portato.
+  const fromPc = i.hash === undefined
+  const source = async () => {
+    const m = await remoteMarket(i.to, i.id, i.add!, await markets(c, i.to))
+    if (typeof m === 'string') throw new Error(`${i.id}: ${m}`)
+    return m.add
+  }
+  const cmd = installCommands(i.to, i.id, fromPc ? await source() : i.add)
   const call = async (args: string[]) => {
     const r = await run(args, c.paths.home, { install: true })
     const out = maskLine(r.out.replace(/\s+/g, ' ').trim(), []).slice(-600)
@@ -323,6 +357,11 @@ export async function executeInstall(opts: Pick<SyncEngineOptions, 'runClaude' |
   await keepConfig(c, i.to, i.id, session)
   if (cmd.market) {
     await call(cmd.market)
+  }
+  if (cmd.market && fromPc) {
+    // Il nome del marketplace lo decide il repo: se è un altro, il plugin arriverebbe da una sorgente diversa da quella mostrata.
+    if (await source()) throw new Error(tr(`${i.id}: il marketplace registrato ha un altro nome, quindi non ho installato niente.`, `${i.id}: the registered marketplace has another name, so nothing was installed.`))
+  } else if (cmd.market) {
     // Ora si legge la copia che ha scaricato l'altro agente: se esegue qualcosa di diverso dall'anteprima ci si ferma qui.
     const src = await sourceNow(c, i.id, i.to, i.from)
     if (typeof src === 'string') throw new Error(tr(`Il marketplace è registrato, ma il plugin non si può installare: ${src}`, `The marketplace is registered, but the plugin can't be installed: ${src}`))
@@ -336,9 +375,9 @@ export async function executeInstall(opts: Pick<SyncEngineOptions, 'runClaude' |
   const done: PluginInstall | undefined = after.get(i.id)?.[i.to]
   if (!done) throw new Error(failed ?? tr(`il comando è terminato ma ${i.id} non risulta installato in ${agent}`, `the command finished but ${i.id} does not show as installed in ${agent}`))
   const parts = await installedParts(c, i.to, i.id, done.dir)
-  const same = !!parts && partsHash(parts) === i.hash
+  const same = fromPc || (!!parts && partsHash(parts) === i.hash)
   if (same && !failed) {
-    if (done.enabled) return
+    if (done.enabled || fromPc) return
     throw new Error(tr(`${i.id} è installato in ${agent}, ma spento: il plugin arriva così. Accendilo in ${agent} e ripeti: Poly completerà il resto.`, `${i.id} is installed in ${agent}, but off: the plugin comes that way. Turn it on in ${agent} and try again: Poly will complete the rest.`))
   }
   // Non è quello dell'anteprima, o il comando non è arrivato in fondo: si toglie, con i plugin che ha portato con sé.

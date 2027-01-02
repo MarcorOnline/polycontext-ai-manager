@@ -102,6 +102,7 @@ const api: PolyApi = {
   cloudExclude: (keys, excluded) => ipcRenderer.invoke('cloud:exclude', keys, excluded),
   cloudAllow: (key, print) => ipcRenderer.invoke('cloud:allow', key, print),
   cloudRemoveRemote: (keys) => ipcRenderer.invoke('cloud:removeRemote', keys),
+  cloudInstall: (items) => ipcRenderer.invoke('cloud:install', items),
   cloudMapRepo: (id, path) => ipcRenderer.invoke('cloud:mapRepo', id, path),
   onSettings: (cb) => on('ev:settings', cb),
   onCloud: (cb) => on('ev:cloud', cb),

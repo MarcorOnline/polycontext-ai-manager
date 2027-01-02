@@ -358,6 +358,21 @@ async function marketSource(kind: unknown, value: unknown, ref: unknown): Promis
 /** Gli indirizzi web che Claude tratta come repository: gli altri per lui sono il file di un marketplace. */
 const gitForClaude = (source: string): boolean => !/^https?:/.test(source) || /\.git$|\/_git\//.test(source) || /^https:\/\/(www\.)?(github|gitlab)\.com\//.test(source)
 
+/** Perché in `to` non si può usare quel marketplace. there: quello che lì ha già lo stesso nome. */
+function marketProblem(to: ScopeAppId, add: NonNullable<Market['add']>, key: string, there: Market | undefined): string | undefined {
+  if (there && there.key !== key) return tr(`${AGENT_NAME[to]} ha già un altro marketplace con questo nome`, `${AGENT_NAME[to]} already has another marketplace with this name`)
+  if (to === 'claude' && !there && !gitForClaude(add.source)) return tr('Claude non riconosce l’indirizzo del suo marketplace', "Claude doesn't recognize its marketplace address")
+  return undefined
+}
+
+/** Un marketplace arrivato da un altro PC: `add` se in `to` va ancora registrato, oppure perché non si può usare. */
+export async function remoteMarket(to: ScopeAppId, id: string, add: NonNullable<Market['add']>, dest: Map<string, Market>): Promise<{ add?: Market['add'] } | string> {
+  const src = await marketSource(REPO.test(add.source) ? 'github' : 'git', add.source, add.ref)
+  if (!PLUGIN_ID.test(id) || !src.add || !src.key) return tr('il suo marketplace non ha una sorgente valida', 'its marketplace has no valid source')
+  const there = dest.get(id.split('@')[1])
+  return marketProblem(to, src.add, src.key, there) ?? (there ? {} : { add: src.add })
+}
+
 export async function claudeMarkets(home: string): Promise<Map<string, Market>> {
   const out = new Map<string, Market>()
   const known = await readJson<Json>(path.join(home, 'plugins', 'known_marketplaces.json'))
@@ -448,8 +463,8 @@ export async function nativeSource(to: ScopeAppId, id: string, dir: string | und
   const here = from.get(market)
   const there = dest.get(market)
   if (!here?.add || !here.key) return tr('il suo marketplace non ha una sorgente che si possa registrare altrove', 'its marketplace has no source that can be registered elsewhere')
-  if (there && there.key !== here.key) return tr(`${agent} ha già un altro marketplace con questo nome`, `${agent} already has another marketplace with this name`)
-  if (to === 'claude' && !there && !gitForClaude(here.add.source)) return tr('Claude non riconosce l’indirizzo del suo marketplace', "Claude doesn't recognize its marketplace address")
+  const problem = marketProblem(to, here.add, here.key, there)
+  if (problem) return problem
   const base = there?.root ?? here.root
   if (!base) return tr('la copia del marketplace non si legge', "the marketplace copy can't be read")
   const entry = await marketEntry(base, to, id)

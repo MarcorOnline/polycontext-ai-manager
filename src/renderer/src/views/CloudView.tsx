@@ -706,11 +706,7 @@ function Ready({ ctx, state, act, heading }: { ctx: Ctx; state: CloudState; act:
         </section>
       )}
       {repos.length > 0 && <Projects items={repos} act={act} />}
-      {plugins.length > 0 && (
-        <Section title={tr('Plugin che qui mancano', 'Plugins missing here')} count={plugins.length} hint={tr('Li hai su un altro PC. Esegui i comandi in un terminale: PolyContext non li avvia da solo.', 'You have them on another computer. Run the commands in a terminal: PolyContext doesn’t start them on its own.')}>
-          <Rows items={plugins}>{(p) => <PluginRow key={p.id} plugin={p} act={act} />}</Rows>
-        </Section>
-      )}
+      <Plugins items={plugins} act={act} />
       {state.missingEnv.length > 0 && (
         <Section title={tr('Da completare', 'To complete')} count={state.missingEnv.length} hint={tr('I server MCP dell’archivio usano queste variabili d’ambiente, che su questo PC non ci sono. I valori non passano da GitHub: impostali qui e riavvia gli agenti.', 'The MCP servers in the library use these environment variables, which are missing on this computer. Values don’t go through GitHub: set them here and restart the agents.')}>
           <Rows items={state.missingEnv}>
@@ -872,24 +868,70 @@ function Matched({ items, act }: { items: CloudRepoMatch[]; act: Act }) {
   )
 }
 
-function PluginRow({ plugin, act }: { plugin: CloudPlugin; act: Act }) {
+const installable = (p: CloudPlugin) => p.apps.some((a) => a.source)
+
+/** Resta montato anche senza righe: l'esito dell'installazione si vede dove si è premuto. */
+function Plugins({ items, act }: { items: CloudPlugin[]; act: Act }) {
+  const [installing, setInstalling] = useState(false)
+  const [result, setResult] = useState<SyncApplyResult>()
+  if (!items.length && !result) return null
+  const ready = items.filter(installable)
+  const install = (list: CloudPlugin[]) => {
+    setResult(undefined)
+    setInstalling(true)
+    void act
+      .run(async () => {
+        const r = await window.api.cloudInstall(list.map((p) => ({ id: p.id, commands: p.apps.flatMap((a) => a.commands) })))
+        setResult(r.result)
+        void window.api.scanNow().catch(() => undefined)
+        return r.state
+      })
+      .finally(() => setInstalling(false))
+  }
+  const hint = [
+    tr('Li hai su un altro PC. Installa solo quelli che riconosci: il loro codice viene dall’origine indicata.', 'You have them on another computer. Only install the ones you recognise: their code comes from the source shown.'),
+    ...(items.some((p) => p.apps.some((a) => a.app === 'codex' && a.source)) ? [tr('In Codex gli eventuali hook partono dopo che li approvi con /hooks.', 'In Codex any hooks run after you approve them with /hooks.')] : [])
+  ].join(' ')
+  return (
+    <Section title={tr('Plugin che qui mancano', 'Plugins missing here')} count={items.length || undefined} hint={items.length ? hint : undefined}>
+      {result && <ResultNote r={result} onClose={() => setResult(undefined)} />}
+      {/* Tutte le righe: «Installa tutti» non deve comprendere plugin che non si vedono. */}
+      <Rows items={items} limit={items.length}>{(p) => <PluginRow key={p.id} plugin={p} act={act} install={() => install([p])} />}</Rows>
+      <div className="row cloud-actions">
+        {ready.length > 1 && <button className="btn primary" disabled={act.disabled} onClick={() => install(ready)}>{tr(`Installa tutti (${ready.length})`, `Install all (${ready.length})`)}</button>}
+        <span role="status" className="small cloud-soft">{installing && tr('Installazione in corso. Può volerci qualche minuto.', 'Installing. It may take a few minutes.')}</span>
+      </div>
+    </Section>
+  )
+}
+
+function PluginRow({ plugin, act, install }: { plugin: CloudPlugin; act: Act; install: () => void }) {
   return (
     <Row
       tag="plugin"
       title={plugin.id}
-      actions={<button className="btn small ghost" disabled={act.disabled} aria-label={tr(`Non su questo PC ${plugin.id}`, `Not on this computer ${plugin.id}`)} onClick={() => act.run(() => window.api.cloudHold([`plugin:${plugin.id}`], true))}>{tr('Non su questo PC', 'Not on this computer')}</button>}
+      actions={
+        <>
+          {installable(plugin) && <button className="btn small" disabled={act.disabled} aria-label={tr(`Installa ${plugin.id}`, `Install ${plugin.id}`)} onClick={install}>{tr('Installa', 'Install')}</button>}
+          <button className="btn small ghost" disabled={act.disabled} aria-label={tr(`Non su questo PC ${plugin.id}`, `Not on this computer ${plugin.id}`)} onClick={() => act.run(() => window.api.cloudHold([`plugin:${plugin.id}`], true))}>{tr('Non su questo PC', 'Not on this computer')}</button>
+        </>
+      }
     >
-      {plugin.apps.map((a) => {
-        const app = a.app === 'claude' ? 'Claude' : 'Codex'
-        return (
-          <div key={a.app} className="small">
-            <span className="cloud-soft">{app}{!a.enabled && tr(' · sull’altro PC è spento', ' · off on the other computer')}</span>
-            {a.commands.length
-              ? <Commands text={a.commands.join('\n')} label={tr(`Copia i comandi di ${plugin.id} per ${app}`, `Copy the commands of ${plugin.id} for ${app}`)} />
-              : <div className="cloud-soft">{tr('Non riconosco da dove si installa: cercalo nel marketplace di quell’agente.', 'Its source isn’t recognised: look for it in that agent’s marketplace.')}</div>}
-          </div>
-        )
-      })}
+      {plugin.apps.map((a) => (
+        <div key={a.app} className="small cloud-soft">
+          {[
+            a.app === 'claude' ? 'Claude' : 'Codex',
+            a.source ? tr(`da ${a.source}`, `from ${a.source}`) + (a.ref ? ` (${a.ref})` : '') : tr('non riconosco da dove si installa: cercalo nel marketplace di quell’agente', 'its source isn’t recognised: look for it in that agent’s marketplace'),
+            !a.enabled && tr('sull’altro PC è spento', 'off on the other computer')
+          ].filter(Boolean).join(' · ')}
+        </div>
+      ))}
+      {installable(plugin) && (
+        <details className="small cloud-soft">
+          <summary>{tr('Comandi', 'Commands')}</summary>
+          <Commands text={plugin.apps.flatMap((a) => a.commands).join('\n')} label={tr(`Copia i comandi di ${plugin.id}`, `Copy the commands of ${plugin.id}`)} />
+        </details>
+      )}
     </Row>
   )
 }

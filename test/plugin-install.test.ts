@@ -689,3 +689,44 @@ describe('Dal mirroring al plugin', () => {
     await expect(engine.planPlugin(await inventory(), 'team@synced')).rejects.toThrow()
   })
 })
+
+describe('Da un altro PC', () => {
+  const missing = (name: string, source = REPO) => ({ id: `${name}@acme`, app: 'codex' as const, source })
+  beforeEach(async () => {
+    remote = path.join(home, 'remoto')
+    await plugin(remote, 'solo', { hook: 'node a.js' })
+    await plugin(remote, 'duo', { codex: true })
+    await fs.mkdir(X(), { recursive: true })
+    await fs.writeFile(X('config.toml'), 'model = "x"\n')
+  })
+
+  it('registra il marketplace una volta sola, e il ripristino toglie tutto', async () => {
+    const r = await engine.installPlugins([missing('solo'), missing('duo')])
+    expect([r.applied, r.failed, r.skipped]).toEqual([2, [], []])
+    expect(calls).toEqual([`codex plugin marketplace add ${REPO} --json`, 'codex plugin add solo@acme --json', 'codex plugin add duo@acme --json'])
+    const plan = await engine.planRestore(r.backupId!)
+    expect((await engine.apply(plan.id, ids(plan))).failed).toEqual([])
+    expect(await toml()).toMatchObject({ model: 'x' })
+    expect(Object.keys((await toml()).plugins ?? {})).toEqual([])
+  })
+
+  it('un marketplace con lo stesso nome e un’altra sorgente ferma tutto', async () => {
+    await fs.appendFile(X('config.toml'), '[marketplaces.acme]\nsource_type = "git"\nsource = "https://github.com/altri/plugins.git"\n')
+    expect((await engine.installPlugins([missing('solo')])).skipped[0].reason).toContain('un altro marketplace')
+    expect(calls).toEqual([])
+  })
+
+  it('se il repo registra un marketplace con un altro nome non installa', async () => {
+    const r = await engine.installPlugins([{ id: 'solo@altronome', app: 'codex', source: REPO }])
+    expect(r.failed[0].error).toContain('ha un altro nome')
+    expect(calls).toEqual([`codex plugin marketplace add ${REPO} --json`])
+  })
+
+  it('un comando fallito a metà si annulla, e si può riprovare', async () => {
+    mode = 'late'
+    expect((await engine.installPlugins([missing('solo')])).failed[0].error).toContain('tempo scaduto')
+    expect((await toml()).plugins).toBeUndefined()
+    mode = 'ok'
+    expect((await engine.installPlugins([missing('solo')])).applied).toBe(1)
+  })
+})

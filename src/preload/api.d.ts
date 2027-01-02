@@ -38,7 +38,7 @@ import type {
 } from '../shared/types'
 import type { ClaudeMcpReport } from '../shared/claudeMcp'
 import type { ConsoleRun } from '../shared/console'
-import type { CloudConnectRequest, CloudState } from '../shared/cloud'
+import type { CloudConnectRequest, CloudInstallRequest, CloudState } from '../shared/cloud'
 
 /** API esposta al renderer come `window.api`. Unica dichiarazione: preload e renderer la condividono. */
 export interface PolyApi {
@@ -195,6 +195,8 @@ export interface PolyApi {
   cloudAllow(key: string, print: string): Promise<CloudState>
   /** Toglie da GitHub elementi che restano solo qui. La cronologia del repo li conserva. */
   cloudRemoveRemote(keys: string[]): Promise<CloudState>
+  /** Installa i plugin di CloudState.plugins che l'utente ha scelto: avvia `claude` e `codex`, senza altre conferme. */
+  cloudInstall(items: CloudInstallRequest): Promise<{ result: SyncApplyResult; state: CloudState }>
   /** La cartella di un progetto su questo PC; null toglie la scelta. */
   cloudMapRepo(id: string, path: string | null): Promise<CloudState>
   /** Impostazioni cambiate senza passare da questa finestra (arrivate da un altro PC). */

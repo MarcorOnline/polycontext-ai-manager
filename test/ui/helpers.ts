@@ -5,7 +5,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, vi, type Mock } from 'vitest'
 import type { PolyApi } from '../../src/preload/api'
-import type { CopilotEvent, CopilotState, SyncPlan } from '../../src/shared/types'
+import type { CopilotEvent, CopilotState, SyncApplyResult, SyncPlan } from '../../src/shared/types'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -233,6 +233,7 @@ export function fakeApi() {
     cloudAllow: cloud(),
     cloudRemoveRemote: cloud(),
     cloudMapRepo: cloud(),
+    cloudInstall: vi.fn(async () => ({ result: { applied: 1, skipped: [], failed: [], committed: false } as SyncApplyResult, state: await cloud()() })),
     onSettings: vi.fn(off),
     onCloud: vi.fn(off),
     onSyncStatus: vi.fn(off),

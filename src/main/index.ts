@@ -476,6 +476,10 @@ function registerIpc(): void {
   cloud('exclude', (keys, on) => service.cloud.exclude(strings(keys), on === true))
   cloud('allow', (key, print) => service.cloud.allow(String(key), String(print)))
   cloud('removeRemote', (keys) => service.cloud.removeRemote(strings(keys)))
+  cloud('install', (items) => {
+    const list = (Array.isArray(items) ? items : []) as ({ id?: unknown; commands?: unknown } | null)[]
+    return service.cloud.install(list.map((x) => ({ id: String(x?.id ?? ''), commands: strings(x?.commands) })))
+  })
   cloud('mapRepo', (id, dir) => service.cloud.mapRepo(String(id), typeof dir === 'string' ? dir : null))
   ipcMain.handle('sync:log', () => service.sync.getLog(200))
   ipcMain.handle('sync:backups', () => service.sync.getBackups())
