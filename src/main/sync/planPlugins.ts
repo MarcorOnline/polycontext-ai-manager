@@ -1,5 +1,5 @@
 // Plugin nativi: lo stesso plugin installato da ogni agente dal suo marketplace. In archivio resta solo la voce (Manifest.plugins).
-// È il secondo piano che avvia un processo, dopo la disinstallazione: parte solo dall'utente che applica l'anteprima, mai da solo
+// Come la disinstallazione, è un piano che avvia un processo: parte solo dall'utente che applica l'anteprima, mai da solo
 // (autoApplyBlock), mai dal watcher e mai come mirroring. I comandi si costruiscono solo dal marketplace già registrato nell'altro
 // agente e dall'id, entrambi validati (nativeSource): i testi del plugin si mostrano e basta.
 // Fa eccezione planMissingPlugins: i plugin di un altro PC, con un clic in «I tuoi PC» e senza anteprima (docs/CLOUD.md).
@@ -292,11 +292,13 @@ async function replaced(c: Ctx, rec: PlanRecord, inv: Inventory, id: string, to:
   }
 }
 
-export function planUnmanagePlugin(c: Ctx, rec: PlanRecord, id: string): void {
+/** gate: l'operazione che lo disinstalla da un agente, da cui dipende questa. */
+export function planUnmanagePlugin(c: Ctx, rec: PlanRecord, id: string, gate?: Gate, optional = false): void {
   if (!c.manifest.plugins?.[id]) return
   const name = id.split('@')[0]
-  push(rec, { op: 'unmanage', itemKey: pluginKey(id), path: path.join(c.root, MANIFEST_FILE), auto: false, backup: false,
-    detail: tr(`Togli ${name} dall'archivio: il plugin resta installato dov'è`, `Remove ${name} from the library: the plugin stays installed where it is`) })
+  push(rec, { op: 'unmanage', itemKey: pluginKey(id), path: path.join(c.root, MANIFEST_FILE), auto: false, backup: false, ...(optional ? { optional } : {}),
+    detail: gate ? tr(`Togli ${name} dall'archivio: non è più voluto su ogni agente`, `Remove ${name} from the library: it is no longer wanted on every agent`)
+      : tr(`Togli ${name} dall'archivio: il plugin resta installato dov'è`, `Remove ${name} from the library: the plugin stays installed where it is`) }, gate)
 }
 
 // ---------------- Esecuzione ----------------

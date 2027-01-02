@@ -19,8 +19,11 @@ export function actionVerb(a: SyncAction): string {
     case 'stub':
       return tr('Importa', 'Import')
     case 'retire':
-    case 'remove':
       return tr('Rimuovi', 'Remove')
+    case 'remove':
+      return a.itemKey.startsWith('skill:') ? tr('Elimina', 'Delete') : tr('Rimuovi', 'Remove')
+    case 'delete':
+      return tr('Elimina', 'Delete')
     case 'unlink':
       return tr('Scollega', 'Unlink')
     case 'unmanage':

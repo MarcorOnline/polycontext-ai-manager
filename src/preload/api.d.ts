@@ -34,7 +34,7 @@ import type {
   ScoutTools,
   SyncStatus,
   TargetAppId,
-  UninstallRequest
+  DeleteRequest
 } from '../shared/types'
 import type { ClaudeMcpReport } from '../shared/claudeMcp'
 import type { ConsoleRun } from '../shared/console'
@@ -159,11 +159,11 @@ export interface PolyApi {
   /** Un plugin di Claude o di Codex (id del plugin) da installare anche nell'altro agente. */
   planPlugin(id: string): Promise<SyncPlan>
   planUnmanage(keys: string[]): Promise<SyncPlan>
-  /** Server MCP dell'archivio da togliere da tutte le app (voci utente, voci per progetto, eccezioni nei repo). */
-  planRemove(keys: string[]): Promise<SyncPlan>
+  /** «Elimina»: una skill, un plugin o un server MCP, ovunque (key) o solo le copie scelte. Applicarlo può avviare `claude plugin uninstall` o `codex plugin remove`. */
+  planDelete(req: DeleteRequest): Promise<SyncPlan>
+  /** Il menu del tasto destro con la sola voce «Elimina». Vero se l'utente la sceglie. */
+  deleteMenu(label: string, enabled: boolean): Promise<boolean>
   planRestore(backupId: string): Promise<SyncPlan>
-  /** Disinstallazione di plugin di Claude: applicarla avvia `claude plugin uninstall`, solo con il clic su Applica. */
-  planUninstall(reqs: UninstallRequest[]): Promise<SyncPlan>
   /** Interruttori (M3): default di un elemento o eccezione di un repo. Anteprima come gli altri piani. */
   planScope(changes: ScopeChange[]): Promise<SyncPlan>
   /** Stato degli interruttori di un progetto (elementi gestiti, per app). */

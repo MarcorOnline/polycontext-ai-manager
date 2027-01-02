@@ -228,6 +228,10 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
       await wait(200)
       await selectOption('.inv-tools > select', 'skill')
       await wait(200)
+      // Il cestino di una scheda si vede al passaggio o da tastiera.
+      await win.webContents.executeJavaScript(`document.querySelector('.inv-agent .inv-item > .trash')?.focus({ focusVisible: true })`)
+      await wait(150)
+      await shot('02e-cestino')
       // Solo quelli che si spostano: il rilascio apre l'anteprima. Il mirroring partirebbe subito, qui se ne vede solo il riquadro.
       if (await click('.inv-package[data-route=mirror]', '')) {
         await wait(250)
@@ -337,7 +341,7 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   await win.webContents.executeJavaScript(`document.querySelector('tr.trow')?.click()`)
   await wait(400)
   await shot('07-inventario-dettaglio')
-  // Plugin di Claude: dettaglio e anteprima della disinstallazione (solo anteprima: si chiude con Annulla, nessun processo).
+  // Un plugin: dettaglio e anteprima del cestino (solo anteprima: si chiude con Annulla, nessun processo).
   const kindFilter = (v: string) =>
     win.webContents.executeJavaScript(
       `(() => { const s = document.querySelector('.filters select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, ${JSON.stringify(v)}); s.dispatchEvent(new Event('change', { bubbles: true })) })()`
@@ -347,7 +351,7 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
   await win.webContents.executeJavaScript(`document.querySelector('tr.trow.open')?.click(); document.querySelector('tr.trow')?.click()`)
   await wait(400)
   await shot('07b-inventario-plugin')
-  if (await click('.btn', tr('Disinstalla da Claude', 'Uninstall from Claude'))) {
+  if (await click('tr.trow.open .trash', '')) {
     await wait(1000)
     await shot('07c-inventario-disinstalla-anteprima')
     await click('.modal .btn', tr('Annulla', 'Cancel'))
@@ -425,9 +429,9 @@ export async function runSnapshot(win: BrowserWindow, dir: string, scan: () => P
     await click('.modal .btn', tr('Annulla', 'Cancel'))
     await wait(300)
   }
-  // Server MCP dell'archivio: anteprima della rimozione dalle app, chiusa con Annulla (nessun piano applicato).
+  // Server MCP dell'archivio: anteprima del cestino, chiusa con Annulla (nessun piano applicato).
   await click('.managed-details summary', '')
-  if (await click('.btn', tr('Rimuovi dalle app', 'Remove from the apps'))) {
+  if (await click('.managed-details tr:has(.tag.mcp) .trash', '')) {
     await wait(1200)
     await shot('18c-sync-rimozione-anteprima')
     await click('.modal .btn', tr('Annulla', 'Cancel'))

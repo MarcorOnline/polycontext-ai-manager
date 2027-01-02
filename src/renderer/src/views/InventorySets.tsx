@@ -1,7 +1,9 @@
 import { NativeAction } from './NativeAction'
+import { useDelete, type Deletable } from './Delete'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { tr } from '@shared/i18n'
 import { APP_LABELS, bridgeAvailable, BRIDGE_ROUTES, isMcpToolApp, presentApps, type BridgeTarget, type SyncStatus, type AppId, type Inventory, type ProjectInfo, type SyncPlan } from '@shared/types'
+import { deleteOffer } from '@shared/deletion'
 import { installedFrom, inventorySets, pluginOf, syncedWarnings, techniqueText, type Package } from '@shared/inventorySets'
 import { AskButton } from '../copilot/AskButton'
 import { askDoubleLoaded } from '../copilot/prompts'
@@ -22,6 +24,7 @@ const paths = {
   mirror: 'M12 3v3M12 10v4M12 18v3M8 6v12H3ZM16 6v12h5Z',
   drag: 'M9 5h.2M9 12h.2M9 19h.2M15 5h.2M15 12h.2M15 19h.2',
   warning: 'M12 3 2 21h20ZM12 10v4m0 3v.2',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6',
   prev: 'M15 5l-7 7 7 7',
   next: 'M9 5l7 7-7 7',
   lock: 'M5 10h14v11H5ZM8 10V7a4 4 0 1 1 8 0v3',
@@ -271,6 +274,14 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
   /** Collegamenti di Poly Bridge a questa skill nel progetto scelto, uno per destinazione. */
   const bridged = (p: Package) => routes.filter(t => isReference(p) && inv.instances.some(i => i.referenceTo === p.key.slice(10) && !i.mirror &&
     inv.locations.some(l => l.id === i.locationId && l.project === repo && l.consumers[0] === t)))
+  const del = useDelete(preview, busy || !!status?.busy)
+  /** Dalla scheda dell'archivio si elimina ovunque, da quella di un agente solo ciò che carica lui. Un collegamento di Poly Bridge si scollega. */
+  const deletable = (p: Package): Deletable => {
+    const key = p.kind === 'instructions' || isReference(p) ? undefined : p.managed?.key ?? p.plugin?.key
+    const ids = [...new Set(p.entries.map(e => e.inst.id))]
+    return key ? { name: p.name, req: { key }, offer: deleteOffer(inv, [], true) }
+      : { name: p.name, req: { instances: ids }, offer: p.managed || isReference(p) ? undefined : deleteOffer(inv, ids) }
+  }
   const { setFocus } = ctx
   useEffect(() => {
     setFocus([repo ?? tr('Nuovo progetto', 'New project'), selected?.name].filter(Boolean).join(' · '))
@@ -318,7 +329,8 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
     const state = !p.managed && !p.plugin && !linked ? undefined : focus
       ? enabled ? tr('Attivo', 'Active') : viaOrca ? tr('Tramite Orca', 'Via Orca') : tr('Non attivo', 'Inactive')
       : count ? tr(`${count} ${count === 1 ? 'agente' : 'agenti'}`, `${count} ${count === 1 ? 'agent' : 'agents'}`) : tr('Inattivo', 'Inactive')
-    return <button key={p.key} type="button" className={'inv-package ' + look} data-route={canAdopt(p) ? p.route ?? 'move' : undefined} draggable={canAdopt(p)}
+    const d = deletable(p)
+    return <div key={p.key} className="inv-item" onContextMenu={del.onContextMenu(d)}><button type="button" className={'inv-package ' + look} data-route={canAdopt(p) ? p.route ?? 'move' : undefined} draggable={canAdopt(p)}
       aria-label={[KIND_LABEL[p.kind], p.name, origin, scope, state, names, p.reason].filter(Boolean).join(' · ')}
       title={[p.name, origin, names, mirror?.problem, p.reason ?? hint, description].filter(Boolean).join('\n')}
       aria-pressed={p === selected}
@@ -337,7 +349,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
       {issue && <i title={tr('Da verificare', 'Review needed')}><SetIcon icon="warning" /></i>}
       {p.managed || p.plugin || linked ? <small className={enabled === false && !viaOrca ? 'inv-inactive' : undefined}>{state}</small>
         : ['claude', 'codex'].includes(p.entries[0].app) && <SetIcon icon={p.reason ? 'lock' : p.route === 'mirror' ? 'mirror' : p.route === 'install' ? 'plugin' : 'drag'} />}
-    </button>
+    </button>{del.trash(d)}</div>
   }
   return <section className="inv-sets">
     <div className="inv-tools">
@@ -458,6 +470,7 @@ export function InventorySets({ inv, ctx, busy, preview, repo, setRepo }: Props)
           </>}
           {repo && bridged(selected).map(t => <button key={t} className="btn small" disabled={busy || status.busy}
             onClick={() => preview(() => window.api.planReferences(repo, true, t, [selected.name], [selected.key.slice(10)]))}>{tr('Scollega…', 'Unlink…')} {BRIDGE_ROUTES[t]}</button>)}
+          {del.action(deletable(selected))}
           <button className="btn small" aria-label={tr('Chiudi', 'Close')} onClick={() => setActive(undefined)}><SetIcon icon="close" /></button>
         </div>
         {!selected.plugin && <NativeAction ctx={ctx} entity={inv.entities.find(e => e.instanceIds.includes(selected.entries[0]?.inst.id))} />}

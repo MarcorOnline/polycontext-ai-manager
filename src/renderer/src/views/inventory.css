@@ -40,6 +40,9 @@
 .inv-table .name { min-width: 175px; background-color: var(--panel); z-index: 0; }
 .inv-table .name, .inv-table > thead th:first-child { position: sticky; left: 0; border-right: 1px solid var(--line); }
 .inv-table > thead th:first-child { z-index: 2; }
+/* Il cestino resta in vista quando la tabella scorre di lato. */
+.inv-table > thead th:last-child, .inv-table > tbody > .trow > td:last-child { position: sticky; right: 0; padding-inline: 4px; }
+:where(.inv-table > tbody > .trow > td:last-child) { background-color: var(--panel); }
 .inv-name { max-width: clamp(180px, 23cqw, 440px); text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .inv-origin { min-width: 128px; max-width: 240px; overflow-wrap: anywhere; }
 .inv-origin .tag { margin: 0 6px 0 0; font-weight: 500; }
@@ -240,6 +243,12 @@ button.dist-dot:hover, .default-switch:hover { background: color-mix(in srgb, va
   color: var(--text);
   text-align: left;
 }
+.inv-item { position: relative; display: grid; min-width: 0; }
+/* Nelle schede il cestino copre l'icona a destra, solo al passaggio o da tastiera; senza un mouse è sempre in vista. */
+.inv-item > .trash { position: absolute; right: 4px; top: 50%; translate: 0 -50%; background: var(--panel); opacity: 0; }
+.inv-item:hover > .trash, .inv-item > .trash:focus-visible, .inv-package:focus-visible + .trash { opacity: 1; }
+.inv-item > .trash:hover:not(:disabled), .inv-item > .trash:focus-visible { background: color-mix(in srgb, var(--err) 14%, var(--panel)); }
+@media (hover: none) { .inv-item > .trash { opacity: 1; } }
 .inv-package span { flex: 1; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .inv-package span:has(small) { -webkit-line-clamp: 3; }
 .inv-package span.match { display: block; }
