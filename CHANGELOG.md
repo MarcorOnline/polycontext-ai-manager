@@ -2,6 +2,20 @@
 
 What changes for people using PolyContext, newest first. Cosa cambia per chi usa PolyContext, dalla versione più recente.
 
+## 0.35.0
+
+### English
+
+- **Plugins from your other computers install with one click.** In **Your computers**, every plugin missing on this PC has an **Install** button, and **Install all** adds them together. No more copying commands into a terminal, though they are still there under **Commands**.
+- Each plugin shows the source it comes from: install only what you recognize. Nothing installs by itself, every installation has a backup, and a command that fails halfway is undone. If a marketplace with the same name but another source is already registered, PolyContext stops and tells you.
+- **Your computers** is now in the second part of the sidebar, with Probe and Skill evaluator.
+
+### Italiano
+
+- **I plugin degli altri tuoi PC si installano con un clic.** In **I tuoi PC** ogni plugin che qui manca ha il pulsante **Installa**, e **Installa tutti** li aggiunge insieme. Non serve più copiare i comandi in un terminale: se li vuoi, sono sotto **Comandi**.
+- Ogni plugin mostra l’origine da cui arriva: installa solo quelli che riconosci. Niente si installa da solo, ogni installazione ha un backup e un comando fallito a metà viene annullato. Se c’è già un marketplace con lo stesso nome ma un’altra origine, PolyContext si ferma e te lo dice.
+- **I tuoi PC** ora sta nella seconda parte della barra laterale, con Sonda e Valutatore di skill.
+
 ## 0.34.0
 
 ### English

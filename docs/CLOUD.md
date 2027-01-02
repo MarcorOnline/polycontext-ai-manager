@@ -72,7 +72,7 @@ Tutto il resto aspetta un clic. Ogni applicazione automatica ha una notifica e u
 
 ### Plugin
 
-Un plugin installato su un altro PC si elenca con i comandi pronti, che esegue l'utente. PolyContext non li avvia: prima dell'installazione nessuna copia locale permette di mostrare cosa contiene, quindi non varrebbero le garanzie di `planPlugin`. Installato in un agente, per l'altro c'è già `planPlugin`. Acceso o spento è una scelta di ogni PC: si conserva su GitHub ma non si propone. Id e marketplace passano da `PLUGIN_ID` e `marketSource`, altrimenti il comando non si mostra.
+Un plugin installato su un altro PC si elenca con origine e comandi. **Installa** (o **Installa tutti**) li esegue con un clic, senza anteprima: `cloud.install` → `installPlugins` → `planMissingPlugins`. Prima dell'installazione nessuna copia locale permette di mostrare cosa contiene, quindi le garanzie sul contenuto di `planPlugin` qui non valgono, e chi entra nell'account GitHub può proporre un plugin: per questo l'origine è sempre in vista e non si installa mai da solo. I limiti sono in `docs/REGOLE.md` › Installazione e disinstallazione dei plugin. Installato in un agente, per l'altro c'è già `planPlugin`. Acceso o spento è una scelta di ogni PC: si conserva su GitHub ma non si propone. Id e marketplace passano da `PLUGIN_ID` e `marketSource`, altrimenti il comando non si mostra.
 
 Gli interruttori personali dei plugin nei progetti (`.claude/settings.local.json`) viaggiano come `scope:`. Quelli nei file versionati arrivano già con il repo.
 

@@ -48,7 +48,7 @@ import { planShare, planAdopt, planInstall, type InstallItem } from './planAdopt
 import { buildRealign } from './planRealign'
 import { mirrorItem, readMirrors, suspendedMirrors, type Mirror } from './mirror'
 import { planTarget, planScope } from './planScope'
-import { isPluginKey, managedPlugins, planPlugin, waitingFor } from './planPlugins'
+import { isPluginKey, managedPlugins, type MissingPlugin, planMissingPlugins, planPlugin, waitingFor } from './planPlugins'
 import { planUnmanage, planRemove, planUninstall } from './planRemove'
 import { planAgentGuide } from './agentGuide'
 import { planRules, planEdit, planRestore } from './planFiles'
@@ -290,6 +290,15 @@ export class SyncEngine extends EventEmitter<{
       const res = await this.applyRecord(rec, new Set(actionIds), 'utente')
       await this.restartWatcher()
       return res
+    })
+  }
+
+  /** I plugin di un altro PC, installati dal clic dell'utente in «I tuoi PC»: il piano nasce e si applica qui, nessun altro lo può riusare. */
+  installPlugins(list: MissingPlugin[]): Promise<SyncApplyResult> {
+    return this.exclusive(async () => {
+      const rec = await planMissingPlugins(this.env, list)
+      this.plans.delete(rec.plan.id)
+      return this.applyRecord(rec, new Set(rec.plan.actions.map((a) => a.id)), 'utente')
     })
   }
 

@@ -49,8 +49,8 @@ const HINTS: Partial<Record<keyof typeof LABELS, string>> = {
   cloud: tr('Il tuo archivio su GitHub: backup e stesse skill su ogni PC', 'Your library on GitHub: a backup, and the same skills on every computer'),
   probe: tr('Avvia agenti e server MCP per leggere quali skill sono disponibili e quanto pesano gli strumenti', 'Starts agents and MCP servers to read which skills are available and how much the tools weigh')
 }
-/** Viste su agenti, progetti e PC; sotto, gli strumenti. */
-const VIEWS = ['agents', 'inventory', 'projects', 'cloud'] as const
+/** Viste su agenti e progetti; sotto, gli strumenti. */
+const VIEWS = ['agents', 'inventory', 'projects'] as const
 
 type Toast = SyncNotice & { tab?: Tab; filter?: string }
 
@@ -269,6 +269,7 @@ export function App() {
             <ProbeButton probes={probes} pending={pending} onRun={(p) => void probeAll(p)} />
           </div>
           {nav('scout')}
+          {nav('cloud')}
         </div>
         <div className="side-foot">
           {nav('settings')}

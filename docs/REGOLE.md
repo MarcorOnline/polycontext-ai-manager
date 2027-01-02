@@ -36,7 +36,7 @@ Testo completo delle regole che valgono quando si lavora su un’area. `AGENTS.m
 
 ## Installazione e disinstallazione dei plugin
 
-- Solo due piani avviano un processo: `planUninstall` e `planPlugin`. Partono sempre e solo dal clic dell'utente su Applica, dopo l'anteprima: `autoApplyBlock` li ferma, non hanno mai `mirror: true` e né watcher né riallineamento li creano. Non aggiungerne altri senza una decisione dell'utente.
+- Solo tre piani avviano un processo: `planUninstall`, `planPlugin` e `planMissingPlugins`. I primi due partono sempre e solo dal clic dell'utente su Applica, dopo l'anteprima: `autoApplyBlock` li ferma, non hanno mai `mirror: true` e né watcher né riallineamento li creano. Non aggiungerne altri senza una decisione dell'utente.
 - `planPlugin` (`src/main/sync/planPlugins.ts`) mette lo stesso plugin in Claude e in Codex: ognuno installa il suo dal marketplace e in archivio resta solo la voce (`plugins` in `polycontext.yaml`), senza file e senza riferimenti. Regole:
   - i comandi si costruiscono solo da `installCommands`, con l'id e la sorgente del marketplace già registrato nell'altro agente, tutti e due validati (`PLUGIN_ID`, `marketSource`). Un README o una descrizione non diventano mai un comando. Una sorgente con credenziali, o che esegue un comando per scaricare, vale come assente, e non si passa mai `-y`;
   - ciò che l'agente caricherebbe lo dice solo `pluginParts` (`src/main/scanner/pluginParts.ts`), che legge i file e segue le regole dei due client, controllate con quelli veri. Nel dubbio l'anteprima mostra qualcosa in più, mai in meno. Mostra origine, skill, hook, server MCP, altro codice (moduli, monitor, LSP, workflow, `bin/`), token e comandi interi, con i segreti mascherati e delle variabili solo il nome;
@@ -46,6 +46,11 @@ Testo completo delle regole che valgono quando si lavora su un’area. `AGENTS.m
   - `polycontext.yaml` si rilegge dopo il comando, che può durare minuti: le modifiche fatte intanto dall'utente non si perdono. Il ripristino toglie anche la voce in archivio, ma lascia un marketplace che ormai serve ad altri plugin;
   - le copie nei progetti, o lette da altri strumenti, partono senza spunta (`optional`);
   - gli hook in Codex li approva l'utente con `/hooks`: Poly lo dice e non scrive `trusted_hash`. Le impostazioni che un agente ha per il plugin non contano come differenza e non si propagano. «Smetti di gestire» toglie la voce e non disinstalla.
+- `planMissingPlugins` installa i plugin che l'utente ha su un altro PC, con **Installa** in «I tuoi PC» (deciso da Marco il 02/01/2027: un clic, senza anteprima né copia e incolla). Il contenuto non si può mostrare, perché qui non ce n'è una copia, quindi valgono questi limiti:
+  - la riga mostra sempre origine e comandi, e «Installa tutti» comprende solo plugin con la riga in vista. `cloud.install` riceve i comandi mostrati e si ferma se sono cambiati;
+  - il piano nasce e si applica in `installPlugins`, senza un id da riusare: mai dal copilota, dal watcher o da un giro in background di `CloudService`;
+  - un marketplace con lo stesso nome e un'altra sorgente, o che si registra con un altro nome, ferma l'installazione (`remoteMarket`);
+  - backup, rilettura dell'esito e disinstallazione dopo un comando fallito sono quelli di `executeInstall`.
 - «Hai X su Claude ma non su Codex» (`src/main/rules/align.ts`) propone solo plugin accesi; «Va bene così» usa l'elenco degli ignorati (`align|<id>`). Un plugin nativo si propone solo se le sue skill sono già in mirroring.
 - Il piano di disinstallazione dei plugin (`planUninstall`, solo plugin di Claude): applicarlo esegue `claude plugin uninstall <id> --scope <scope> --keep-data`, sempre e solo su clic dell'utente su Applica, dopo aver copiato nel backup `settings.json` o `settings.local.json` dello scope e `installed_plugins.json`. I comandi arrivano al motore come `runClaude` e `runCodex` (stessi eseguibili e stesso ambiente del copilota, senza `CLAUDE_CONFIG_DIR` e `CODEX_HOME`, con un tempo massimo); nei test sono finti (`test/uninstall.test.ts`, `test/plugin-install.test.ts`), e sul PC reale si prova solo l'anteprima, per esempio con `npm run sync:dry`.
 

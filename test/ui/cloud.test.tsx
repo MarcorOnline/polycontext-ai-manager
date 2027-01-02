@@ -206,16 +206,33 @@ describe('I tuoi PC: collegato', () => {
     expect(api.cloudMapRepo).toHaveBeenLastCalledWith(id, '/finto/c')
   })
 
+  it('plugin: un clic ne installa uno o tutti, senza altre conferme, e l’esito resta dove si è premuto', async () => {
+    const p = (id: string, source?: string) => ({ id, apps: [{ app: 'claude' as const, enabled: true, ...(source ? { source } : {}), commands: source ? [`${id}-uno`, `${id}-due`] : [] }] })
+    const [orto, mappe, ignoto] = [p('orto@mercato', 'esempio/mercato'), p('mappe@mercato', 'esempio/mercato'), p('ignoto@altrove')]
+    const { api } = await open(linked({ plugins: [orto, mappe, ignoto] }))
+    expect(text(section('Plugin che qui mancano'))).toContain('Claude · da esempio/mercato')
+    expect(buttons(/^Installa ignoto/)).toEqual([])
+    api.cloudInstall.mockResolvedValueOnce({ result: { applied: 0, skipped: [], failed: [{ id: 'x', error: 'rete assente' }], committed: false }, state: linked({ plugins: [orto, mappe, ignoto] }) })
+    await click(button('Installa orto@mercato'))
+    expect(api.cloudInstall.mock.calls).toEqual([[[{ id: 'orto@mercato', commands: ['orto@mercato-uno', 'orto@mercato-due'] }]]])
+    expect(text(section('Plugin che qui mancano'))).toContain('rete assente')
+    api.cloudInstall.mockResolvedValueOnce({ result: { applied: 2, skipped: [], failed: [], committed: false }, state: linked() })
+    await click(button('Installa tutti (2)'))
+    expect((api.cloudInstall.mock.calls as unknown as { id: string }[][][])[1][0].map((x) => x.id)).toEqual(['orto@mercato', 'mappe@mercato'])
+    expect(text(section('Plugin che qui mancano'))).toContain('2 operazioni eseguite')
+    expect(document.querySelector('dialog')).toBeNull()
+  })
+
   it('plugin e variabili: comandi da copiare e soli nomi', async () => {
     await open(linked({
-      plugins: [{ id: 'giardino@mercato', apps: [{ app: 'claude', enabled: true, commands: ['comando-uno', 'comando-due'] }, { app: 'codex', enabled: false, commands: [] }] }],
+      plugins: [{ id: 'giardino@mercato', apps: [{ app: 'claude', enabled: true, source: 'esempio/mercato', commands: ['comando-uno', 'comando-due'] }, { app: 'codex', enabled: false, commands: [] }] }],
       missingEnv: [{ name: 'METEO_KEY', servers: ['meteo'] }]
     }))
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    await click(button('Copia i comandi di giardino@mercato per Claude'))
+    await click(button('Copia i comandi di giardino@mercato'))
     expect(writeText).toHaveBeenCalledWith('comando-uno\ncomando-due')
-    expect(text(section('Plugin che qui mancano'))).toContain('Non riconosco da dove si installa')
+    expect(text(section('Plugin che qui mancano'))).toContain('non riconosco da dove si installa')
     expect(text(section('Da completare'))).toContain('METEO_KEY per meteo')
   })
 

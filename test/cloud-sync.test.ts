@@ -37,6 +37,8 @@ class Pc {
   cloud: CloudService
   projects: string[] = []
   env: NodeJS.ProcessEnv = {}
+  /** I comandi dei client finti. */
+  client: (app: 'claude' | 'codex', args: string[]) => Promise<{ ok: boolean; out: string }> = async () => ({ ok: false, out: '' })
   constructor(readonly name: string, readonly home: string) {
     const at = this.at
     this.settings = { ...DEFAULT_SETTINGS, ssotPath: at('polycontext'), sync: { watch: false, autoRealign: true, notify: false }, cloud: { ...DEFAULT_SETTINGS.cloud, pcName: name } }
@@ -50,6 +52,7 @@ class Pc {
     this.ignored = new IgnoredStore(at('userData', 'ignored.json'))
     this.engine = new SyncEngine({
       userData: at('userData'), getSettings: () => this.settings, getPaths: async () => paths,
+      runClaude: (a) => this.client('claude', a), runCodex: (a) => this.client('codex', a),
       cloudLocal: { read: (k) => this.cloud.local.read(k), write: (k, v) => this.cloud.local.write(k, v) }
     })
     this.engine.on('notice', (n) => this.notices.push(n))
@@ -549,6 +552,28 @@ describe('protezioni', () => {
 })
 
 describe('plugin', () => {
+  it('«Installa» esegue solo i comandi mostrati', async () => {
+    const a = await pc('fisso')
+    await a.skill('note-viaggio', { 'SKILL.md': md('uno') })
+    await install(a, true)
+    await a.join()
+    const b = await pc('portatile')
+    const calls: string[] = []
+    b.client = async (app, args) => {
+      calls.push([app, ...args].join(' '))
+      await install(b, args[1] === 'install')
+      return { ok: true, out: '' }
+    }
+    const { commands } = (await b.join()).plugins[0].apps[0]
+    await expect(b.cloud.install([{ id: 'mappe@negozio', commands: [...commands, 'altro'] }])).rejects.toThrow(/è cambiato/)
+    await expect(b.cloud.install([{ id: 'inventato@negozio', commands: [] }])).rejects.toThrow(/è cambiato/)
+    expect(calls).toEqual([])
+    const r = await b.cloud.install([{ id: 'mappe@negozio', commands }])
+    expect(calls).toEqual(commands)
+    expect(r.result).toMatchObject({ applied: 1, failed: [], skipped: [] })
+    expect(r.state.plugins).toEqual([])
+  })
+
   const install = async (p: Pc, on: boolean) => {
     await fs.mkdir(p.at('.claude', 'plugins'), { recursive: true })
     await fs.writeFile(p.at('.claude', 'plugins', 'known_marketplaces.json'), JSON.stringify({ negozio: { source: { source: 'github', repo: 'esempio/negozio' } } }))
